@@ -140,13 +140,14 @@ export function TimelineStudio({
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto studio-scroll pb-0.5">
               {exports.map((ex) => {
                 const active = ex.filename === activeExport?.filename;
+                const isVert = ex.kind === 'vertical' || ex.filename.startsWith('vertical-');
                 return (
                   <button
                     key={ex.filename}
                     type="button"
                     onClick={() => setSelectedFile(ex.filename)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap',
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition cursor-pointer whitespace-nowrap',
                       active
                         ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-300'
                         : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
@@ -154,6 +155,9 @@ export function TimelineStudio({
                   >
                     <Film className="size-3" />
                     <span className="tabular-nums">{ex.filename}</span>
+                    {isVert && (
+                      <span className="rounded bg-violet-500/25 px-1 text-[9.5px] font-semibold text-violet-300">9:16</span>
+                    )}
                     <span className="text-[10px] opacity-70">{ex.size_mb}M</span>
                   </button>
                 );

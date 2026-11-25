@@ -32,8 +32,34 @@ export interface AgentRecord {
   artifacts?: string[];
 }
 
+export interface VideoModeMeta {
+  id: string;
+  name: string;
+  short_name: string;
+  badge: string;
+  accent: string;
+  aspect: string;
+  default_duration_sec: number;
+  shot_duration_range?: [number, number];
+  default_use_hud: boolean;
+  hud_style: 'safa_minimal' | 'kom_race' | string;
+  default_color_preset: string;
+  bgm_strategy: string;
+  bgm_base_db: number;
+  lock_climax_to_drop: boolean;
+  enable_route_intro: boolean;
+  enable_summary_outro: boolean;
+  enable_voiceover_vad: boolean;
+  enable_multicam: boolean;
+  vertical_layout?: 'cinema_blur' | 'crop_fill' | string;
+  description: string;
+}
+
 export interface EpisodeListItem {
   name: string;
+  video_mode?: string;
+  video_mode_short?: string;
+  video_mode_badge?: string;
   raw_dir?: string;
   use_hud?: boolean;
   clip_count?: number;
@@ -64,9 +90,23 @@ export interface ShotItem {
   nearest_beat_err_ms?: number | null;
   digital_nd?: boolean;
   hud_enabled?: boolean;
+  is_climax?: boolean;
+  drop_locked?: boolean;
   transition_in?: string;
   audio_group?: string;
   notes?: string;
+}
+
+export interface DropLockReport {
+  enabled: boolean;
+  locked: boolean;
+  climax_shot_id?: string;
+  target_drop_sec?: number;
+  actual_in_sec?: number;
+  error_ms?: number;
+  delta_beats_applied?: number;
+  adjusted_shots?: Array<{ shot_id: string; delta_beats: number; delta_sec: number }>;
+  reason?: string;
 }
 
 export interface ShotlistDoc {
@@ -77,6 +117,7 @@ export interface ShotlistDoc {
   style?: string;
   target_fps?: number;
   actual_total_sec?: number;
+  drop_lock_report?: DropLockReport;
   bgm?: {
     track?: string;
     artist?: string;
@@ -91,7 +132,7 @@ export interface ShotlistDoc {
 
 export interface ExportRecord {
   filename: string;
-  kind: 'preview' | 'final' | 'other' | string;
+  kind: 'preview' | 'final' | 'vertical' | 'other' | string;
   version: number;
   size_mb: number;
   rel_path: string;
@@ -145,6 +186,8 @@ export interface BgmTrack {
 
 export interface EpisodeDetail {
   name: string;
+  video_mode?: string;
+  video_mode_meta?: VideoModeMeta;
   raw_dir?: string;
   telemetry_file?: string | null;
   use_hud?: boolean;
@@ -161,6 +204,14 @@ export interface EpisodeDetail {
   activity_summary?: Record<string, any> | null;
   telemetry_summary?: Record<string, any> | null;
   hud_sync?: Record<string, any> | null;
+  voiceover_analysis?: Record<string, any> | null;
+  multicam_sync?: Record<string, any> | null;
+  subtitles_rel_path?: string | null;
+  route_intro_preview?: {
+    intro_png_rel?: string;
+    outro_png_rel?: string;
+    intro_mp4_rel?: string;
+  } | null;
   contact_sheets?: Array<{ name: string; rel_path: string }>;
   shotlist?: ShotlistDoc | null;
   shotlist_filename?: string | null;
@@ -174,6 +225,16 @@ export interface EpisodeDetail {
   agents?: AgentRecord[];
   active_run_id?: string | null;
   recent_logs?: LogEntry[];
+  last_render_cache_stats?: {
+    enabled: boolean;
+    hits: number;
+    misses: number;
+    total: number;
+    hit_ratio_pct: number;
+    elapsed_sec: number;
+    export_filename?: string;
+    mode?: string;
+  } | null;
 }
 
 export type CanvasNodeKey =
@@ -184,6 +245,16 @@ export type CanvasNodeKey =
   | 'music_architect'
   | 'render_engineer'
   | 'qa_publisher';
+
+export interface HudThemeMeta {
+  id: string;
+  name: string;
+  short_name: string;
+  subtitle: string;
+  best_for: string;
+  aspect: string;
+  accent_hex: string;
+}
 
 export interface PresetsBundle {
   color: {
@@ -196,4 +267,10 @@ export interface PresetsBundle {
     groups: Record<string, Record<string, any>>;
   };
   hud: Record<string, any>;
+  hud_themes?: HudThemeMeta[];
+  modes?: {
+    schema_version?: number;
+    default_mode: string;
+    modes: VideoModeMeta[];
+  };
 }

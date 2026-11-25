@@ -658,7 +658,10 @@ def plan_work_cleanup(episode_name: str) -> dict[str, Any]:
             total_mb += size_mb
 
             name_l = entry.name.lower()
-            if name_l.startswith(("segments", "nd_mask", "tmp", "cache")):
+            if name_l == "segment_cache":
+                safe = True
+                reason = "增量分段渲染加速缓存（删除后不影响成片，下次渲染将重新编码缓存）"
+            elif name_l.startswith(("segments", "nd_mask", "tmp", "cache")):
                 safe = True
                 reason = "渲染中间切片或历史废弃缓存，终版确认后可安全清理释放空间"
             elif name_l.startswith("qa_") or name_l == "hud_sync_check":

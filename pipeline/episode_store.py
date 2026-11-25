@@ -139,7 +139,7 @@ def _list_export_files(ep_dir: Path) -> list[dict[str, Any]]:
         stem = fp.stem
         kind = "other"
         version = 0
-        m = re.match(r"^(preview|final)-v(\d+)$", stem)
+        m = re.match(r"^(preview|final|vertical)-v(\d+)$", stem)
         if m:
             kind = m.group(1)
             version = int(m.group(2))
@@ -181,8 +181,8 @@ def _list_export_files(ep_dir: Path) -> list[dict[str, Any]]:
             }
         )
 
-    # 按时间演进正序排列（preview-v1..vN -> final-v1..vN），确保 exports[-1] 始终是最新成片
-    kind_order = {"preview": 0, "final": 1, "other": 2}
+    # 按时间演进正序排列（preview-v1..vN -> vertical-v1..vN -> final-v1..vN），确保 final 保持主交付位
+    kind_order = {"preview": 0, "vertical": 1, "final": 2, "other": 3}
     exports.sort(key=lambda item: (kind_order.get(item["kind"], 9), item["version"], item["filename"]))
     return exports
 
@@ -265,6 +265,7 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
         "schema_version": 1,
         "legacy_inferred": True,
         "name": episode_name,
+        "video_mode": "safa_cinema",
         "raw_dir": raw_dir,
         "telemetry_file": telemetry_file,
         "use_hud": use_hud,
@@ -301,6 +302,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
         data = load_json(state_path, default={})
         if isinstance(data, dict) and data:
             data.setdefault("name", episode_name)
+            data.setdefault("video_mode", "safa_cinema")
             data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
             data.setdefault("telemetry_file", None)
             data.setdefault("use_hud", False)
@@ -339,10 +341,13 @@ def create_episode(
     name: str,
     raw_dir: str,
     telemetry_file: str | None = None,
-    use_hud: bool = False,
+    use_hud: bool | None = None,
     style_note: str = "",
+    video_mode: str = "safa_cinema",
 ) -> dict[str, Any]:
-    """创建新期次目录、初始化 episode_state.json 与 PRODUCTION_LOG.md。"""
+    """创建新期次目录、初始化 episode_state.json 与 PRODUCTION_LOG.md（支持 6 大骑行视频模式）。"""
+    from pipeline.config import get_video_mode
+
     ep_dir = get_episode_dir(name)
     if ep_dir.exists():
         raise FileExistsError(f"期次已存在：{name}")
@@ -359,6 +364,9 @@ def create_episode(
     ):
         (ep_dir / sub).mkdir(parents=True, exist_ok=True)
 
+    mode_meta = get_video_mode(video_mode)
+    eff_mode = mode_meta["id"]
+    eff_hud = bool(mode_meta.get("default_use_hud", False)) if use_hud is None else bool(use_hud)
     resolved_raw = str(raw_dir).strip() if raw_dir else str(ep_dir / "00_raw" / "video")
     resolved_tel = str(telemetry_file).strip() if telemetry_file else None
     created_ts = now_iso()
@@ -366,11 +374,11 @@ def create_episode(
     state: dict[str, Any] = {
         "schema_version": 1,
         "name": name,
+        "video_mode": eff_mode,
         "raw_dir": resolved_raw,
         "telemetry_file": resolved_tel,
-        "use_hud": bool(use_hud),
-        "style_note": style_note.strip()
-        or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR 调色 + 零后期假 ND 模糊）",
+        "use_hud": eff_hud,
+        "style_note": style_note.strip() or mode_meta.get("description") or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR + 零假 ND）",
         "created_at": created_ts,
         "final_status": "not_started",
         "gates": {
@@ -389,10 +397,11 @@ def create_episode(
     log_header = (
         f"# {name} 制作记录（PRODUCTION_LOG）\n\n"
         f"- **期数**：`{name}`\n"
+        f"- **视频模式**：`{mode_meta['id']}`（{mode_meta['name']}）\n"
         f"- **创建时间**：`{created_ts}`\n"
         f"- **原始素材路径（绝对只读）**：`{resolved_raw}`\n"
         f"- **遥测文件**：`{resolved_tel or '无'}`\n"
-        f"- **启用 HUD**：`{bool(use_hud)}`\n"
+        f"- **启用 HUD**：`{eff_hud}`\n"
         f"- **风格口径**：{state['style_note']}\n\n"
         "---\n"
     )
@@ -402,8 +411,39 @@ def create_episode(
     return state
 
 
+def set_episode_mode(episode_name: str, video_mode: str, apply_recommended_hud: bool = False) -> dict[str, Any]:
+    """切换期次的骑行视频模式（6 大模式自由切换，保留原有分镜与成片版本）。"""
+    from pipeline.config import get_video_mode, load_video_modes
+
+    valid_ids = {m["id"] for m in load_video_modes().get("modes", [])}
+    if video_mode not in valid_ids:
+        raise ValueError(f"不支持的视频模式：{video_mode}（可选：{', '.join(sorted(valid_ids))}）")
+
+    state = get_episode_state(episode_name)
+    prev_mode = state.get("video_mode", "safa_cinema")
+    mode_meta = get_video_mode(video_mode)
+    state["video_mode"] = mode_meta["id"]
+    if apply_recommended_hud:
+        state["use_hud"] = bool(mode_meta.get("default_use_hud", False))
+    save_episode_state(episode_name, state)
+    if prev_mode != mode_meta["id"]:
+        append_production_log(
+            episode_name,
+            f"切换视频模式：`{prev_mode}` -> `{mode_meta['id']}`",
+            f"- **新模式**：`{mode_meta['name']}`（`{mode_meta['badge']}`）\n"
+            f"- **模式说明**：{mode_meta.get('description', '')}",
+        )
+    return {
+        "video_mode": mode_meta["id"],
+        "video_mode_meta": mode_meta,
+        "use_hud": bool(state.get("use_hud", False)),
+    }
+
+
 def list_episodes() -> list[dict[str, Any]]:
     """列出工作区全部期次摘要。"""
+    from pipeline.config import get_video_mode
+
     if not EPISODES_DIR.is_dir():
         return []
     items: list[dict[str, Any]] = []
@@ -423,10 +463,15 @@ def list_episodes() -> list[dict[str, Any]]:
         previews = [e for e in exports if e["kind"] == "preview"]
         finals = [e for e in exports if e["kind"] == "final"]
         hud_sync = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+        v_mode = str(state.get("video_mode") or "safa_cinema")
+        v_meta = get_video_mode(v_mode)
 
         items.append(
             {
                 "name": entry.name,
+                "video_mode": v_meta["id"],
+                "video_mode_short": v_meta.get("short_name", v_meta["id"]),
+                "video_mode_badge": v_meta.get("badge", ""),
                 "raw_dir": state.get("raw_dir", ""),
                 "telemetry_file": state.get("telemetry_file"),
                 "use_hud": bool(state.get("use_hud", False)),
@@ -807,8 +852,36 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         else state.get("workflow_runs", [])
     )
 
+    from pipeline.config import get_video_mode
+
+    video_mode = str(state.get("video_mode") or "safa_cinema")
+    video_mode_meta = get_video_mode(video_mode)
+    voiceover_analysis = load_json(analysis_dir / "voiceover_analysis.json", default=None)
+    multicam_sync = load_json(analysis_dir / "multicam_sync.json", default=None)
+
+    subtitles_rel_path: str | None = None
+    for s_cand in (analysis_dir / "subtitles.srt", analysis_dir / "subtitles_draft.srt"):
+        if s_cand.is_file():
+            subtitles_rel_path = safe_rel_path(s_cand)
+            break
+
+    route_intro_dir = work_dir / "route_intro"
+    route_intro_preview: dict[str, str] | None = None
+    if route_intro_dir.is_dir():
+        intro_png = route_intro_dir / "intro_preview.png"
+        outro_png = route_intro_dir / "outro_preview.png"
+        intro_mp4 = route_intro_dir / "intro_preview.mp4"
+        if intro_png.is_file() or outro_png.is_file() or intro_mp4.is_file():
+            route_intro_preview = {
+                "intro_png_rel": safe_rel_path(intro_png) if intro_png.is_file() else "",
+                "outro_png_rel": safe_rel_path(outro_png) if outro_png.is_file() else "",
+                "intro_mp4_rel": safe_rel_path(intro_mp4) if intro_mp4.is_file() else "",
+            }
+
     return {
         "name": episode_name,
+        "video_mode": video_mode_meta["id"],
+        "video_mode_meta": video_mode_meta,
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
         "use_hud": bool(state.get("use_hud", False)),
@@ -831,6 +904,10 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "activity_summary": _summarize_activity_metrics(activity_raw),
         "telemetry_summary": telemetry_summary,
         "hud_sync": hud_sync,
+        "voiceover_analysis": voiceover_analysis,
+        "multicam_sync": multicam_sync,
+        "subtitles_rel_path": subtitles_rel_path,
+        "route_intro_preview": route_intro_preview,
         "contact_sheets": contact_sheets,
         "nd_check_frames": nd_check_frames,
         "shotlist": shotlist,

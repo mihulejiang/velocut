@@ -16,9 +16,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Sparkles,
+  Star,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { BgmTrack, CanvasNodeKey, EpisodeDetail, PresetsBundle, ShotItem, ShotlistDoc } from '../types';
 import { api, fmtTime, mediaUrl } from '../api';
@@ -38,6 +41,14 @@ const AUDIO_GROUPS = [
   ['clean_239', '呼吸凸显(-5dB)'],
   ['finale_sunset', '收尾滑行'],
   ['voiceover', '人声口播'],
+];
+
+const FALLBACK_HUD_THEMES = [
+  { id: 'safa_minimal', name: 'SAFA 极简电影底栏', short_name: 'SAFA 极简', subtitle: '无边框底部暗角 + 发光轨迹', best_for: 'SAFA 高光', aspect: '16:9', accent_hex: '#f97316' },
+  { id: 'velon_peloton', name: '环法 / Velon 职业赛事条', short_name: 'Velon 赛事条', subtitle: '磨砂播报条 + 功率W/kg + 彩色海拔剖面', best_for: 'KOM 竞速', aspect: '16:9', accent_hex: '#38bdf8' },
+  { id: 'norcal_crit', name: 'NorCal 绕圈赛数据舱', short_name: 'NorCal 数据舱', subtitle: 'Z1–Z7 七段功率条 + 绕圈小卡', best_for: '团骑冲刺', aspect: '16:9', accent_hex: '#f59e0b' },
+  { id: 'alpine_arc', name: 'F1 / MotoGP 极速放坡弧形表', short_name: 'F1 放坡弧表', subtitle: '240° 速度弧 + 实时坡度倾角线', best_for: '山路放坡', aspect: '16:9', accent_hex: '#22d3ee' },
+  { id: 'vertical_pill', name: '9:16 竖屏悬浮磨砂胶囊', short_name: '竖屏悬浮胶囊', subtitle: '短视频安全区悬浮胶囊 + 迷你轨迹', best_for: '9:16 竖屏', aspect: '9:16', accent_hex: '#a855f7' },
 ];
 
 export function InspectorDrawer({
@@ -67,6 +78,7 @@ export function InspectorDrawer({
   const [draft, setDraft] = useState<ShotlistDoc | null>(null);
   const [dirty, setDirty] = useState(false);
   const [alignBgm, setAlignBgm] = useState('');
+  const [lockDrop, setLockDrop] = useState(true);
   const [gate1Comment, setGate1Comment] = useState('');
   const [gate2Comment, setGate2Comment] = useState('');
 
@@ -85,12 +97,26 @@ export function InspectorDrawer({
   const [bgmScene, setBgmScene] = useState('all');
   const [auditionFile, setAuditionFile] = useState('');
 
-  // HDR presets editor
+  // HDR presets editor & Incremental cache & Vertical 9:16 highlight & 6-Mode options
   const [activeGradeKey, setActiveGradeKey] = useState('safa_hdr_daylight');
   const [gradeDraft, setGradeDraft] = useState<Record<string, any> | null>(null);
+  const [useCache, setUseCache] = useState(true);
+  const [hudStyle, setHudStyle] = useState<string>('safa_minimal');
+  const [hudGallery, setHudGallery] = useState<
+    Array<{ id: string; name: string; short_name: string; subtitle: string; rel_path: string; accent_hex: string }>
+  >([]);
+  const [disableBgm, setDisableBgm] = useState(false);
+  const [enableRouteIntro, setEnableRouteIntro] = useState(false);
+  const [enableSummaryOutro, setEnableSummaryOutro] = useState(false);
+  const [burnSubtitles, setBurnSubtitles] = useState(false);
+  const [runWhisper, setRunWhisper] = useState(false);
+  const [routeIntroLocal, setRouteIntroLocal] = useState<{ intro_png_rel?: string; outro_png_rel?: string } | null>(null);
   const [titleEnabled, setTitleEnabled] = useState(false);
   const [titleMain, setTitleMain] = useState('');
   const [titleSub, setTitleSub] = useState('');
+  const [vertLayout, setVertLayout] = useState<'cinema_blur' | 'crop_fill'>('cinema_blur');
+  const [vertDur, setVertDur] = useState(25);
+  const [vertHeadline, setVertHeadline] = useState('');
 
   // Cleanup
   const [cleanupPlan, setCleanupPlan] = useState<any>(null);
@@ -120,7 +146,15 @@ export function InspectorDrawer({
       );
     }
     setTitleMain(episode.name);
-  }, [episode?.name, episode?.shotlist_filename, episode?.shotlist?.shots?.length]);
+    const mm = episode.video_mode_meta;
+    const rawHud = mm?.hud_style || 'safa_minimal';
+    setHudStyle(rawHud === 'kom_race' ? 'velon_peloton' : rawHud);
+    setEnableRouteIntro(Boolean(mm?.enable_route_intro));
+    setEnableSummaryOutro(Boolean(mm?.enable_summary_outro));
+    setBurnSubtitles(episode.video_mode === 'voiceover_guide');
+    setDisableBgm(false);
+    setRouteIntroLocal(episode.route_intro_preview || null);
+  }, [episode?.name, episode?.video_mode, episode?.shotlist_filename, episode?.shotlist?.shots?.length]);
 
   useEffect(() => {
     if (presets?.color?.presets) {
@@ -209,6 +243,7 @@ export function InspectorDrawer({
     setDirty(true);
   };
 
+  const hudThemes = presets?.hud_themes?.length ? presets.hud_themes : FALLBACK_HUD_THEMES;
   const teleSummary = episode.telemetry_summary?.summary || episode.telemetry_summary;
 
   return (
@@ -471,40 +506,227 @@ export function InspectorDrawer({
                     >
                       执行双点校时核验
                     </button>
+                    <select
+                      aria-label="选择 HUD 预览皮肤"
+                      value={hudStyle}
+                      onChange={(e) => setHudStyle(e.target.value)}
+                      className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-[11px]"
+                    >
+                      {hudThemes.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.short_name}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
                         try {
-                          const r = await api.previewHud(episode.name, { telemetry_file: telePath || undefined, sample_t_sec: 16 });
+                          const r = await api.previewHud(episode.name, {
+                            telemetry_file: telePath || undefined,
+                            sample_t_sec: 16,
+                            hud_style: hudStyle,
+                          });
                           setHudPreviewRel(r.preview.rel_path);
-                          onToast('已渲染 SAFA 极简 HUD 实景预览', 'ok');
+                          const label = hudThemes.find((t) => t.id === hudStyle)?.name || hudStyle;
+                          onToast(`已渲染「${label}」实景预览`, 'ok');
                         } catch (e: any) {
                           onToast(e.message, 'err');
                         } finally {
                           setBusy(false);
                         }
                       }}
-                      className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-3 py-1.5 text-[11px] font-medium hover:border-[var(--accent-orange)] cursor-pointer"
+                      className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px] font-medium hover:border-[var(--accent-orange)] cursor-pointer shrink-0"
                     >
-                      预览 HUD
+                      单套预览
                     </button>
                   </div>
+
+                  {/* 5-Theme HUD Comparison Gallery Trigger & Visual Grid */}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const r = await api.previewHudGallery(episode.name, {
+                          telemetry_file: telePath || undefined,
+                          sample_t_sec: 16,
+                        });
+                        setHudGallery(r.gallery.items || []);
+                        onToast('已生成 5 套高颜值 HUD 皮肤同屏对比图（点击大图切换对比）', 'ok');
+                      } catch (e: any) {
+                        onToast(e.message, 'err');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+                  >
+                    <Sparkles className="size-3.5 text-sky-400" />
+                    一键生成 5 套电影/赛事级 HUD 同屏对比画廊
+                  </button>
+
+                  {hudGallery.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {hudGallery.map((g, gIdx) => {
+                        const active = hudStyle === g.id;
+                        const ts = Date.now();
+                        return (
+                          <div
+                            key={g.id}
+                            className={cn(
+                              'group relative overflow-hidden rounded-lg border transition',
+                              active
+                                ? 'border-[var(--accent-orange)] ring-1 ring-orange-400/50'
+                                : 'border-white/10 hover:border-[var(--accent-cyan)]'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHudStyle(g.id);
+                                onOpenLightbox(
+                                  hudGallery.map((x) => ({
+                                    url: `${mediaUrl(x.rel_path)}?t=${ts}`,
+                                    title: x.name,
+                                    caption: x.subtitle,
+                                  })),
+                                  gIdx
+                                );
+                              }}
+                              className="block w-full bg-black cursor-pointer text-start"
+                            >
+                              <img
+                                src={`${mediaUrl(g.rel_path)}?t=${ts}`}
+                                alt={g.name}
+                                width={320}
+                                height={180}
+                                className="w-full aspect-video object-cover group-hover:scale-[1.03] transition duration-200"
+                              />
+                              <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1">
+                                <span className="text-[10px] font-semibold text-[var(--text-primary)] truncate">{g.short_name}</span>
+                                <span
+                                  className="size-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: g.accent_hex }}
+                                />
+                              </div>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {hudPreviewRel && (
                     <button
                       type="button"
-                      onClick={() => onOpenLightbox([{ url: `${mediaUrl(hudPreviewRel)}?t=${Date.now()}`, title: 'SAFA 极简 HUD 实景预览' }], 0)}
+                      onClick={() => onOpenLightbox([{ url: `${mediaUrl(hudPreviewRel)}?t=${Date.now()}`, title: 'HUD 实景预览' }], 0)}
                       className="w-full overflow-hidden rounded-lg border border-white/10 bg-black cursor-pointer"
                     >
                       <img
                         src={`${mediaUrl(hudPreviewRel)}?t=${Date.now()}`}
-                        alt="SAFA 极简 HUD 预览"
+                        alt="HUD 预览"
                         width={640}
                         height={360}
                         className="w-full aspect-video object-cover"
                       />
                     </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Voiceover VAD & Multicam FFT Sync Toolbox */}
+              <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-3">
+                <div className="text-xs font-semibold">多模式专项分析（口播人声 VAD / 团骑多机位同步）</div>
+
+                {/* Voiceover VAD */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-emerald-300">口播人声活跃段 (VAD)</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const r = await api.analyzeVoiceover(episode.name, runWhisper);
+                          onToast(`人声检测完成：${r.voiceover.speech_clip_count}/${r.voiceover.clip_count} 段含人声（${r.voiceover.total_speech_sec}s）`, 'ok');
+                          await onRefresh();
+                        } catch (e: any) {
+                          onToast(e.message, 'err');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="rounded-md bg-emerald-500/85 hover:bg-emerald-500 px-2.5 py-1 text-[10.5px] font-semibold text-white cursor-pointer"
+                    >
+                      检测人声段
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] cursor-pointer">
+                    <input type="checkbox" checked={runWhisper} onChange={(e) => setRunWhisper(e.target.checked)} />
+                    <span>若 .venv 已安装 faster-whisper，同步转写 SRT 字幕</span>
+                  </label>
+                  {episode.voiceover_analysis ? (
+                    <div className="text-[10.5px] text-[var(--text-secondary)] space-y-1">
+                      <div className="tabular-nums text-[var(--text-primary)]">
+                        检出 {episode.voiceover_analysis.speech_clip_count}/{episode.voiceover_analysis.clip_count} 段含清晰人声 · 共{' '}
+                        {episode.voiceover_analysis.total_speech_sec}s
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">{episode.voiceover_analysis.whisper_hint}</div>
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      零依赖 300–3400Hz 语音频带能量判定，自动过滤低频风噪与静音停顿。
+                    </div>
+                  )}
+                </div>
+
+                {/* Multicam FFT Sync */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-amber-300">多机位识别 & FFT 声纹互相关</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const r = await api.syncMulticam(episode.name);
+                          onToast(r.multicam.summary, 'ok');
+                          await onRefresh();
+                        } catch (e: any) {
+                          onToast(e.message, 'err');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="rounded-md bg-amber-500/85 hover:bg-amber-500 px-2.5 py-1 text-[10.5px] font-semibold text-white cursor-pointer"
+                    >
+                      识别并同步机位
+                    </button>
+                  </div>
+                  {episode.multicam_sync ? (
+                    <div className="space-y-1 text-[10.5px]">
+                      <div className="text-[var(--text-primary)]">{episode.multicam_sync.summary}</div>
+                      {Array.isArray(episode.multicam_sync.sync_pairs) && episode.multicam_sync.sync_pairs.length > 0 && (
+                        <div className="space-y-1 pt-1">
+                          {episode.multicam_sync.sync_pairs.slice(0, 4).map((p: any, i: number) => (
+                            <div key={i} className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-secondary)]">
+                              <span className="truncate">{p.secondary_angle}: {p.secondary_filename}</span>
+                              <span className="tabular-nums text-amber-300 shrink-0">Δ{p.offset_sec}s (conf {p.confidence})</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      自动分组胸挂主视 / 尾座副机 / 队友跟拍 / 无人机空镜，并计算精确偏移秒数。
+                    </div>
                   )}
                 </div>
               </div>
@@ -554,10 +776,20 @@ export function InspectorDrawer({
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      const r = await api.alignShotlistBeats(episode.name, alignBgm || bgmTracks[0]?.filename || '');
+                      const climaxShot = shots.find((s) => s.is_climax)?.shot_id;
+                      const r = await api.alignShotlistBeats(episode.name, alignBgm || bgmTracks[0]?.filename || '', {
+                        lock_climax_to_drop: lockDrop,
+                        climax_shot_id: climaxShot,
+                      });
                       setDraft(r.shotlist);
                       setDirty(false);
-                      onToast(`强拍量化对齐完成（${r.beats?.bpm} BPM）`, 'ok');
+                      const dlr = r.drop_lock_report || r.shotlist?.drop_lock_report;
+                      onToast(
+                        dlr?.locked
+                          ? `强拍对齐完成 · ${dlr.reason}`
+                          : `强拍量化对齐完成（${r.beats?.bpm} BPM）`,
+                        'ok'
+                      );
                       await onRefresh();
                     } catch (e: any) {
                       onToast(e.message, 'err');
@@ -565,8 +797,9 @@ export function InspectorDrawer({
                       setBusy(false);
                     }
                   }}
-                  className="rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
                 >
+                  <Zap className="size-3" />
                   强拍对齐
                 </button>
                 <button
@@ -601,6 +834,25 @@ export function InspectorDrawer({
                 </button>
               </div>
 
+              {/* Drop Lock Toggle & Status Banner */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px]">
+                <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
+                  <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
+                  <Zap className="size-3 text-amber-400" />
+                  <span>高潮镜头自动撞音乐 Drop（点镜头星标可手动指定）</span>
+                </label>
+                {draft?.drop_lock_report?.reason && (
+                  <span
+                    className={cn(
+                      'text-[10.5px] font-mono',
+                      draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
+                    )}
+                  >
+                    {draft.drop_lock_report.reason}
+                  </span>
+                )}
+              </div>
+
               {/* Card-based Shot Editor (replaces cramped 12-col table) */}
               <div className="space-y-2">
                 {shots.map((shot, idx) => {
@@ -611,18 +863,44 @@ export function InspectorDrawer({
                       className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5 space-y-2 hover:border-[var(--border-strong)] transition"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!draft) return;
+                              const next = structuredClone(draft);
+                              const willSet = !next.shots[idx].is_climax;
+                              next.shots.forEach((s, i) => {
+                                s.is_climax = i === idx ? willSet : false;
+                              });
+                              setDraft(next);
+                              setDirty(true);
+                            }}
+                            title={shot.is_climax ? '取消高潮镜标记' : '设为撞 Drop 高潮镜'}
+                            aria-label="标记高潮镜"
+                            className={cn(
+                              'p-0.5 rounded transition cursor-pointer',
+                              shot.is_climax ? 'text-amber-400' : 'text-[var(--text-muted)] hover:text-amber-300'
+                            )}
+                          >
+                            <Star className={cn('size-3.5', shot.is_climax && 'fill-amber-400')} />
+                          </button>
                           <span className="tabular-nums rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-bold text-orange-300">
                             {shot.shot_id}
                           </span>
+                          {shot.drop_locked && (
+                            <span className="rounded bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
+                              ⚡Drop
+                            </span>
+                          )}
                           <input
                             type="text"
                             value={shot.act || ''}
                             onChange={(e) => updateShot(idx, { act: e.target.value })}
                             aria-label="幕次"
-                            className="w-28 rounded bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
+                            className="w-24 rounded bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
                           />
-                          <span className="tabular-nums text-[10.5px] text-[var(--text-muted)]">
+                          <span className="tabular-nums text-[10.5px] text-[var(--text-muted)] truncate">
                             {dur.toFixed(1)}s · 1.0x
                             {shot.nearest_beat_err_ms != null ? ` · ${shot.nearest_beat_err_ms >= 0 ? '+' : ''}${Number(shot.nearest_beat_err_ms).toFixed(1)}ms` : ''}
                           </span>
@@ -996,6 +1274,149 @@ export function InspectorDrawer({
                 )}
               </div>
 
+              {/* Incremental Segment Cache Toggle */}
+              <div className="rounded-xl border border-sky-500/25 bg-sky-500/[0.06] p-3 space-y-1.5">
+                <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
+                  <span className="inline-flex items-center gap-1.5 text-sky-200">
+                    <Zap className="size-3.5 text-sky-400" />
+                    启用增量分段缓存（未改镜头秒复用）
+                  </span>
+                  <input type="checkbox" checked={useCache} onChange={(e) => setUseCache(e.target.checked)} />
+                </label>
+                {episode.last_render_cache_stats ? (
+                  <div className="tabular-nums text-[10.5px] text-[var(--text-secondary)]">
+                    上次渲染 {episode.last_render_cache_stats.export_filename}：缓存命中{' '}
+                    <strong className="text-emerald-400">
+                      {episode.last_render_cache_stats.hits}/{episode.last_render_cache_stats.total} (
+                      {episode.last_render_cache_stats.hit_ratio_pct}%)
+                    </strong>{' '}
+                    · 总耗时 {episode.last_render_cache_stats.elapsed_sec}s
+                  </div>
+                ) : (
+                  <div className="text-[10.5px] text-[var(--text-muted)]">
+                    微调单个镜头后重渲预览时仅重新编码改动镜头，大幅缩短等待。
+                  </div>
+                )}
+              </div>
+
+              {/* Mode-specific Render Options (KOM / Touring / Voiceover) */}
+              <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">
+                    模式专项渲染开关 · <span className="text-sky-300">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+                  </span>
+                  <select
+                    aria-label="渲染 HUD 皮肤"
+                    value={hudStyle}
+                    onChange={(e) => setHudStyle(e.target.value)}
+                    className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px]"
+                  >
+                    {hudThemes.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        HUD: {t.short_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
+                  <span className="text-[var(--text-secondary)]">KOM 纯原声沉浸（关闭 BGM 混音）</span>
+                  <input type="checkbox" checked={disableBgm} onChange={(e) => setDisableBgm(e.target.checked)} />
+                </label>
+
+                <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
+                  <span className="text-[var(--text-secondary)]">拼接 4s 动态 GPS 轨迹生长开场动画</span>
+                  <input type="checkbox" checked={enableRouteIntro} onChange={(e) => setEnableRouteIntro(e.target.checked)} />
+                </label>
+
+                <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
+                  <span className="text-[var(--text-secondary)]">拼接 3.2s 片尾骑行数据总结账单卡</span>
+                  <input type="checkbox" checked={enableSummaryOutro} onChange={(e) => setEnableSummaryOutro(e.target.checked)} />
+                </label>
+
+                <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
+                  <span className="text-[var(--text-secondary)]">
+                    压制极简电影 SRT 字幕{episode.subtitles_rel_path ? '（已检出字幕）' : '（需 01_analysis/subtitles.srt）'}
+                  </span>
+                  <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
+                </label>
+
+                {(enableRouteIntro || enableSummaryOutro || episode.video_mode === 'touring_story') && (
+                  <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const r = await api.previewRouteIntro(episode.name, {
+                            title: titleMain || episode.name,
+                            subtitle: titleSub || undefined,
+                          });
+                          setRouteIntroLocal({
+                            intro_png_rel: r.intro?.preview_png_rel,
+                            outro_png_rel: r.outro?.preview_png_rel,
+                          });
+                          onToast('已生成 4s 轨迹开场与 3.2s 片尾账单卡预览', 'ok');
+                          await onRefresh();
+                        } catch (e: any) {
+                          onToast(e.message, 'err');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-rose-400/35 bg-rose-500/10 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      生成轨迹开场 / 片尾账单卡预览图
+                    </button>
+                    {(routeIntroLocal?.intro_png_rel || routeIntroLocal?.outro_png_rel) && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {routeIntroLocal.intro_png_rel && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenLightbox(
+                                [{ url: `${mediaUrl(routeIntroLocal.intro_png_rel!)}?t=${Date.now()}`, title: '动态 GPS 轨迹生长开场预览' }],
+                                0
+                              )
+                            }
+                            className="overflow-hidden rounded-lg border border-white/10 bg-black cursor-pointer"
+                          >
+                            <img
+                              src={`${mediaUrl(routeIntroLocal.intro_png_rel)}?t=${Date.now()}`}
+                              alt="动态轨迹开场"
+                              width={320}
+                              height={180}
+                              className="w-full aspect-video object-cover"
+                            />
+                          </button>
+                        )}
+                        {routeIntroLocal.outro_png_rel && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenLightbox(
+                                [{ url: `${mediaUrl(routeIntroLocal.outro_png_rel!)}?t=${Date.now()}`, title: '片尾骑行数据总结账单卡' }],
+                                0
+                              )
+                            }
+                            className="overflow-hidden rounded-lg border border-white/10 bg-black cursor-pointer"
+                          >
+                            <img
+                              src={`${mediaUrl(routeIntroLocal.outro_png_rel)}?t=${Date.now()}`}
+                              alt="片尾总结账单卡"
+                              width={320}
+                              height={180}
+                              className="w-full aspect-video object-cover"
+                            />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1003,6 +1424,12 @@ export function InspectorDrawer({
                     onRunAgent('render_engineer', {
                       render_mode: 'preview',
                       color_preset: activeGradeKey,
+                      use_cache: useCache,
+                      hud_style: hudStyle,
+                      disable_bgm: disableBgm,
+                      enable_route_intro: enableRouteIntro,
+                      enable_summary_outro: enableSummaryOutro,
+                      burn_subtitles: burnSubtitles,
                       title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
                     })
                   }
@@ -1016,12 +1443,102 @@ export function InspectorDrawer({
                     onRunAgent('render_engineer', {
                       render_mode: 'final',
                       color_preset: activeGradeKey,
+                      use_cache: useCache,
+                      hud_style: hudStyle,
+                      disable_bgm: disableBgm,
+                      enable_route_intro: enableRouteIntro,
+                      enable_summary_outro: enableSummaryOutro,
+                      burn_subtitles: burnSubtitles,
                       title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
                     })
                   }
                   className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
                 >
                   渲染 2K 终版 (final-vN)
+                </button>
+              </div>
+
+              {/* One-Click 9:16 Vertical Highlight Derivative */}
+              <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.06] p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-200">
+                    <Smartphone className="size-3.5 text-violet-400" />
+                    一键派生 9:16 竖屏高光（抖音 / 小红书 / Reels）
+                  </span>
+                  <span className="tabular-nums rounded-full bg-violet-500/15 border border-violet-400/30 px-2 py-0.5 text-[10px] text-violet-300">
+                    1080×1920
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    ['cinema_blur', '电影宽幅柔焦', '完整保留 16:9 公路视野'],
+                    ['crop_fill', '满屏中心竖裁', '9:16 无黑边近距冲击'],
+                  ].map(([id, label, desc]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setVertLayout(id as any)}
+                      className={cn(
+                        'rounded-lg border p-2 text-start transition cursor-pointer',
+                        vertLayout === id
+                          ? 'border-violet-400 bg-violet-500/15'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-0)]/60 hover:border-[var(--border-strong)]'
+                      )}
+                    >
+                      <div className="text-[11px] font-semibold text-[var(--text-primary)]">{label}</div>
+                      <div className="text-[10px] text-[var(--text-muted)]">{desc}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-[auto_1fr] items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    {[20, 25, 30].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setVertDur(sec)}
+                        className={cn(
+                          'rounded-md border px-2 py-1 tabular-nums text-[10.5px] cursor-pointer',
+                          vertDur === sec
+                            ? 'border-violet-400 bg-violet-500/20 text-violet-200 font-semibold'
+                            : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        )}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={vertHeadline}
+                    onChange={(e) => setVertHeadline(e.target.value)}
+                    placeholder="可选顶部标题（默认期次名）"
+                    className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-[11px]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await api.exportVertical(episode.name, {
+                        layout: vertLayout,
+                        target_duration_sec: vertDur,
+                        headline: vertHeadline || undefined,
+                        color_preset: activeGradeKey,
+                      });
+                      onToast(`9:16 竖屏派生已启动 (${res.run_id})，完成后自动出现在影院时间线`, 'ok');
+                    } catch (e: any) {
+                      onToast(e.message, 'err');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  <Smartphone className="size-3.5" />
+                  派生 9:16 竖屏高光 (vertical-vN.mp4)
                 </button>
               </div>
             </>

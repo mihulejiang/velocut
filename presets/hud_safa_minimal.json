@@ -1,7 +1,9 @@
 {
-  "schema_version": 1,
-  "name": "SAFA Minimal Telemetry HUD",
-  "style": "SAFA Brian 极简电影风：无边框透明排版、高可读阴影、底部安全区、公制单位",
+  "schema_version": 2,
+  "name": "SAFA Studio Pro Cycling HUD Suite",
+  "default_theme": "safa_minimal",
+  "rider_weight_kg": 68.0,
+  "style": "5 套电影/赛事级高颜值骑行 HUD 皮肤（SAFA 极简 / Velon 环法 / NorCal 绕圈 / F1 放坡弧形 / 9:16 悬浮胶囊）+ 3s 数据平滑滤波",
   "renderer_preference": ["builtin_pil", "gopro_overlay"],
   "units": {
     "speed": "km/h",
@@ -45,7 +47,7 @@
   },
   "sync_policy": {
     "require_min_events": 2,
-    "default_smooth_window_sec": 1.2,
-    "note": "全片叠层前必须通过 >=2 个视觉物理事件点（起步加速/刹停归零等）核实 offset_sec。"
+    "default_smooth_window_sec": 3.0,
+    "note": "全片叠层前必须通过 >=2 个视觉物理事件点（起步加速/刹停归零等）核实 offset_sec；渲染时默认启用 3s 滑动平均平滑滤波防数值抖动。"
   }
 }

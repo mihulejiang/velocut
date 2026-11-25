@@ -681,11 +681,14 @@ def inspect_episode_media(
 
 def auto_draft_shotlist(
     episode_name: str,
-    target_duration_sec: float = 90.0,
+    target_duration_sec: float | None = None,
     bgm_filename: str | None = None,
+    video_mode: str | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
-    """根据素材体检、动态/风噪指标与可选遥测数据自动编排四幕全 1.0x 原速候选分镜单。"""
+    """根据素材体检、动态/风噪指标、可选遥测/口播/多机位分析及视频模式，自动编排全 1.0x 原速候选分镜单。"""
+    from pipeline.config import get_video_mode
+
     ep_dir = get_episode_dir(episode_name)
     analysis_dir = ep_dir / "01_analysis"
     media_inv = load_json(analysis_dir / "media_inventory.json", default=None)
@@ -695,12 +698,18 @@ def auto_draft_shotlist(
     activity = load_json(analysis_dir / "activity_metrics.json", default={}) or {}
     activity_clips = activity.get("clips", {}) if isinstance(activity, dict) else {}
     telemetry = load_json(analysis_dir / "telemetry_summary.json", default=None)
+    vo_analysis = load_json(analysis_dir / "voiceover_analysis.json", default=None)
+    mc_sync = load_json(analysis_dir / "multicam_sync.json", default=None)
     state = get_episode_state(episode_name)
+    mode_meta = get_video_mode(video_mode or state.get("video_mode"))
+    eff_mode = mode_meta["id"]
+    eff_target_dur = float(target_duration_sec or mode_meta.get("default_duration_sec") or 90.0)
+    win_min, win_max = mode_meta.get("shot_duration_range", [4.0, 7.2])
     raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
 
-    emit_progress(progress_cb, 25, "筛选高动态非静止候选镜头...")
+    emit_progress(progress_cb, 25, f"按「{mode_meta['name']}」模式筛选高光候选镜头...")
 
-    valid_clips = [c for c in media_inv["clips"] if not c.get("is_360_insv") and float(c.get("duration_sec", 0)) >= 3.0]
+    valid_clips = [c for c in media_inv["clips"] if not c.get("is_360_insv") and float(c.get("duration_sec", 0)) >= 2.5]
     if not valid_clips:
         raise ValueError("没有可用于编排分镜的有效平面视频素材")
 
@@ -708,14 +717,14 @@ def auto_draft_shotlist(
     fps_vals = [int(round(float(c.get("fps") or _parse_fps(c.get("avg_frame_rate")) or 24))) for c in valid_clips]
     target_fps = max(set(fps_vals), key=fps_vals.count) if fps_vals else 24
     max_w = max(int(c.get("width") or 1920) for c in valid_clips)
-    target_res_final = "3840x2160" if max_w >= 3840 else ("2560x1440" if max_w >= 2560 else "1920x1080")
+    target_res_final = "1080x1920" if eff_mode == "vertical_sprint" else ("3840x2160" if max_w >= 3840 else ("2560x1440" if max_w >= 2560 else "1920x1080"))
 
     # 读取或分析 BGM 节拍
     beats_data = load_json(analysis_dir / "beats.json", default=None)
     if bgm_filename:
         beats_data = analyze_bgm_beats(
             BGM_DIR / bgm_filename if not Path(bgm_filename).is_file() else Path(bgm_filename),
-            target_duration_sec=target_duration_sec,
+            target_duration_sec=eff_target_dur,
             episode_dir=ep_dir,
         )
     elif not isinstance(beats_data, dict):
@@ -724,13 +733,15 @@ def auto_draft_shotlist(
         if avail:
             beats_data = analyze_bgm_beats(
                 Path(avail[0]["abs_path"]),
-                target_duration_sec=target_duration_sec,
+                target_duration_sec=eff_target_dur,
                 episode_dir=ep_dir,
             )
 
     grid = float((beats_data or {}).get("strong_beat_interval_sec") or 0.8)
+    clip_angle_map = (mc_sync or {}).get("clip_angle_map", {}) if isinstance(mc_sync, dict) else {}
+    vo_per_clip = (vo_analysis or {}).get("per_clip", {}) if isinstance(vo_analysis, dict) else {}
 
-    # 在每段素材内搜索非静止高动态窗口
+    # 在每段素材内搜索非静止高动态 / 人声 / KOM 长镜候选窗口
     candidates: list[dict[str, Any]] = []
     for clip_order, clip in enumerate(valid_clips):
         cid = str(clip["id"])
@@ -738,13 +749,45 @@ def auto_draft_shotlist(
         act_info = activity_clips.get(cid, {})
         motion_intervals = (act_info.get("visual_motion") or {}).get("intervals", [])
         audio_windows = (act_info.get("audio") or {}).get("windows", [])
+        angle = clip_angle_map.get(clip["filename"], "cam_a")
 
-        # 按每段时长抽取 1-3 个候选窗口，窗口长度 4.8s ~ 8.0s
-        win_len = min(6.4, max(4.0, dur * 0.45))
-        step = max(win_len * 1.15, dur / 4.0)
+        # 口播攻略模式：优先直接采用检出的人声活跃段（避开停顿）
+        vo_segs = (vo_per_clip.get(cid) or {}).get("segments", [])
+        if eff_mode == "voiceover_guide" and vo_segs:
+            for seg in vo_segs[:3]:
+                st_v, en_v = float(seg["start_sec"]), float(seg["end_sec"])
+                if en_v - st_v >= 1.5:
+                    candidates.append(
+                        {
+                            "clip_order": clip_order,
+                            "clip_id": cid,
+                            "filename": clip["filename"],
+                            "start_sec": round(st_v, 2),
+                            "end_sec": round(min(dur - 0.2, en_v), 2),
+                            "dur_sec": round(min(dur - 0.2, en_v) - st_v, 2),
+                            "motion_score": 45.0,
+                            "clean_ratio": 1.0,
+                            "is_voiceover": True,
+                            "angle": angle,
+                            "creation_time": clip.get("creation_time"),
+                        }
+                    )
+            continue
+
+        # 按模式决定单镜推荐长度（KOM 竞速保留完整长镜，竖屏短切紧凑 2.4–4.0s）
+        if eff_mode == "kom_descent":
+            win_len = min(float(win_max), max(float(win_min), dur * 0.78))
+            step = max(win_len * 0.95, dur * 0.6)
+        elif eff_mode == "vertical_sprint":
+            win_len = min(4.0, max(2.4, dur * 0.35))
+            step = max(win_len * 1.1, dur / 5.0)
+        else:
+            win_len = min(float(win_max), max(float(win_min), min(6.4, dur * 0.45)))
+            step = max(win_len * 1.15, dur / 4.0)
+
         t = 1.0 if dur > win_len + 2.0 else 0.0
-        while t + min(3.5, win_len) <= dur - 0.5:
-            end_t = min(dur - 0.4, t + win_len)
+        while t + min(2.4, win_len) <= dur - 0.3:
+            end_t = min(dur - 0.2, t + win_len)
             m_scores = [
                 float(iv.get("motion_score", iv.get("visual_diff", 25.0)))
                 for iv in motion_intervals
@@ -753,8 +796,7 @@ def auto_draft_shotlist(
             avg_m = float(np.mean(m_scores)) if m_scores else 25.0
             min_m = float(min(m_scores)) if m_scores else 25.0
 
-            # 跳过明显静止段
-            if min_m < 8.0 and avg_m < 14.0:
+            if min_m < 8.0 and avg_m < 14.0 and eff_mode != "kom_descent":
                 t += step
                 continue
 
@@ -778,12 +820,14 @@ def auto_draft_shotlist(
                     "dur_sec": round(end_t - t, 2),
                     "motion_score": round(avg_m, 2),
                     "clean_ratio": round(clean_ratio, 2),
+                    "is_voiceover": False,
+                    "angle": angle,
+                    "creation_time": clip.get("creation_time"),
                 }
             )
             t += step
 
     if not candidates:
-        # 兜底：每段取中段
         for clip_order, clip in enumerate(valid_clips):
             dur = float(clip["duration_sec"])
             st = min(1.0, dur * 0.1)
@@ -798,38 +842,61 @@ def auto_draft_shotlist(
                     "dur_sec": round(en - st, 2),
                     "motion_score": 25.0,
                     "clean_ratio": 0.0,
+                    "is_voiceover": False,
+                    "angle": clip_angle_map.get(clip["filename"], "cam_a"),
+                    "creation_time": clip.get("creation_time"),
                 }
             )
 
-    emit_progress(progress_cb, 65, "按四幕电影结构编排候选分镜并对齐强拍...")
+    emit_progress(progress_cb, 65, f"按「{mode_meta['name']}」节奏编排分镜并对齐强拍...")
 
-    # 按时间顺序分 4 个区间挑选高分候选，拼凑至接近 target_duration_sec
-    n_cands = len(candidates)
-    desired_shots = max(4, min(18, int(round(target_duration_sec / 6.0))))
-    buckets = np.array_split(np.arange(n_cands), min(4, n_cands))
-    selected: list[dict[str, Any]] = []
-    per_bucket = max(1, math.ceil(desired_shots / float(len(buckets))))
+    # 多机位模式：尽量交替排布 cam_a 与副机位/无人机空镜
+    if eff_mode == "group_multicam" and len({c["angle"] for c in candidates}) >= 2:
+        main_c = [c for c in candidates if c["angle"] == "cam_a"]
+        sec_c = [c for c in candidates if c["angle"] != "cam_a"]
+        interleaved: list[dict[str, Any]] = []
+        im = isec = 0
+        while im < len(main_c) or isec < len(sec_c):
+            if im < len(main_c):
+                interleaved.append(main_c[im])
+                im += 1
+            if isec < len(sec_c):
+                interleaved.append(sec_c[isec])
+                isec += 1
+        selected = interleaved
+    else:
+        n_cands = len(candidates)
+        avg_slot = max(2.8, (float(win_min) + float(win_max)) * 0.45)
+        desired_shots = max(3, min(18, int(round(eff_target_dur / avg_slot))))
+        buckets = np.array_split(np.arange(n_cands), min(4, n_cands))
+        selected = []
+        per_bucket = max(1, math.ceil(desired_shots / float(len(buckets))))
+        for b_idx, idxs in enumerate(buckets):
+            b_cands = [candidates[int(i)] for i in idxs]
+            if b_idx == 2 or eff_mode == "voiceover_guide":
+                b_cands.sort(key=lambda x: -(x["motion_score"] + x["clean_ratio"] * 30.0 + (40.0 if x.get("is_voiceover") else 0.0)))
+            else:
+                b_cands.sort(key=lambda x: -x["motion_score"])
+            chosen = sorted(b_cands[:per_bucket], key=lambda x: (x["clip_order"], x["start_sec"]))
+            selected.extend(chosen)
 
-    for b_idx, idxs in enumerate(buckets):
-        b_cands = [candidates[int(i)] for i in idxs]
-        # Act3 优先奖励干净原声呼吸镜，其余优先动态得分
-        if b_idx == 2:
-            b_cands.sort(key=lambda x: -(x["motion_score"] + x["clean_ratio"] * 25.0))
-        else:
-            b_cands.sort(key=lambda x: -x["motion_score"])
-        chosen = sorted(b_cands[:per_bucket], key=lambda x: (x["clip_order"], x["start_sec"]))
-        selected.extend(chosen)
-
-    # 按目标总时长裁剪或微调镜头时长
     acc = 0.0
     final_picks: list[dict[str, Any]] = []
+    min_pick_cnt = 2 if eff_mode == "kom_descent" else 4
     for item in selected:
-        if acc >= target_duration_sec * 0.96 and len(final_picks) >= 4:
+        if acc >= eff_target_dur * 0.96 and len(final_picks) >= min_pick_cnt:
             break
         final_picks.append(item)
         acc += item["dur_sec"]
 
-    act_names = ["Act1 晨光出发", "Act2 提速追风", "Act3 巡航呼吸", "Act4 高潮收尾"]
+    act_map_by_mode = {
+        "kom_descent": ["段1 起步拉速", "段2 连续压弯/爬坡", "段3 极速拉扯", "段4 冲线滑行"],
+        "voiceover_guide": ["章节1 路线开场", "章节2 路况评测", "章节3 骑行体验", "章节4 总结推荐"],
+        "vertical_sprint": ["Hook 开场钩子", "燃点推进", "压弯高潮", "收尾定格"],
+        "group_multicam": ["Act1 集结发车", "Act2 集团拉扯", "Act3 多机位超车", "Act4 冲线收尾"],
+        "touring_story": ["晨光出发", "正午攀爬", "午后巡航", "落日归途"],
+    }
+    act_names = act_map_by_mode.get(eff_mode, ["Act1 晨光出发", "Act2 提速追风", "Act3 巡航呼吸", "Act4 高潮收尾"])
     shots: list[dict[str, Any]] = []
     total_picks = len(final_picks)
     act4_started = False
@@ -840,11 +907,15 @@ def auto_draft_shotlist(
         trans_in = "beat_cut"
         if idx == 0:
             trans_in = "fade_in_black_0.5s"
-        elif act_idx == 3 and not act4_started:
+        elif act_idx == 3 and not act4_started and eff_mode != "vertical_sprint":
             trans_in = "dissolve_0.25s"
             act4_started = True
 
-        if idx == total_picks - 1:
+        if p.get("is_voiceover"):
+            audio_group = "voiceover"
+        elif eff_mode == "kom_descent":
+            audio_group = "clean_233"
+        elif idx == total_picks - 1:
             audio_group = "finale_sunset"
         elif p["clean_ratio"] >= 0.5:
             audio_group = "clean_239" if act_idx == 2 else "clean_233"
@@ -857,42 +928,46 @@ def auto_draft_shotlist(
         if isinstance(telemetry, dict) and telemetry.get("summary"):
             ms = telemetry["summary"].get("max_speed_kmh")
             if ms and act_idx == 3:
-                tel_note = f"（遥测极速参考 {ms} km/h）"
+                tel_note = f"（极速参考 {ms} km/h）"
 
-        shots.append(
-            {
-                "shot_id": f"C{idx + 1:02d}",
-                "act": act_name,
-                "clip_id": p["clip_id"],
-                "filename": p["filename"],
-                "start_sec": p["start_sec"],
-                "end_sec": p["end_sec"],
-                "speed": 1.0,
-                "digital_nd": False,
-                "transition_in": trans_in,
-                "audio_group": audio_group,
-                "hud_enabled": bool(state.get("use_hud", False)),
-                "notes": f"自动初选高动态片段（动态均分 {p['motion_score']}）{tel_note}",
-            }
-        )
+        angle_tag = f"[{p['angle']}] " if eff_mode == "group_multicam" else ""
+        shot_item: dict[str, Any] = {
+            "shot_id": f"C{idx + 1:02d}",
+            "act": act_name,
+            "clip_id": p["clip_id"],
+            "filename": p["filename"],
+            "start_sec": p["start_sec"],
+            "end_sec": p["end_sec"],
+            "speed": 1.0,
+            "digital_nd": False,
+            "transition_in": trans_in,
+            "audio_group": audio_group,
+            "hud_enabled": bool(state.get("use_hud", mode_meta.get("default_use_hud", False))),
+            "notes": f"{angle_tag}{'口播人声段' if p.get('is_voiceover') else '高动态骑行片段'}（动态 {p['motion_score']}）{tel_note}",
+        }
+        if eff_mode == "group_multicam" and p.get("angle") == "cam_drone":
+            shot_item["color_preset"] = "insta360_flat_to_hdr"
+        shots.append(shot_item)
 
     draft: dict[str, Any] = {
         "episode_name": episode_name,
-        "variant": "auto_draft",
+        "video_mode": eff_mode,
+        "variant": f"auto_draft_{eff_mode}",
         "raw_dir": media_inv["episode_config"]["raw_dir"],
-        "use_hud": bool(state.get("use_hud", False)),
-        "style": state.get("style_note")
-        or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR 调色 + 零假 ND）",
+        "use_hud": bool(state.get("use_hud", mode_meta.get("default_use_hud", False))),
+        "hud_style": mode_meta.get("hud_style", "safa_minimal"),
+        "style": state.get("style_note") or mode_meta.get("description") or "SAFA Brian 电影速度感",
         "target_fps": target_fps,
-        "target_resolution_preview": "1280x720",
+        "target_resolution_preview": "1080x1920" if eff_mode == "vertical_sprint" else "1280x720",
         "target_resolution_final": target_res_final,
         "shots": shots,
     }
 
+    lock_drop = bool(mode_meta.get("lock_climax_to_drop", True))
     if isinstance(beats_data, dict):
-        draft = align_shotlist_to_beats(draft, beats_data)
+        draft = align_shotlist_to_beats(draft, beats_data, lock_climax_to_drop=lock_drop, media_inventory=media_inv)
     else:
-        draft = align_shotlist_to_beats(draft, {"strong_beat_interval_sec": grid})
+        draft = align_shotlist_to_beats(draft, {"strong_beat_interval_sec": grid}, lock_climax_to_drop=False)
 
     draft_json_path = analysis_dir / "shotlist_draft.json"
     draft_md_path = analysis_dir / "shotlist_draft.md"
@@ -900,13 +975,12 @@ def auto_draft_shotlist(
     assert_not_raw_write(draft_md_path, raw_dirs=raw_dirs)
     draft_md_path.write_text(render_shotlist_markdown(draft), encoding="utf-8")
 
-    # 如尚无 shotlist_active.json，同步写入 active 以便前端立即展示和编辑
     active_written = False
     if not (analysis_dir / "shotlist_active.json").is_file():
         save_shotlist(episode_name, draft)
         active_written = True
 
-    emit_progress(progress_cb, 100, "自动分镜草稿已生成")
+    emit_progress(progress_cb, 100, f"「{mode_meta['name']}」分镜草稿已生成")
     return {
         **draft,
         "shotlist": draft,

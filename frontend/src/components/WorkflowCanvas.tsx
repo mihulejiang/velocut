@@ -161,11 +161,15 @@ function InputMediaNode({ data, selected }: NodeProps) {
 
           <div className="flex items-center justify-between rounded-lg bg-[var(--surface-0)]/65 border border-[var(--border-subtle)] px-2.5 py-1.5 text-[10.5px]">
             <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-              <Gauge className="size-3 text-[var(--accent-cyan)]" />
-              <span>HUD 遥测</span>
+              <Sparkles className="size-3 text-orange-400" />
+              <span>{ep?.video_mode_meta?.short_name || 'SAFA 高光'}</span>
             </span>
             <span className={ep?.use_hud ? 'text-sky-400 font-medium' : 'text-[var(--text-muted)]'}>
-              {ep?.use_hud ? (ep?.hud_sync?.verified ? '已校时 ✓' : '待双点校时') : '本期关闭'}
+              {ep?.use_hud
+                ? ep?.hud_sync?.verified
+                  ? `${ep?.video_mode_meta?.hud_style === 'velon_peloton' || ep?.video_mode_meta?.hud_style === 'kom_race' ? 'Velon HUD' : 'HUD'} ✓`
+                  : '待双点校时'
+                : ep?.video_mode_meta?.badge || '16:9'}
             </span>
           </div>
         </div>
@@ -277,8 +281,20 @@ function AgentFlowNode({ data, selected }: NodeProps) {
             <span className="h-2 flex-1 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-400" />
           </div>
           <div className="flex items-center justify-between text-[10.5px]">
-            <span className="text-[var(--text-secondary)]">通透 HDR · 零假 ND</span>
-            <span className="tabular-nums text-[var(--text-primary)]">-14 LUFS</span>
+            <span className="text-[var(--text-secondary)] truncate">
+              {ep?.video_mode === 'kom_descent'
+                ? 'KOM 原声主导 · 剖面 HUD'
+                : ep?.video_mode === 'touring_story'
+                ? '4s 轨迹开场 · 片尾账单'
+                : ep?.video_mode === 'voiceover_guide'
+                ? '口播闪避 · SRT 压制'
+                : ep?.video_mode === 'vertical_sprint'
+                ? '9:16 竖屏快切'
+                : ep?.video_mode === 'group_multicam'
+                ? '多机位声纹混剪'
+                : '通透 HDR · 零假 ND'}
+            </span>
+            <span className="tabular-nums text-[var(--text-primary)] shrink-0 ms-1">-14 LUFS</span>
           </div>
         </div>
       ),

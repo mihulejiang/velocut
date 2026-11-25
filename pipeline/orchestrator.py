@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import beat_sync, config, episode_store, hud_renderer, inspector, qa_publish, renderer, telemetry
+from . import beat_sync, config, episode_store, hud_renderer, inspector, multicam, qa_publish, renderer, telemetry, vertical_export, voiceover
 
 AGENT_DEFINITIONS: List[Dict[str, str]] = [
     {
@@ -318,6 +318,9 @@ class MultiAgentOrchestrator:
             result: Dict[str, Any] = {}
             artifacts: List[str] = []
 
+            video_mode = str(options.get("video_mode") or detail.get("video_mode") or "safa_cinema")
+            mode_meta = config.get_video_mode(video_mode)
+
             if agent_id == "media_inspector":
                 raw_dir = options.get("raw_dir") or detail.get("raw_dir")
                 inv = inspector.inspect_episode_media(
@@ -334,22 +337,42 @@ class MultiAgentOrchestrator:
                     self._emit_log(episode_name, run_id, agent_id, f"同步体检遥测文件: {tele_file}")
                     tele_res = telemetry.analyze_episode_telemetry(episode_name, tele_file, progress_cb=cb)
                     artifacts.append("01_analysis/telemetry_summary.json")
+                vo_res = None
+                mc_res = None
+                if video_mode == "voiceover_guide" or options.get("run_voiceover_vad"):
+                    self._emit_log(episode_name, run_id, agent_id, "口播模式：执行零依赖人声 VAD 活跃段分析...")
+                    vo_res = voiceover.analyze_episode_voiceover(
+                        episode_name, run_whisper=bool(options.get("run_whisper", False)), progress_cb=cb
+                    )
+                    artifacts.append("01_analysis/voiceover_analysis.json")
+                if video_mode == "group_multicam" or options.get("run_multicam_sync"):
+                    self._emit_log(episode_name, run_id, agent_id, "团骑多机位模式：执行机位识别与 FFT 声纹互相关同步...")
+                    mc_res = multicam.analyze_episode_multicam(episode_name, progress_cb=cb)
+                    artifacts.append("01_analysis/multicam_sync.json")
                 clip_n = len(inv.get("clips", []))
                 ff_warn = " [检测到 FreeFrame!]" if inv.get("episode_config", {}).get("freeframe_detected") else ""
-                summary = f"体检完成：{clip_n} 段原片{ff_warn}" + (" + 遥测已解析" if tele_res else "")
-                result = {"inventory": inv, "telemetry": tele_res}
+                extra_tags = []
+                if tele_res:
+                    extra_tags.append("遥测已解析")
+                if vo_res:
+                    extra_tags.append(f"人声VAD {vo_res.get('speech_clip_count', 0)}段")
+                if mc_res:
+                    extra_tags.append(f"多机位 {mc_res.get('angle_count', 1)}机位")
+                summary = f"体检完成：{clip_n} 段原片{ff_warn}" + (f" · {' / '.join(extra_tags)}" if extra_tags else "")
+                result = {"inventory": inv, "telemetry": tele_res, "voiceover": vo_res, "multicam": mc_res}
 
             elif agent_id == "visual_director":
-                target_dur = float(options.get("target_duration_sec", 90.0))
+                target_dur = float(options.get("target_duration_sec") or mode_meta.get("default_duration_sec", 90.0))
                 bgm_file = options.get("bgm_filename")
                 draft = inspector.auto_draft_shotlist(
                     episode_name,
                     target_duration_sec=target_dur,
                     bgm_filename=bgm_file,
+                    video_mode=video_mode,
                     progress_cb=cb,
                 )
                 artifacts.extend(["01_analysis/shotlist_active.json", "01_analysis/shotlist_active.md"])
-                summary = f"已生成 {len(draft.get('shots', []))} 镜四幕全原速分镜单（待闸门 1 审批）"
+                summary = f"[{mode_meta.get('short_name', video_mode)}] 已生成 {len(draft.get('shots', []))} 镜全原速分镜单（待闸门 1 审批）"
                 result = {"shotlist": draft}
 
             elif agent_id == "music_architect":
@@ -368,38 +391,79 @@ class MultiAgentOrchestrator:
                 if not bgm_path.exists():
                     raise FileNotFoundError(f"未找到曲目文件: {bgm_filename}")
                 ep_dir = episode_store.get_episode_dir(episode_name)
-                target_dur = float(options.get("target_duration_sec", (shotlist or {}).get("actual_total_sec") or 92.0))
+                target_dur = float(options.get("target_duration_sec", (shotlist or {}).get("actual_total_sec") or mode_meta.get("default_duration_sec", 92.0)))
                 beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir, progress_cb=cb)
                 artifacts.append("01_analysis/beats.json")
                 aligned = None
                 if shotlist and options.get("align_shotlist", True):
-                    cb(82, "量化全部分镜切点至强拍整帧网格...")
-                    aligned = beat_sync.align_shotlist_to_beats(shotlist, beats)
+                    lock_drop = bool(
+                        options["lock_climax_to_drop"]
+                        if options.get("lock_climax_to_drop") is not None
+                        else mode_meta.get("lock_climax_to_drop", True)
+                    )
+                    cb(82, "量化全部分镜切点至强拍整帧网格（含高潮撞 Drop）..." if lock_drop else "量化分镜切点至强拍整帧网格...")
+                    aligned = beat_sync.align_shotlist_to_beats(
+                        shotlist,
+                        beats,
+                        lock_climax_to_drop=lock_drop,
+                        climax_shot_id=options.get("climax_shot_id"),
+                        media_inventory=detail.get("media_inventory"),
+                    )
                     episode_store.save_shotlist(episode_name, aligned)
                     artifacts.append("01_analysis/shotlist_active.json")
-                summary = f"{beats.get('track', bgm_filename)} · {beats.get('bpm')} BPM（强拍 {beats.get('strong_beat_interval_sec')}s）"
+                drop_note = ""
+                if aligned and aligned.get("drop_lock_report", {}).get("locked"):
+                    dlr = aligned["drop_lock_report"]
+                    drop_note = f" · {dlr.get('climax_shot_id')}撞Drop@{dlr.get('target_drop_sec')}s"
+                summary = f"{beats.get('track', bgm_filename)} · {beats.get('bpm')} BPM（强拍 {beats.get('strong_beat_interval_sec')}s）{drop_note}"
                 result = {"beats": beats, "aligned_shotlist": aligned}
 
             elif agent_id == "render_engineer":
                 render_mode = options.get("render_mode", "preview")
                 gates = detail.get("gates", {})
-                if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
-                    self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
-                    self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
-                    return {"blocked": True, "gate": "gate_1_shotlist"}
-                if render_mode == "final" and gates.get("gate_2_preview", {}).get("status") != "approved" and not options.get("skip_gate_check"):
-                    self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 2 预览验收")
-                    self._emit_log(episode_name, run_id, agent_id, "闸门 2（预览验收）尚未通过，终版渲染已阻断。", level="warn")
-                    return {"blocked": True, "gate": "gate_2_preview"}
-                res = renderer.render_episode(
-                    episode_name,
-                    mode=render_mode,
-                    options=options,
-                    progress_cb=cb,
+                is_vertical_dispatch = (render_mode == "vertical") or (
+                    video_mode == "vertical_sprint"
+                    and render_mode in ("preview", "final")
+                    and not options.get("force_landscape")
                 )
-                artifacts.append(res.get("rel_path", ""))
-                summary = f"渲染完成：{res.get('filename')}（{res.get('size_mb')} MB）"
-                result = res
+                if is_vertical_dispatch:
+                    if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                        self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
+                        self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
+                        return {"blocked": True, "gate": "gate_1_shotlist"}
+                    v_opts = {
+                        "layout": mode_meta.get("vertical_layout", "cinema_blur"),
+                        "target_duration_sec": mode_meta.get("default_duration_sec", 25.0),
+                        **options,
+                    }
+                    res = vertical_export.render_vertical_highlight(
+                        episode_name,
+                        options=v_opts,
+                        progress_cb=cb,
+                    )
+                    artifacts.append(res.get("rel_path", ""))
+                    summary = f"竖屏渲染完成：{res.get('filename')}（9:16 {res.get('layout')} · {res.get('size_mb')} MB · {res.get('elapsed_sec')}s）"
+                    result = res
+                else:
+                    if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                        self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
+                        self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
+                        return {"blocked": True, "gate": "gate_1_shotlist"}
+                    if render_mode == "final" and gates.get("gate_2_preview", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                        self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 2 预览验收")
+                        self._emit_log(episode_name, run_id, agent_id, "闸门 2（预览验收）尚未通过，终版渲染已阻断。", level="warn")
+                        return {"blocked": True, "gate": "gate_2_preview"}
+                    res = renderer.render_episode(
+                        episode_name,
+                        mode=render_mode,
+                        options={**options, "video_mode": video_mode},
+                        progress_cb=cb,
+                    )
+                    artifacts.append(res.get("rel_path", ""))
+                    cs = res.get("cache_stats") or {}
+                    cache_tag = f" · 缓存{cs.get('hits', 0)}/{cs.get('total', 0)} · {cs.get('elapsed_sec', '-')}s" if cs else ""
+                    summary = f"渲染完成：{res.get('filename')}（{res.get('size_mb')} MB{cache_tag}）"
+                    result = res
 
             elif agent_id == "qa_publisher":
                 export_filename = options.get("export_filename")
@@ -561,6 +625,22 @@ class MultiAgentOrchestrator:
                     )
                     summary = f"Stage 3 完成：终版 {ren_res['filename']}、QA、封面与 CC-BY 发布包已交付，待用户最终确认。"
                     self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
+            elif effective_mode == "vertical":
+                self._emit_log(episode_name, run_id, "orchestrator", "启动 9:16 竖屏高光派生流水线（RenderHudEngineer -> QualityAssuranceReviewer）")
+                vres = self._execute_single_agent(
+                    episode_name,
+                    run_id,
+                    "render_engineer",
+                    {**options, "render_mode": "vertical"},
+                )
+                self._execute_single_agent(
+                    episode_name,
+                    run_id,
+                    "qa_publisher",
+                    {"export_filename": vres["filename"], "generate_publish_kit": False},
+                )
+                summary = f"竖屏 9:16 派生完成：{vres['filename']}（{vres['size_mb']} MB）并已通过自动 QA"
+                self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
             else:
                 raise ValueError(f"不支持的执行模式: {effective_mode}")
 

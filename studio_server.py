@@ -18,8 +18,75 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
-from pipeline import beat_sync, config, episode_store, hud_renderer, qa_publish, telemetry
+from pipeline import beat_sync, config, episode_store, hud_renderer, multicam, qa_publish, route_intro, telemetry, voiceover
 from pipeline.orchestrator import ORCHESTRATOR
+
+
+def _build_ai_handoff_prompt(ep_name: str) -> str:
+    """生成可直接粘贴进任意 AI 对话（Antigravity / Claude / ChatGPT / Cursor）的编导交接包。"""
+    detail = episode_store.get_episode_detail(ep_name)
+    mode_meta = detail.get("video_mode_meta") or config.get_video_mode(detail.get("video_mode"))
+    inv = detail.get("media_inventory") or {}
+    clips = inv.get("clips") or []
+    cs_list = detail.get("contact_sheets") or []
+    sl = detail.get("shotlist") or {}
+    shots = sl.get("shots") or []
+    beats = detail.get("beats_summary") or {}
+    tel = detail.get("telemetry_summary") or {}
+    vo = detail.get("voiceover_analysis") or {}
+    mc = detail.get("multicam_sync") or {}
+
+    lines = [
+        f"请作为我的骑行 Vlog AI 编导，基于本工作区已有分析产物，协助我审看和优化期次 `{ep_name}` 的剪辑方案：",
+        "",
+        "## 1. 期次与视频模式",
+        f"- 工作区路径：`{WORKSPACE_ROOT}`",
+        f"- 期次目录：`episodes/{ep_name}`",
+        f"- 原始素材目录（绝对只读）：`{detail.get('raw_dir', '')}`（共 `{len(clips)}` 段原片）",
+        f"- 当前模式：**{mode_meta.get('name')}**（`{mode_meta.get('id')}` · `{mode_meta.get('badge')}`）",
+        f"- 模式核心策略：{mode_meta.get('description', '')}",
+        f"- 启用 HUD：`{detail.get('use_hud')}`（样式 `{mode_meta.get('hud_style', 'safa_minimal')}`）",
+        "",
+        "## 2. 必看分析产物（请优先读取）",
+        f"- 媒体体检与声画窗口：`episodes/{ep_name}/01_analysis/media_inventory.json`、`activity_metrics.json`",
+        f"- 接触表图片（共 {len(cs_list)} 张，用于肉眼挑最帅机位与排除低头/停顿帧）：",
+    ]
+    for cs in cs_list[:8]:
+        lines.append(f"  - `{cs['rel_path']}`")
+    if len(cs_list) > 8:
+        lines.append(f"  - … 其余 {len(cs_list) - 8} 张位于 `episodes/{ep_name}/01_analysis/contact_sheets/`")
+    if detail.get("shotlist_filename"):
+        lines.append(f"- 当前分镜单：`episodes/{ep_name}/01_analysis/{detail['shotlist_filename']}`（共 `{len(shots)}` 镜，总时长 `{sl.get('actual_total_sec', '-')}s`）")
+    if beats:
+        lines.append(
+            f"- 配乐节拍：`{beats.get('track', '-')}` · `{beats.get('bpm', '-')} BPM` · 主 Drop：`{beats.get('drop_points', [])[:3]}`"
+        )
+    if tel:
+        st = tel.get("summary") or tel
+        lines.append(
+            f"- 遥测摘要：总里程 `{st.get('total_distance_km', '-')} km`，总爬升 `+{st.get('total_ascent_m', '-')} m`，极速 `{st.get('max_speed_kmh', '-')} km/h`"
+        )
+    if vo:
+        lines.append(
+            f"- 口播 VAD：`{vo.get('speech_clip_count', 0)}/{vo.get('clip_count', 0)}` 段含清晰人声（共 `{vo.get('total_speech_sec', 0)}s`），SRT：`{detail.get('subtitles_rel_path') or '待生成'}`"
+        )
+    if mc:
+        lines.append(f"- 多机位同步：{mc.get('summary', '')}")
+
+    lines.extend(
+        [
+            "",
+            "## 3. 不可违背的硬性红线",
+            "1. 原始素材绝对只读，严禁移动/改名/覆盖/删除；严禁使用后期假 ND 模糊（tmix/tblend/minterpolate）或阶跃变速，全片锁死 `1.0x` 原速。",
+            "2. 所有渲染输出必须版本递增（`preview-vN` / `final-vN` / `vertical-vN`），绝不覆盖历史成片。",
+            "3. 叠加速度 HUD 前须完成 >=2 个视觉物理事件点的时间同步核验，且必须在 HDR 调色之后叠加。",
+            "",
+            "## 4. 本次请帮我完成",
+            "- 查看上述接触表与当前分镜单，指出需要删减的平淡/遮挡/卡顿镜头，并给出优化后的起止秒数与高潮撞 Drop 方案；",
+            "- 如需直接落盘，请更新 `episodes/" + ep_name + "/01_analysis/shotlist_active.json` 并提示我在 SAFA Studio 前端刷新审片或一键渲染。",
+        ]
+    )
+    return "\n".join(lines)
 
 WEB_DIR = WORKSPACE_ROOT / "web"
 
@@ -262,8 +329,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         "color": config.load_color_presets(),
                         "audio": config.load_audio_profiles(),
                         "hud": config.load_hud_config(),
+                        "hud_themes": hud_renderer.list_hud_themes(),
+                        "modes": config.load_video_modes(),
                     }
                 )
+                return
+
+            if path == "/api/hud/themes":
+                self._send_json({"themes": hud_renderer.list_hud_themes()})
+                return
+
+            if path == "/api/modes":
+                self._send_json(config.load_video_modes())
                 return
 
             if path == "/api/bgm":
@@ -281,6 +358,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     detail["agents"] = snap["agents"]
                     detail["active_run_id"] = snap["active_run_id"]
                     detail["recent_logs"] = snap["logs"]
+                    ep_st = episode_store.get_episode_state(ep_name)
+                    if ep_st.get("last_render_cache_stats"):
+                        detail["last_render_cache_stats"] = ep_st["last_render_cache_stats"]
                     # 兼容补齐遥测 sensors 展示字段与发布包 markdown_rel_path
                     ts = detail.get("telemetry_summary")
                     if isinstance(ts, dict):
@@ -303,6 +383,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     plan.setdefault("total_mb", plan.get("reclaimable_mb", 0.0))
                     self._send_json(plan)
                     return
+                if sub == "/handoff-prompt":
+                    prompt_text = _build_ai_handoff_prompt(ep_name)
+                    self._send_json({"ok": True, "episode": ep_name, "prompt": prompt_text})
+                    return
 
             self._send_json({"error": f"Unknown GET endpoint: {path}"}, HTTPStatus.NOT_FOUND)
         except FileNotFoundError as exc:
@@ -320,12 +404,14 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
 
             if path == "/api/episodes":
+                raw_use_hud = body.get("use_hud", None)
                 ep = episode_store.create_episode(
                     name=str(body.get("name", "")).strip(),
                     raw_dir=str(body.get("raw_dir", "")).strip(),
                     telemetry_file=(str(body.get("telemetry_file", "")).strip() or None),
-                    use_hud=bool(body.get("use_hud", False)),
+                    use_hud=(bool(raw_use_hud) if raw_use_hud is not None else None),
                     style_note=str(body.get("style_note", "")).strip(),
+                    video_mode=str(body.get("video_mode", "safa_cinema")).strip() or "safa_cinema",
                 )
                 self._send_json({"ok": True, "episode": ep}, HTTPStatus.CREATED)
                 return
@@ -361,10 +447,36 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     bgm_path = config.BGM_DIR / bgm_filename
                     ep_dir = episode_store.get_episode_dir(ep_name)
                     target_dur = float(body.get("target_duration_sec", sl.get("actual_total_sec") or 92.0))
+                    lock_drop = bool(body.get("lock_climax_to_drop", True))
+                    climax_id = body.get("climax_shot_id") or None
+                    media_inv = config.load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
                     beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir)
-                    aligned = beat_sync.align_shotlist_to_beats(sl, beats)
+                    aligned = beat_sync.align_shotlist_to_beats(
+                        sl,
+                        beats,
+                        lock_climax_to_drop=lock_drop,
+                        climax_shot_id=climax_id,
+                        media_inventory=media_inv,
+                    )
                     saved = episode_store.save_shotlist(ep_name, aligned)
-                    self._send_json({"ok": True, "shotlist": aligned, "beats": beats, "saved": saved})
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "shotlist": aligned,
+                            "beats": beats,
+                            "drop_lock_report": aligned.get("drop_lock_report"),
+                            "saved": saved,
+                        }
+                    )
+                    return
+
+                if sub == "/export/vertical":
+                    res = ORCHESTRATOR.start_run(
+                        ep_name,
+                        mode="vertical",
+                        options=body or {},
+                    )
+                    self._send_json(res, HTTPStatus.ACCEPTED)
                     return
 
                 m_gate = re.match(r"^/gates/(gate_1_shotlist|gate_2_preview)$", sub)
@@ -409,13 +521,66 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     tele_file = body.get("telemetry_file")
                     sample_t = body.get("sample_t_sec")
                     bg_frame = body.get("bg_frame_path")
+                    hud_style = body.get("hud_style") or None
                     res = hud_renderer.render_hud_preview_png(
                         ep_name,
                         telemetry_file=tele_file,
                         sample_t_sec=(float(sample_t) if sample_t is not None and sample_t != "" else None),
                         bg_frame_path=bg_frame,
+                        hud_style=hud_style,
                     )
                     self._send_json({"ok": True, "preview": res})
+                    return
+
+                if sub == "/hud/gallery":
+                    tele_file = body.get("telemetry_file")
+                    sample_t = body.get("sample_t_sec")
+                    bg_frame = body.get("bg_frame_path")
+                    res = hud_renderer.render_hud_theme_gallery(
+                        ep_name,
+                        telemetry_file=tele_file,
+                        sample_t_sec=(float(sample_t) if sample_t is not None and sample_t != "" else None),
+                        bg_frame_path=bg_frame,
+                    )
+                    self._send_json({"ok": True, "gallery": res})
+                    return
+
+                if sub == "/voiceover/analyze":
+                    run_whisper = bool(body.get("run_whisper", False))
+                    vo_res = voiceover.analyze_episode_voiceover(ep_name, run_whisper=run_whisper)
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "voiceover_analyze"})
+                    self._send_json({"ok": True, "voiceover": vo_res})
+                    return
+
+                if sub == "/multicam/sync":
+                    mc_res = multicam.analyze_episode_multicam(ep_name)
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "multicam_sync"})
+                    self._send_json({"ok": True, "multicam": mc_res})
+                    return
+
+                if sub == "/route-intro/preview":
+                    ep_dir = episode_store.get_episode_dir(ep_name)
+                    ri_dir = ep_dir / "02_work" / "route_intro"
+                    intro_res = route_intro.render_route_intro_clip(
+                        episode_name=ep_name,
+                        width=1280,
+                        height=720,
+                        fps=24,
+                        out_mp4=ri_dir / "intro_preview.mp4",
+                        duration_sec=float(body.get("duration_sec", 4.0)),
+                        title=body.get("title"),
+                        subtitle=body.get("subtitle"),
+                    )
+                    outro_res = route_intro.render_summary_outro_clip(
+                        episode_name=ep_name,
+                        width=1280,
+                        height=720,
+                        fps=24,
+                        out_mp4=ri_dir / "outro_preview.mp4",
+                        duration_sec=3.2,
+                    )
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "route_intro_preview"})
+                    self._send_json({"ok": True, "intro": intro_res, "outro": outro_res})
                     return
 
                 if sub == "/agents/run":
@@ -485,6 +650,16 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 shotlist = body.get("shotlist", body)
                 saved = episode_store.save_shotlist(ep_name, shotlist)
                 self._send_json({"ok": True, "shotlist": shotlist, **saved})
+                return
+
+            m_mode = re.match(r"^/api/episodes/([^/]+)/mode$", path)
+            if m_mode:
+                ep_name = urllib.parse.unquote(m_mode.group(1))
+                video_mode = str(body.get("video_mode", "")).strip()
+                apply_hud = bool(body.get("apply_recommended_hud", False))
+                res = episode_store.set_episode_mode(ep_name, video_mode, apply_recommended_hud=apply_hud)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "video_mode": res["video_mode"]})
+                self._send_json({"ok": True, **res})
                 return
 
             self._send_json({"error": f"Unknown PUT endpoint: {path}"}, HTTPStatus.NOT_FOUND)

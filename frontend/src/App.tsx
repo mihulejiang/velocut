@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   Cpu,
   Film,
   Layers,
@@ -10,13 +12,23 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Sparkles,
   Sun,
   Terminal,
   Trash2,
   Workflow,
   X,
 } from 'lucide-react';
-import type { BgmTrack, CanvasNodeKey, EpisodeDetail, EpisodeListItem, HealthResponse, LogEntry, PresetsBundle } from './types';
+import type {
+  BgmTrack,
+  CanvasNodeKey,
+  EpisodeDetail,
+  EpisodeListItem,
+  HealthResponse,
+  LogEntry,
+  PresetsBundle,
+  VideoModeMeta,
+} from './types';
 import { api } from './api';
 import { cn, StudioDialog } from './components/ui';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
@@ -34,6 +46,7 @@ export default function App() {
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
   const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
   const [presets, setPresets] = useState<PresetsBundle | null>(null);
+  const [videoModes, setVideoModes] = useState<VideoModeMeta[]>([]);
   const [selectedNode, setSelectedNode] = useState<CanvasNodeKey | null>(null);
 
   // Realtime SSE + Logs
@@ -44,12 +57,16 @@ export default function App() {
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   // Dialogs & Toasts
+  const [modeModalOpen, setModeModalOpen] = useState(false);
+  const [applyModeHud, setApplyModeHud] = useState(false);
+  const [handoffText, setHandoffText] = useState<string | null>(null);
   const [newEpOpen, setNewEpOpen] = useState(false);
   const [newEpForm, setNewEpForm] = useState({
     name: '',
     raw_dir: '',
     telemetry_file: '',
     use_hud: false,
+    video_mode: 'safa_cinema',
     style_note: 'SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR + 零假 ND）',
   });
   const [lightbox, setLightbox] = useState<{
@@ -93,16 +110,18 @@ export default function App() {
 
   const bootstrap = useCallback(async () => {
     try {
-      const [h, eps, bgm, pre] = await Promise.all([
+      const [h, eps, bgm, pre, modesRes] = await Promise.all([
         api.getHealth(),
         api.listEpisodes(),
         api.getBgmCatalog(),
         api.getPresets(),
+        api.getModes(),
       ]);
       setHealth(h);
       setEpisodes(eps.episodes || []);
       setBgmTracks(bgm.tracks || []);
       setPresets(pre);
+      setVideoModes(modesRes.modes || pre.modes?.modes || []);
       const first = eps.episodes?.[0]?.name || '';
       if (first) {
         setCurrentName((prev) => prev || first);
@@ -215,17 +234,17 @@ export default function App() {
       {/* ====================================================================
           Ultra-clean Floating Top Bar (48px)
           ==================================================================== */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3.5 backdrop-blur-xl">
+      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3 backdrop-blur-xl">
         {/* Left: Brand & Episode Picker */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow-sm">
               <Film className="size-3.5" />
             </span>
-            <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)]">SAFA Studio</h1>
+            <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">SAFA Studio</h1>
           </div>
 
-          <span className="h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
+          <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
 
           <select
             aria-label="选择骑行期次"
@@ -234,7 +253,7 @@ export default function App() {
               setSelectedNode(null);
               setCurrentName(e.target.value);
             }}
-            className="max-w-[230px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-cyan)]"
+            className="h-7 max-w-[190px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap truncate focus:outline-none focus:border-[var(--accent-cyan)]"
           >
             {episodes.map((ep) => (
               <option key={ep.name} value={ep.name}>
@@ -246,30 +265,45 @@ export default function App() {
           <button
             type="button"
             onClick={() => setNewEpOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] transition cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Plus className="size-3.5 text-[var(--accent-orange)]" />
             新建
           </button>
+
+          {episode && (
+            <button
+              type="button"
+              onClick={() => setModeModalOpen(true)}
+              title="切换本期骑行视频模式（6 大模式）"
+              className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Sparkles className="size-3 text-sky-400 shrink-0" />
+              <span>{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+              <span className="hidden 2xl:inline text-[10px] text-sky-200/70">
+                · {episode.video_mode_meta?.aspect || '16:9'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Center: View Mode Segmented Switch */}
         <nav
           aria-label="工作台主视图"
-          className="flex items-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5"
+          className="flex items-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5 shrink-0"
         >
           <button
             type="button"
             onClick={() => setViewMode('canvas')}
             aria-pressed={viewMode === 'canvas'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
               viewMode === 'canvas'
                 ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-white/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
-            <Workflow className="size-3.5 text-[var(--accent-cyan)]" />
+            <Workflow className="size-3.5 text-[var(--accent-cyan)] shrink-0" />
             节点画布
           </button>
           <button
@@ -277,24 +311,49 @@ export default function App() {
             onClick={() => setViewMode('timeline')}
             aria-pressed={viewMode === 'timeline'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
               viewMode === 'timeline'
                 ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-white/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
-            <Layers className="size-3.5 text-[var(--accent-orange)]" />
+            <Layers className="size-3.5 text-[var(--accent-orange)] shrink-0" />
             影院时间线
           </button>
         </nav>
 
-        {/* Right: Primary Orchestrator CTA + Engine Pill + Theme */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Primary Orchestrator CTA + AI Handoff + Engine Pill + Theme */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {currentName && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await api.getHandoffPrompt(currentName);
+                  setHandoffText(res.prompt);
+                  try {
+                    await navigator.clipboard.writeText(res.prompt);
+                    toast('AI 编导交接包已复制到剪贴板，可直接粘贴到任意 AI 对话', 'ok');
+                  } catch {
+                    toast('已生成 AI 编导交接包，请从弹窗复制', 'info');
+                  }
+                } catch (e: any) {
+                  toast(e.message, 'err');
+                }
+              }}
+              title="一键生成并复制 AI 编导交接包，可粘贴进 Antigravity / Claude / ChatGPT 继续审片剪辑"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] transition cursor-pointer whitespace-nowrap"
+            >
+              <ClipboardCopy className="size-3 text-[var(--accent-cyan)] shrink-0" />
+              <span className="hidden lg:inline">AI 交接包</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={isRunning}
             onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_0_20px_-4px_rgba(249,115,22,0.65)] hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-[0_0_20px_-4px_rgba(249,115,22,0.65)] hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
@@ -306,7 +365,7 @@ export default function App() {
           <button
             type="button"
             {...({ popovertarget: 'safa-env-popover' } as any)}
-            className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
             <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-emerald-400' : 'bg-amber-400')} />
             <Cpu className="size-3" />
@@ -548,13 +607,49 @@ export default function App() {
               className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
             />
           </label>
+          <div className="space-y-1.5 text-xs">
+            <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {videoModes.map((m) => {
+                const active = newEpForm.video_mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      setNewEpForm({
+                        ...newEpForm,
+                        video_mode: m.id,
+                        use_hud: Boolean(m.default_use_hud),
+                        style_note: m.description,
+                      })
+                    }
+                    className={cn(
+                      'rounded-xl border p-2 text-start transition cursor-pointer',
+                      active
+                        ? 'border-[var(--accent-orange)] bg-orange-500/12'
+                        : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11.5px] font-semibold text-[var(--text-primary)] truncate">{m.short_name}</span>
+                      <span className="rounded bg-white/5 px-1.5 py-[1px] text-[9.5px] text-[var(--text-muted)] shrink-0">
+                        {m.aspect}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[var(--text-muted)] truncate">{m.badge}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <label className="flex items-center gap-2 text-xs cursor-pointer">
             <input
               type="checkbox"
               checked={newEpForm.use_hud}
               onChange={(e) => setNewEpForm({ ...newEpForm, use_hud: e.target.checked })}
             />
-            <span>启用 SAFA 极简骑行 HUD 仪表盘（需完成 ≥2 事件点同步核验）</span>
+            <span>启用骑行 HUD 仪表盘（需完成 ≥2 事件点同步核验）</span>
           </label>
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -572,6 +667,117 @@ export default function App() {
             </button>
           </div>
         </form>
+      </StudioDialog>
+
+      {/* 6-Mode Switcher Dialog */}
+      <StudioDialog
+        open={modeModalOpen}
+        onClose={() => setModeModalOpen(false)}
+        title="切换骑行视频剪辑模式"
+        subtitle="切换模式后可重新运行「视觉编导」按新模式自动重排分镜，原有历史成片永不覆盖"
+        className="w-[min(92vw,740px)]"
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {videoModes.map((m) => {
+              const isCurrent = episode?.video_mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={async () => {
+                    if (!currentName) return;
+                    try {
+                      await api.setEpisodeMode(currentName, m.id, applyModeHud);
+                      setModeModalOpen(false);
+                      toast(`已切换至「${m.name}」模式`, 'ok');
+                      await Promise.all([loadEpisodeDetail(currentName), bootstrap()]);
+                    } catch (e: any) {
+                      toast(e.message, 'err');
+                    }
+                  }}
+                  className={cn(
+                    'rounded-xl border p-3 text-start transition cursor-pointer space-y-1.5',
+                    isCurrent
+                      ? 'border-[var(--accent-orange)] bg-orange-500/12 ring-1 ring-orange-400/40'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--accent-cyan)]'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-semibold text-[var(--text-primary)] truncate">{m.name}</span>
+                      {isCurrent && <Check className="size-3.5 text-orange-400 shrink-0" />}
+                    </div>
+                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] shrink-0">
+                      {m.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-[var(--text-muted)] pt-0.5">
+                    <span>默认 {m.default_duration_sec}s</span>
+                    <span>· HUD: {m.hud_style}</span>
+                    <span>· BGM {m.bgm_base_db}dB</span>
+                    {m.enable_route_intro && <span className="text-rose-300">· 4s轨迹开场</span>}
+                    {m.enable_voiceover_vad && <span className="text-emerald-300">· 人声VAD/SRT</span>}
+                    {m.enable_multicam && <span className="text-amber-300">· FFT多机位</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={applyModeHud}
+              onChange={(e) => setApplyModeHud(e.target.checked)}
+            />
+            <span>切换模式时同步更新本期 HUD 开关为该模式推荐值</span>
+          </label>
+        </div>
+      </StudioDialog>
+
+      {/* AI Director Handoff Prompt Dialog */}
+      <StudioDialog
+        open={Boolean(handoffText)}
+        onClose={() => setHandoffText(null)}
+        title="AI 编导交接包（免 API Key 直接粘贴进任意 AI 对话）"
+        subtitle="包含本期原片路径、模式策略、接触表索引、遥测/VAD/多机位摘要与全部红线约束"
+        className="w-[min(92vw,700px)]"
+      >
+        {handoffText && (
+          <div className="space-y-3">
+            <textarea
+              readOnly
+              value={handoffText}
+              rows={14}
+              className="studio-scroll w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(handoffText);
+                    toast('已复制到剪贴板', 'ok');
+                  } catch {
+                    toast('请全选上方文本框手动复制', 'info');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                <ClipboardCopy className="size-3.5" />
+                再次复制
+              </button>
+              <button
+                type="button"
+                onClick={() => setHandoffText(null)}
+                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        )}
       </StudioDialog>
 
       <StudioDialog

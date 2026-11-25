@@ -25,6 +25,7 @@ COLOR_PRESETS_PATH: Path = PRESETS_DIR / "color_grades.json"
 AUDIO_PROFILES_PATH: Path = PRESETS_DIR / "audio_profiles.json"
 HUD_CONFIG_PATH: Path = PRESETS_DIR / "hud_safa_minimal.json"
 HUD_XML_PATH: Path = PRESETS_DIR / "hud_safa_minimal.xml"
+VIDEO_MODES_PATH: Path = PRESETS_DIR / "video_modes.json"
 
 
 def _resolve_binary(name: str, preferred_paths: list[str]) -> str:
@@ -203,6 +204,54 @@ def save_hud_config(data: dict[str, Any]) -> dict[str, Any]:
     sync_policy["require_min_events"] = max(2, int(sync_policy.get("require_min_events", 2)))
     save_json(HUD_CONFIG_PATH, sanitized)
     return sanitized
+
+
+def load_video_modes() -> dict[str, Any]:
+    """加载全部骑行视频剪辑模式预设（safa_cinema / kom_descent / voiceover_guide / vertical_sprint / group_multicam / touring_story）。"""
+    data = load_json(VIDEO_MODES_PATH, default={})
+    if not isinstance(data, dict):
+        data = {}
+    modes = data.get("modes")
+    if not isinstance(modes, list) or not modes:
+        modes = [
+            {
+                "id": "safa_cinema",
+                "name": "SAFA 电影高光",
+                "short_name": "SAFA 高光",
+                "badge": "16:9 · 经典",
+                "accent": "orange",
+                "aspect": "16:9",
+                "default_duration_sec": 90,
+                "shot_duration_range": [3.2, 11.2],
+                "default_use_hud": False,
+                "hud_style": "safa_minimal",
+                "default_color_preset": "safa_hdr_daylight",
+                "bgm_strategy": "balanced",
+                "bgm_base_db": -2.5,
+                "lock_climax_to_drop": True,
+                "enable_route_intro": False,
+                "enable_summary_outro": False,
+                "enable_voiceover_vad": False,
+                "enable_multicam": False,
+                "description": "偏 SAFA Brian 电影速度感：四幕叙事、全 1.0x 原速、≥85% 强拍硬切 + 高潮撞 Drop、通透 HDR 调色与极简底部 HUD。",
+            }
+        ]
+    return {
+        "schema_version": int(data.get("schema_version", 1)),
+        "default_mode": str(data.get("default_mode") or modes[0]["id"]),
+        "modes": modes,
+    }
+
+
+def get_video_mode(mode_id: str | None) -> dict[str, Any]:
+    """按 ID 获取骑行视频模式定义，未命中时安全回退至默认模式。"""
+    bundle = load_video_modes()
+    modes = bundle["modes"]
+    target = str(mode_id or bundle["default_mode"]).strip()
+    for m in modes:
+        if m.get("id") == target:
+            return copy.deepcopy(m)
+    return copy.deepcopy(modes[0])
 
 
 def next_version_path(export_dir: Path, prefix: str, ext: str = ".mp4") -> Path:

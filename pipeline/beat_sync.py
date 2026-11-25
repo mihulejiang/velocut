@@ -225,7 +225,7 @@ def analyze_bgm_beats(
             best_phase = float(ph)
     phase_sec = round(best_phase, 3)
 
-    # 5. 检测能量跃升点（Drop / 副歌切入点）
+    # 5. 检测能量跃升点（Drop / 副歌切入点）与 Intro/Build-up/Drop/Outro 段落结构
     drop_points: list[dict[str, Any]] = []
     if len(rms_1s_db) >= 12:
         rms_arr = np.array(rms_1s_db, dtype=np.float64)
@@ -234,14 +234,18 @@ def analyze_bgm_beats(
             before = float(np.mean(rms_arr[max(0, s - 6) : s]))
             after = float(np.mean(rms_arr[s : min(len(rms_arr), s + 4)]))
             deltas[s] = after - before
-        peaks, _ = find_peaks(deltas, height=2.8, distance=10)
+        peaks, _ = find_peaks(deltas, height=2.5, distance=10)
         for pk in peaks:
             s_idx = int(pk)
             before = float(np.mean(rms_arr[max(0, s_idx - 6) : s_idx]))
             after = float(np.mean(rms_arr[s_idx : min(len(rms_arr), s_idx + 4)]))
+            # 精确吸附到最近的强拍网格点（相位于 phase_sec）
+            n_g = max(1, int(round((float(s_idx) - phase_sec) / strong_beat_interval)))
+            q_sec = round(phase_sec + n_g * strong_beat_interval, 3)
             drop_points.append(
                 {
                     "time_sec": round(float(s_idx), 2),
+                    "quantized_sec": q_sec,
                     "delta_db": round(after - before, 2),
                     "rms_before_db": round(before, 2),
                     "rms_after_db": round(after, 2),
@@ -250,6 +254,8 @@ def analyze_bgm_beats(
         drop_points.sort(key=lambda d: -d["delta_db"])
         drop_points = drop_points[:8]
         drop_points.sort(key=lambda d: d["time_sec"])
+
+    sections = _derive_bgm_sections(rms_1s_db, drop_points, phase_sec, strong_beat_interval, duration_sec)
 
     # 6. 推荐选段起止
     eff_target = min(float(target_duration_sec), max(10.0, duration_sec - 1.0))
@@ -320,6 +326,7 @@ def analyze_bgm_beats(
         "selected_bgm_duration_sec": round(eff_target, 2),
         "selection_reason": sel_reason,
         "drop_points": drop_points,
+        "sections": sections,
         "rms_1s_db": rms_1s_db,
         "beats": beats_list,
     }
@@ -332,51 +339,100 @@ def analyze_bgm_beats(
     return result
 
 
-def align_shotlist_to_beats(shotlist: dict[str, Any], beats: dict[str, Any]) -> dict[str, Any]:
-    """将分镜单所有镜头的出点/帧数按 target_fps 整帧量化至 strong_beat_interval_sec 网格。
+def _derive_bgm_sections(
+    rms_1s_db: list[float],
+    drop_points: list[dict[str, Any]],
+    phase_sec: float,
+    strong_beat_interval: float,
+    duration_sec: float,
+) -> dict[str, Any]:
+    """根据 1s 能量曲线与 Drop 峰推导 Intro / Build-up / Primary Drop / Outro 段落结构。"""
+    grid = max(0.2, float(strong_beat_interval or 0.8))
+    enriched_drops: list[dict[str, Any]] = []
+    for d in drop_points or []:
+        t_raw = float(d.get("time_sec", 0.0))
+        q = float(d.get("quantized_sec") or (phase_sec + max(1, round((t_raw - phase_sec) / grid)) * grid))
+        enriched_drops.append(
+            {
+                "raw_sec": round(t_raw, 2),
+                "quantized_sec": round(q, 3),
+                "delta_db": round(float(d.get("delta_db", 0.0)), 2),
+            }
+        )
 
-    强制保持 speed=1.0 与 digital_nd=False，切点误差严格控制在 <= 1000/(2*fps) ms。
-    """
-    aligned = copy.deepcopy(shotlist)
-    fps = int(aligned.get("target_fps", 24) or 24)
-    aligned["target_fps"] = fps
+    # 若 drop_points 缺失（兼容旧 beats.json），从 rms_1s_db 现场检测
+    if not enriched_drops and len(rms_1s_db) >= 12:
+        rms_arr = np.array(rms_1s_db, dtype=np.float64)
+        deltas = np.zeros(len(rms_arr), dtype=np.float64)
+        for s in range(4, len(rms_arr) - 4):
+            before = float(np.mean(rms_arr[max(0, s - 6) : s]))
+            after = float(np.mean(rms_arr[s : min(len(rms_arr), s + 4)]))
+            deltas[s] = after - before
+        peaks, _ = find_peaks(deltas, height=2.5, distance=10)
+        for pk in peaks:
+            t_raw = float(pk)
+            q = phase_sec + max(1, round((t_raw - phase_sec) / grid)) * grid
+            enriched_drops.append({"raw_sec": round(t_raw, 2), "quantized_sec": round(q, 3), "delta_db": round(float(deltas[pk]), 2)})
+        enriched_drops.sort(key=lambda x: x["raw_sec"])
 
-    grid = float(
-        (beats or {}).get("strong_beat_interval_sec")
-        or (aligned.get("bgm") or {}).get("strong_beat_interval_sec")
-        or 0.8
-    )
-    if grid <= 0.05:
-        grid = 0.8
+    early = [d for d in enriched_drops if 6.0 <= d["quantized_sec"] <= 48.0]
+    primary = max(early, key=lambda d: d["delta_db"]) if early else (max(enriched_drops, key=lambda d: d["delta_db"]) if enriched_drops else None)
+    primary_drop_sec = primary["quantized_sec"] if primary else round(phase_sec + round(16.0 / grid) * grid, 3)
 
-    # 同步刷新 BGM 元数据
-    if isinstance(beats, dict) and beats:
-        bgm_meta = aligned.setdefault("bgm", {})
-        if beats.get("track"):
-            bgm_meta["track"] = beats["track"]
-        if beats.get("artist"):
-            bgm_meta["artist"] = beats["artist"]
-        if beats.get("license"):
-            bgm_meta["license"] = beats["license"]
-        if beats.get("file"):
-            bgm_meta["file"] = beats["file"]
-        if beats.get("selected_bgm_start_sec") is not None:
-            bgm_meta["bgm_start_sec"] = float(beats["selected_bgm_start_sec"])
-        elif beats.get("phase_sec") is not None:
-            bgm_meta["bgm_start_sec"] = float(beats["phase_sec"])
-        if beats.get("bpm") is not None:
-            bgm_meta["bpm"] = float(beats["bpm"])
-        bgm_meta["strong_beat_interval_sec"] = round(grid, 4)
+    # 检测尾奏衰减点
+    outro_start = round(max(0.0, duration_sec - 16.0), 1)
+    if len(rms_1s_db) >= 20:
+        tail_ref = float(np.percentile(rms_1s_db, 65))
+        for sec in range(len(rms_1s_db) - 1, max(10, len(rms_1s_db) - 45), -1):
+            if rms_1s_db[sec] >= tail_ref - 2.5:
+                outro_start = float(min(len(rms_1s_db), sec + 2))
+                break
 
-    shots = aligned.get("shots", []) or []
+    return {
+        "intro_end_sec": primary_drop_sec,
+        "build_up_start_sec": round(max(phase_sec, primary_drop_sec - 4.0 * grid), 3),
+        "primary_drop_sec": primary_drop_sec,
+        "climax_drops": enriched_drops[:6],
+        "outro_start_sec": outro_start,
+    }
+
+
+def _score_climax_shot(shot: dict[str, Any], idx: int, total_shots: int) -> float:
+    """启发式评估镜头的高潮强度，用于自动锁定撞向音乐 Drop 的关键动作镜。"""
+    if shot.get("is_climax"):
+        return 1000.0
+    text = f"{shot.get('act', '')} {shot.get('notes', '')}".lower()
+    score = 0.0
+    for kw, w in (
+        ("最高潮", 40.0),
+        ("高潮", 32.0),
+        ("冲出", 22.0),
+        ("大左弯", 18.0),
+        ("压弯", 16.0),
+        ("下坡", 16.0),
+        ("冲刺", 16.0),
+        ("落日", 14.0),
+        ("长堤", 14.0),
+        ("追击", 12.0),
+        ("极速", 18.0),
+    ):
+        if kw in text:
+            score += w
+    dur = float(shot.get("end_sec", 0.0)) - float(shot.get("start_sec", 0.0))
+    score += min(12.0, max(0.0, dur))
+    # 避免选首镜和收尾镜撞 Drop
+    if idx == 0 or idx >= total_shots - 1:
+        score -= 50.0
+    return score
+
+
+def _quantize_pass(shots: list[dict[str, Any]], fps: int, grid: float) -> tuple[float, int]:
+    """将镜头序列按整帧量化到强拍网格，就地更新 timeline_in/out/n_frames/nearest_beat_err_ms。"""
     prev_out = 0.0
     total_frames = 0
-
     for idx, shot in enumerate(shots):
-        # 红线锁定：全原速 1.0x，禁止后期数字 ND
         shot["speed"] = 1.0
         shot["digital_nd"] = False
-
         start_sec = float(shot.get("start_sec", 0.0))
         end_sec = float(shot.get("end_sec", start_sec + 4.0))
         raw_dur = max(grid, end_sec - start_sec)
@@ -390,7 +446,6 @@ def align_shotlist_to_beats(shotlist: dict[str, Any], beats: dict[str, Any]) -> 
         timeline_in = max(0.0, prev_out - dissolve_dur)
         ideal_out = timeline_in + raw_dur
 
-        # 吸附到最近强拍网格，并确保镜头时长至少 1 个强拍周期
         grid_idx = max(1, int(round(ideal_out / grid)))
         target_out = grid_idx * grid
         while target_out - timeline_in < max(1.0, grid * 0.9):
@@ -401,12 +456,10 @@ def align_shotlist_to_beats(shotlist: dict[str, Any], beats: dict[str, Any]) -> 
         out_dur_sec = n_frames / float(fps)
         timeline_out = timeline_in + out_dur_sec
 
-        # 复核切点与最近强拍网格的毫秒误差（理论 <= 1000/(2*fps) ms）
         nearest_grid = round(timeline_out / grid) * grid
         err_ms = (timeline_out - nearest_grid) * 1000.0
         max_allowed_ms = 1000.0 / (2.0 * fps) + 0.5
         if abs(err_ms) > max_allowed_ms:
-            # 微调 +/-1 帧确保最优贴合
             cand_frames = [f for f in (n_frames - 1, n_frames, n_frames + 1) if f >= fps]
             best_f = min(
                 cand_frames,
@@ -428,7 +481,187 @@ def align_shotlist_to_beats(shotlist: dict[str, Any], beats: dict[str, Any]) -> 
 
         prev_out = timeline_out
         total_frames += n_frames
+    return round(prev_out, 3), total_frames
 
-    aligned["actual_total_sec"] = round(prev_out, 3)
+
+def align_shotlist_to_beats(
+    shotlist: dict[str, Any],
+    beats: dict[str, Any],
+    lock_climax_to_drop: bool = True,
+    climax_shot_id: str | None = None,
+    media_inventory: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """将分镜单所有镜头的出点/帧数按 target_fps 整帧量化至 strong_beat_interval_sec 网格，
+    并可选将高潮镜头入点精确锁定撞击音乐主 Drop 第一拍。
+
+    强制保持 speed=1.0 与 digital_nd=False，切点误差严格控制在 <= 1000/(2*fps) ms。
+    """
+    aligned = copy.deepcopy(shotlist)
+    fps = int(aligned.get("target_fps", 24) or 24)
+    aligned["target_fps"] = fps
+
+    grid = float(
+        (beats or {}).get("strong_beat_interval_sec")
+        or (aligned.get("bgm") or {}).get("strong_beat_interval_sec")
+        or 0.8
+    )
+    if grid <= 0.05:
+        grid = 0.8
+
+    bgm_start_sec = float(
+        (beats or {}).get("selected_bgm_start_sec")
+        if (beats or {}).get("selected_bgm_start_sec") is not None
+        else (beats or {}).get("phase_sec", (aligned.get("bgm") or {}).get("bgm_start_sec", 0.0))
+        or 0.0
+    )
+
+    # 同步刷新 BGM 元数据
+    if isinstance(beats, dict) and beats:
+        bgm_meta = aligned.setdefault("bgm", {})
+        if beats.get("track"):
+            bgm_meta["track"] = beats["track"]
+        if beats.get("artist"):
+            bgm_meta["artist"] = beats["artist"]
+        if beats.get("license"):
+            bgm_meta["license"] = beats["license"]
+        if beats.get("file"):
+            bgm_meta["file"] = beats["file"]
+        bgm_meta["bgm_start_sec"] = round(bgm_start_sec, 3)
+        if beats.get("bpm") is not None:
+            bgm_meta["bpm"] = float(beats["bpm"])
+        bgm_meta["strong_beat_interval_sec"] = round(grid, 4)
+
+    shots = aligned.get("shots", []) or []
+    total_sec, total_frames = _quantize_pass(shots, fps, grid)
+
+    # 源片可用时长边界表（防止微调前序镜头时超过原片结尾）
+    clip_max_dur: dict[str, float] = {}
+    if isinstance(media_inventory, dict):
+        for c in media_inventory.get("clips", []):
+            d_val = float(c.get("duration_sec", 0.0) or 0.0)
+            if d_val > 0:
+                clip_max_dur[str(c.get("filename", ""))] = d_val
+
+    drop_lock_report: dict[str, Any] = {
+        "enabled": bool(lock_climax_to_drop),
+        "locked": False,
+        "reason": "未开启或未检测到有效音乐 Drop",
+    }
+
+    if lock_climax_to_drop and len(shots) >= 3 and isinstance(beats, dict):
+        sections = beats.get("sections") or _derive_bgm_sections(
+            beats.get("rms_1s_db") or [],
+            beats.get("drop_points") or [],
+            float(beats.get("phase_sec", 0.0) or 0.0),
+            grid,
+            float(beats.get("duration_sec", total_sec) or total_sec),
+        )
+        raw_drops = sections.get("climax_drops") or []
+        tl_drops = [
+            {
+                "tl_sec": round(float(d["quantized_sec"]) - bgm_start_sec, 3),
+                "delta_db": float(d.get("delta_db", 0.0)),
+            }
+            for d in raw_drops
+            if 4.0 <= (float(d["quantized_sec"]) - bgm_start_sec) <= max(6.0, total_sec - 4.0)
+        ]
+
+        if tl_drops:
+            # 1. 选定高潮镜与目标 Drop
+            target_idx: int | None = None
+            target_drop: dict[str, Any] | None = None
+
+            if climax_shot_id:
+                for i, s in enumerate(shots):
+                    if s.get("shot_id") == climax_shot_id and i >= 1:
+                        target_idx = i
+                        break
+            if target_idx is None:
+                for i, s in enumerate(shots):
+                    if s.get("is_climax") and i >= 1:
+                        target_idx = i
+                        break
+
+            if target_idx is not None:
+                cur_in = float(shots[target_idx]["timeline_in_sec"])
+                target_drop = min(tl_drops, key=lambda d: abs(d["tl_sec"] - cur_in))
+            else:
+                # 综合“距 Drop 近（<= 5.6s）+ 高潮语义分”自动匹配最契合的一镜
+                best_pair: tuple[float, int, dict[str, Any]] | None = None
+                for d in tl_drops:
+                    for i in range(1, len(shots) - 1):
+                        dist = abs(float(shots[i]["timeline_in_sec"]) - d["tl_sec"])
+                        if dist <= max(4.8, grid * 6.5):
+                            sc = _score_climax_shot(shots[i], i, len(shots)) + d["delta_db"] * 3.0 - dist * 5.0
+                            if best_pair is None or sc > best_pair[0]:
+                                best_pair = (sc, i, d)
+                if best_pair is not None:
+                    _, target_idx, target_drop = best_pair
+                else:
+                    # 退回：选主 Drop 附近最近的镜头
+                    primary_d = max(tl_drops, key=lambda d: d["delta_db"])
+                    target_idx = min(range(1, len(shots) - 1), key=lambda i: abs(float(shots[i]["timeline_in_sec"]) - primary_d["tl_sec"]))
+                    target_drop = primary_d
+
+            if target_idx is not None and target_drop is not None:
+                cur_in = float(shots[target_idx]["timeline_in_sec"])
+                delta_sec = target_drop["tl_sec"] - cur_in
+                delta_beats = int(round(delta_sec / grid))
+                max_shift_beats = min(8, target_idx * 2)
+                clamped_beats = max(-max_shift_beats, min(max_shift_beats, delta_beats))
+
+                adjusted: list[dict[str, Any]] = []
+                remaining = clamped_beats
+                # 从高潮镜紧前方的镜头逆序向前均匀分配每镜最多 +-2 拍微调
+                per_shot_used = [0] * target_idx
+                for _round in range(2):
+                    if remaining == 0:
+                        break
+                    step = 1 if remaining > 0 else -1
+                    for j in range(target_idx - 1, -1, -1):
+                        if remaining == 0:
+                            break
+                        if abs(per_shot_used[j] + step) > 2:
+                            continue
+                        s = shots[j]
+                        cur_dur = float(s["end_sec"]) - float(s["start_sec"])
+                        new_dur = cur_dur + step * grid
+                        if new_dur < max(2.2, grid * 2.0):
+                            continue
+                        max_clip_d = clip_max_dur.get(str(s.get("filename", "")))
+                        if max_clip_d and float(s["start_sec"]) + new_dur > max_clip_d - 0.1:
+                            continue
+                        s["end_sec"] = round(float(s["start_sec"]) + new_dur, 3)
+                        per_shot_used[j] += step
+                        remaining -= step
+
+                for j, used in enumerate(per_shot_used):
+                    if used != 0:
+                        adjusted.append({"shot_id": shots[j].get("shot_id"), "delta_beats": used, "delta_sec": round(used * grid, 2)})
+
+                total_sec, total_frames = _quantize_pass(shots, fps, grid)
+                new_in = float(shots[target_idx]["timeline_in_sec"])
+                err_to_drop_ms = round((new_in - target_drop["tl_sec"]) * 1000.0, 1)
+                # 标记命中的高潮镜
+                for i, s in enumerate(shots):
+                    s["drop_locked"] = (i == target_idx and abs(err_to_drop_ms) <= 120.0)
+                drop_lock_report = {
+                    "enabled": True,
+                    "locked": abs(err_to_drop_ms) <= 120.0,
+                    "climax_shot_id": shots[target_idx].get("shot_id"),
+                    "target_drop_sec": target_drop["tl_sec"],
+                    "actual_in_sec": round(new_in, 3),
+                    "error_ms": err_to_drop_ms,
+                    "delta_beats_applied": clamped_beats - remaining,
+                    "adjusted_shots": adjusted,
+                    "reason": (
+                        f"{shots[target_idx].get('shot_id')} 已精确撞入 {target_drop['tl_sec']:.2f}s 音乐 Drop（误差 {err_to_drop_ms:+.1f}ms）"
+                        if abs(err_to_drop_ms) <= 120.0
+                        else f"受前序镜头源片长度限制，已逼近至 {new_in:.2f}s（目标 Drop {target_drop['tl_sec']:.2f}s）"
+                    ),
+                }
+
+    aligned["actual_total_sec"] = total_sec
     aligned["total_frames"] = total_frames
+    aligned["drop_lock_report"] = drop_lock_report
     return aligned

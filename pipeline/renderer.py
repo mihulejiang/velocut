@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,6 +20,7 @@ from pipeline.config import (
     assert_not_raw_write,
     detect_environment,
     emit_progress,
+    get_video_mode,
     load_audio_profiles,
     load_color_presets,
     load_hud_config,
@@ -34,7 +37,9 @@ from pipeline.episode_store import (
     save_episode_state,
 )
 from pipeline.hud_renderer import render_hud_overlay_video
+from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
 from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
+from pipeline.voiceover import render_srt_overlay_video
 
 FORBIDDEN_FILTERS = ("tmix", "tblend", "minterpolate", "zoompan", "boxblur", "gblur", "avgblur")
 
@@ -359,10 +364,12 @@ def _build_timeline_hud_samples(
             tout = float(s.get("timeline_out_sec", tin + float(s.get("out_dur_sec", 0.0))))
             if tin <= t_tl < tout:
                 active_shot = s
-        if active_shot is None and shots:
-            active_shot = shots[-1]
+        if active_shot is None:
+            # 轨迹开场动画或片尾账单卡期间自动隐藏 HUD
+            samples_out.append({"t_timeline_sec": round(t_tl, 3), "hud_enabled": False})
+            continue
 
-        if active_shot is None or active_shot.get("hud_enabled", True) is False:
+        if active_shot.get("hud_enabled", True) is False:
             samples_out.append({"t_timeline_sec": round(t_tl, 3), "hud_enabled": False})
             continue
 
@@ -395,6 +402,42 @@ def _build_timeline_hud_samples(
     return samples_out
 
 
+def _compute_segment_fingerprint(
+    src_path: Path,
+    start_sec: float,
+    n_frames: int,
+    fps: int,
+    out_w: int,
+    out_h: int,
+    vf: str,
+    af: str,
+    has_audio: bool,
+    vcodec: str,
+    seg_bitrate: str,
+    use_vt: bool,
+) -> str:
+    """计算单镜头切片参数指纹（任一源文件、裁切时间、调色滤镜或音轨参数变化即自动失效）。"""
+    st = src_path.stat()
+    payload = {
+        "schema": "seg_cache_v1",
+        "src": str(src_path.resolve()),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "start_sec": round(start_sec, 4),
+        "n_frames": int(n_frames),
+        "fps": int(fps),
+        "out_w": int(out_w),
+        "out_h": int(out_h),
+        "vf": vf,
+        "af": af if has_audio else "__null_audio__",
+        "vcodec": vcodec,
+        "seg_bitrate": seg_bitrate,
+        "use_vt": bool(use_vt),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
 def render_episode(
     episode_name: str,
     mode: str = "preview",
@@ -402,7 +445,8 @@ def render_episode(
     options: dict[str, Any] | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
-    """渲染递增版本的 720p 预览版（preview-vN.mp4）或高码率终版（final-vN.mp4）。"""
+    """渲染递增版本的 720p 预览版（preview-vN.mp4）或高码率终版（final-vN.mp4），默认启用增量分段缓存。"""
+    t0_render = time.time()
     if mode not in ("preview", "final"):
         raise ValueError(f"mode 仅支持 'preview' 或 'final'，收到：{mode!r}")
 
@@ -440,10 +484,35 @@ def render_episode(
     assert_not_raw_write(seg_dir, raw_dirs=raw_dirs)
     seg_dir.mkdir(parents=True, exist_ok=True)
 
-    # 加载预设
+    # 加载预设与视频模式参数
+    video_mode = str(opts.get("video_mode") or state.get("video_mode") or shotlist.get("video_mode") or "safa_cinema")
+    mode_meta = get_video_mode(video_mode)
+    hud_style = str(opts.get("hud_style") or mode_meta.get("hud_style") or "safa_minimal")
+    enable_route_intro = (
+        bool(opts["enable_route_intro"])
+        if opts.get("enable_route_intro") is not None
+        else bool(mode_meta.get("enable_route_intro", False))
+    )
+    enable_summary_outro = (
+        bool(opts["enable_summary_outro"])
+        if opts.get("enable_summary_outro") is not None
+        else bool(mode_meta.get("enable_summary_outro", False))
+    )
+    disable_bgm = bool(opts.get("disable_bgm", False))
+    burn_subtitles = (
+        bool(opts["burn_subtitles"])
+        if opts.get("burn_subtitles") is not None
+        else (video_mode == "voiceover_guide")
+    )
+
     color_data = load_color_presets()
     presets_map = color_data.get("presets", {})
-    default_daylight = str(opts.get("color_preset") or color_data.get("default_preset") or "safa_hdr_daylight")
+    default_daylight = str(
+        opts.get("color_preset")
+        or mode_meta.get("default_color_preset")
+        or color_data.get("default_preset")
+        or "safa_hdr_daylight"
+    )
     default_golden = str(opts.get("golden_preset") or "safa_hdr_golden_hour")
     audio_cfg = load_audio_profiles()
     audio_master = audio_cfg.get("master", {})
@@ -487,12 +556,41 @@ def render_episode(
             clip_lookup[str(c.get("filename", ""))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
-    # Step 1: 逐镜头精确 1.0x 原速切片 + HDR 调色 + 环境音风噪低切/增益
+    # Step 1: 逐镜头精确 1.0x 原速切片 + HDR 调色 + 环境音风噪低切/增益（支持增量指纹缓存）
+    use_cache = bool(opts.get("use_cache", True))
+    cache_dir = ep_dir / "02_work" / "segment_cache"
+    if use_cache:
+        assert_not_raw_write(cache_dir, raw_dirs=raw_dirs)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_hits = 0
+    cache_misses = 0
+
     seg_files: list[Path] = []
     seg_durs: list[float] = []
     seg_transitions: list[str] = []
     timeline_cursor = 0.0
     normalized_shots: list[dict[str, Any]] = []
+    route_intro_included = False
+    summary_outro_included = False
+
+    if enable_route_intro:
+        emit_progress(progress_cb, 4, "渲染 4 秒动态 GPS 轨迹生长开场动画...")
+        intro_mp4 = seg_dir / "route_intro.mp4"
+        intro_res = render_route_intro_clip(
+            episode_name=episode_name,
+            width=out_w,
+            height=out_h,
+            fps=fps,
+            out_mp4=intro_mp4,
+            duration_sec=float(opts.get("route_intro_sec", 4.0)),
+            title=opts.get("route_intro_title"),
+            subtitle=opts.get("route_intro_subtitle"),
+        )
+        seg_files.append(intro_mp4)
+        seg_durs.append(float(intro_res["duration_sec"]))
+        seg_transitions.append("cut")
+        timeline_cursor += float(intro_res["duration_sec"])
+        route_intro_included = True
 
     for idx, raw_shot in enumerate(shots):
         shot = dict(raw_shot)
@@ -500,11 +598,7 @@ def render_episode(
         shot["speed"] = 1.0
         shot["digital_nd"] = False
 
-        emit_progress(
-            progress_cb,
-            0.05 + 0.45 * (idx / max(1, len(shots))),
-            f"切片与 HDR 调色 {idx + 1}/{len(shots)}: {shot.get('shot_id', f'C{idx+1:02d}')}",
-        )
+        shot_label = str(shot.get("shot_id", f"C{idx + 1:02d}"))
 
         cinfo = (
             clip_lookup.get(str(shot.get("filename", "")))
@@ -513,7 +607,7 @@ def render_episode(
         )
         src_path = Path(cinfo["abs_path"]) if cinfo.get("abs_path") else (raw_dir_path / str(shot.get("filename", "")))
         if not src_path.is_file():
-            raise FileNotFoundError(f"镜头 {shot.get('shot_id')} 源视频不存在：{src_path}")
+            raise FileNotFoundError(f"镜头 {shot_label} 源视频不存在：{src_path}")
 
         src_w = int(cinfo.get("width") or 0)
         src_h = int(cinfo.get("height") or 0)
@@ -529,11 +623,11 @@ def render_episode(
         vf = build_hdr_vf(preset_dict, src_w, src_h, out_w, out_h, fps)
 
         trans_in = str(shot.get("transition_in") or ("fade_in_black_0.5s" if idx == 0 else "beat_cut"))
-        if idx == 0 and "fade_in" in trans_in:
+        if idx == 0 and "fade_in" in trans_in and not route_intro_included:
             m_fi = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
             fi_d = float(m_fi.group(1)) if m_fi else 0.5
             vf += f",fade=t=in:st=0:d={fi_d:.3f}"
-        if idx == len(shots) - 1:
+        if idx == len(shots) - 1 and not enable_summary_outro:
             vf += f",fade=t=out:st={max(0.0, dur_sec - 0.6):.3f}:d=0.600"
 
         ag_name = str(shot.get("audio_group") or "wind")
@@ -545,96 +639,131 @@ def render_episode(
         hp = int(ag.get("highpass_hz", 240))
         lp = int(ag.get("lowpass_hz", 12000))
         amb_db = float(ag.get("ambient_gain_db", -12.0))
-
-        seg_path = seg_dir / f"seg_{idx + 1:02d}_{shot.get('shot_id', f'C{idx+1:02d}')}.mp4"
-        assert_not_raw_write(seg_path, raw_dirs=raw_dirs)
-
-        enc_args = (
-            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
-            if use_vt
-            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+        af = (
+            f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
+            f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
         )
 
-        if has_audio:
-            af = (
-                f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
-                f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
-                f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
-            )
-            cmd = [
-                FFMPEG_BIN,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                f"{start_sec:.3f}",
-                "-i",
-                str(src_path),
-                "-frames:v",
-                str(n_frames),
-                "-vf",
-                vf,
-                "-af",
-                af,
-                "-video_track_timescale",
-                str(fps * 1000),
-                *enc_args,
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "256k",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                str(seg_path),
-            ]
-        else:
-            cmd = [
-                FFMPEG_BIN,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-ss",
-                f"{start_sec:.3f}",
-                "-i",
-                str(src_path),
-                "-f",
-                "lavfi",
-                "-t",
-                f"{dur_sec:.6f}",
-                "-i",
-                "anullsrc=r=48000:cl=stereo",
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-frames:v",
-                str(n_frames),
-                "-vf",
-                vf,
-                "-video_track_timescale",
-                str(fps * 1000),
-                *enc_args,
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "256k",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                str(seg_path),
-            ]
+        fp_hash = _compute_segment_fingerprint(
+            src_path=src_path,
+            start_sec=start_sec,
+            n_frames=n_frames,
+            fps=fps,
+            out_w=out_w,
+            out_h=out_h,
+            vf=vf,
+            af=af,
+            has_audio=has_audio,
+            vcodec=vcodec,
+            seg_bitrate=seg_bitrate,
+            use_vt=use_vt,
+        )
+        cached_path = cache_dir / f"seg_{fp_hash}.mp4"
 
-        _run_ffmpeg(cmd, f"镜头 {shot.get('shot_id')} 切片调色失败")
+        if use_cache and cached_path.is_file() and cached_path.stat().st_size > 1024:
+            cache_hits += 1
+            seg_path = cached_path
+            emit_progress(
+                progress_cb,
+                0.05 + 0.45 * ((idx + 1) / max(1, len(shots))),
+                f"⚡ 复用缓存 {idx + 1}/{len(shots)}: {shot_label}（已命中 {cache_hits} 镜）",
+            )
+        else:
+            cache_misses += 1
+            emit_progress(
+                progress_cb,
+                0.05 + 0.45 * (idx / max(1, len(shots))),
+                f"切片与 HDR 调色 {idx + 1}/{len(shots)}: {shot_label}（需编码）",
+            )
+            target_path = cached_path if use_cache else (seg_dir / f"seg_{idx + 1:02d}_{shot_label}.mp4")
+            tmp_target = target_path.with_name(f".tmp_{target_path.name}")
+            assert_not_raw_write(tmp_target, raw_dirs=raw_dirs)
+
+            enc_args = (
+                ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+                if use_vt
+                else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+            )
+
+            if has_audio:
+                cmd = [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{start_sec:.3f}",
+                    "-i",
+                    str(src_path),
+                    "-frames:v",
+                    str(n_frames),
+                    "-vf",
+                    vf,
+                    "-af",
+                    af,
+                    "-video_track_timescale",
+                    str(fps * 1000),
+                    *enc_args,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "256k",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    str(tmp_target),
+                ]
+            else:
+                cmd = [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{start_sec:.3f}",
+                    "-i",
+                    str(src_path),
+                    "-f",
+                    "lavfi",
+                    "-t",
+                    f"{dur_sec:.6f}",
+                    "-i",
+                    "anullsrc=r=48000:cl=stereo",
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-frames:v",
+                    str(n_frames),
+                    "-vf",
+                    vf,
+                    "-video_track_timescale",
+                    str(fps * 1000),
+                    *enc_args,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "256k",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    str(tmp_target),
+                ]
+
+            _run_ffmpeg(cmd, f"镜头 {shot_label} 切片调色失败")
+            tmp_target.replace(target_path)
+            seg_path = target_path
+
         seg_files.append(seg_path)
         seg_durs.append(dur_sec)
         seg_transitions.append(trans_in)
@@ -651,6 +780,28 @@ def render_episode(
         shot["n_frames"] = n_frames
         normalized_shots.append(shot)
         timeline_cursor = tout
+
+    if enable_summary_outro:
+        emit_progress(progress_cb, 53, "渲染 3.2 秒片尾骑行数据总结账单卡...")
+        outro_mp4 = seg_dir / "summary_outro.mp4"
+        bgm_info = shotlist.get("bgm") or {}
+        bgm_credit = ""
+        if bgm_info.get("track") and not disable_bgm:
+            bgm_credit = f"Music: {bgm_info.get('track')} by {bgm_info.get('artist', '')} ({bgm_info.get('license', 'CC-BY')})"
+        outro_res = render_summary_outro_clip(
+            episode_name=episode_name,
+            width=out_w,
+            height=out_h,
+            fps=fps,
+            out_mp4=outro_mp4,
+            duration_sec=float(opts.get("summary_outro_sec", 3.2)),
+            bgm_credit=bgm_credit,
+        )
+        seg_files.append(outro_mp4)
+        seg_durs.append(float(outro_res["duration_sec"]))
+        seg_transitions.append("cut")
+        timeline_cursor += float(outro_res["duration_sec"])
+        summary_outro_included = True
 
     total_dur = round(timeline_cursor, 4)
 
@@ -810,7 +961,7 @@ def render_episode(
 
     hud_mov: Path | None = None
     if use_hud:
-        emit_progress(progress_cb, 66, "渲染 SAFA 极简透明 HUD 叠层（调色后叠加）...")
+        emit_progress(progress_cb, 66, f"渲染 {hud_style} 透明 HUD 叠层（调色后叠加）...")
         tl_samples = _build_timeline_hud_samples(
             normalized_shots, total_dur, telemetry_points, clip_lookup, float(hud_offset_sec or 0.0), hud_fps=4
         )
@@ -824,14 +975,15 @@ def render_episode(
             fps=fps,
             out_mov=hud_mov,
             hud_config=load_hud_config(),
+            hud_style=hud_style,
         )
 
-    # Step 5: 混音（环境音 + BGM + 分段 Ducking + 两遍 EBU R128 loudnorm）
+    # Step 5: 混音（环境音 + 可选 BGM + 分段 Ducking + 两遍 EBU R128 loudnorm）
     emit_progress(progress_cb, 78, "执行环境音/BGM 混音与两遍 EBU R128 响度归一...")
 
     bgm_meta = shotlist.get("bgm") or {}
     bgm_file_path: Path | None = None
-    if bgm_meta.get("file"):
+    if not disable_bgm and bgm_meta.get("file"):
         cand = Path(str(bgm_meta["file"]))
         if cand.is_file():
             bgm_file_path = cand
@@ -841,7 +993,11 @@ def render_episode(
     mix_raw_wav = seg_dir / "mix_raw.wav"
     if bgm_file_path and bgm_file_path.is_file():
         bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
-        bgm_base_db = float(audio_master.get("bgm_base_db", -2.5))
+        bgm_base_db = float(
+            opts["bgm_base_db"]
+            if opts.get("bgm_base_db") is not None
+            else mode_meta.get("bgm_base_db", audio_master.get("bgm_base_db", -2.5))
+        )
         fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
         fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
         vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, bgm_base_db)
@@ -919,6 +1075,34 @@ def render_episode(
         overlay_fc.append(f"[{cur_v}][{h_idx}:v]overlay=shortest=1:format=auto[v_hud]")
         cur_v = "v_hud"
 
+    subtitles_burned = False
+    srt_file: Path | None = None
+    if burn_subtitles:
+        if opts.get("srt_path") and Path(str(opts["srt_path"])).is_file():
+            srt_file = Path(str(opts["srt_path"]))
+        else:
+            for cand_srt in (ep_dir / "01_analysis" / "subtitles.srt", ep_dir / "01_analysis" / "subtitles_draft.srt"):
+                if cand_srt.is_file() and cand_srt.stat().st_size > 8:
+                    srt_file = cand_srt
+                    break
+    if srt_file is not None:
+        sub_mov = render_srt_overlay_video(
+            srt_path=srt_file,
+            total_dur=total_dur,
+            width=out_w,
+            height=out_h,
+            fps=fps,
+            out_mov=seg_dir / f"subtitles_{stem_tag}.mov",
+            raw_dirs=raw_dirs,
+        )
+        if sub_mov and sub_mov.is_file():
+            final_inputs.extend(["-i", str(sub_mov)])
+            s_idx = next_in_idx
+            next_in_idx += 1
+            overlay_fc.append(f"[{cur_v}][{s_idx}:v]overlay=shortest=1:format=auto[v_sub]")
+            cur_v = "v_sub"
+            subtitles_burned = True
+
     final_inputs.extend(["-i", str(mix_norm_m4a)])
     a_idx = next_in_idx
 
@@ -966,8 +1150,18 @@ def render_episode(
     _run_ffmpeg(mux_cmd, f"最终封装 {out_mp4.name} 失败")
 
     size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
+    elapsed_sec = round(time.time() - t0_render, 2)
+    cache_stats = {
+        "enabled": use_cache,
+        "hits": cache_hits,
+        "misses": cache_misses,
+        "total": len(normalized_shots),
+        "hit_ratio_pct": round((cache_hits / max(1, len(normalized_shots))) * 100.0, 1),
+        "elapsed_sec": elapsed_sec,
+    }
 
     # 更新状态与制作日志（区分技术导出完成 vs 用户验收）
+    state["last_render_cache_stats"] = {**cache_stats, "export_filename": out_mp4.name, "mode": mode}
     if mode == "preview":
         gates = state.setdefault("gates", {})
         g2 = gates.setdefault("gate_2_preview", {"status": "not_started", "updated_at": None, "comment": "", "version": ""})
@@ -982,17 +1176,23 @@ def render_episode(
 
     log_heading = f"Phase {'4' if mode == 'preview' else '5'}：渲染输出 `{out_mp4.name}`"
     log_body = (
-        f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`）\n"
+        f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`，耗时 `{elapsed_sec}s`）\n"
+        f"- **视频模式**：`{video_mode}`（{mode_meta.get('name', video_mode)}）"
+        f"{' · 含 4s GPS 轨迹开场' if route_intro_included else ''}"
+        f"{' · 含 3.2s 片尾账单卡' if summary_outro_included else ''}"
+        f"{' · 含 SRT 字幕压制' if subtitles_burned else ''}"
+        f"{' · 纯原声无 BGM' if disable_bgm else ''}\n"
+        f"- **增量缓存**：`{'开启' if use_cache else '关闭'}`（命中 `{cache_hits}/{len(normalized_shots)}` 镜，`{cache_stats['hit_ratio_pct']}%`）\n"
         f"- **画幅规格**：`{out_w}x{out_h}` @ `{fps}fps`，`{vcodec}` `{target_bitrate}`，`bt709`，`+faststart`\n"
         f"- **镜头与时长**：`{len(normalized_shots)}` 镜全 `1.0x` 原速（零假 ND），总时长 `{total_dur:.2f}s`\n"
         f"- **调色与 HUD**：日光预设 `{default_daylight}` / 落日预设 `{default_golden}`；"
-        f"HUD `{'已叠加（调色后，offset=' + str(hud_offset_sec) + 's）' if use_hud else '关闭'}`\n"
+        f"HUD `{'已叠加 ' + hud_style + '（调色后，offset=' + str(hud_offset_sec) + 's）' if use_hud else '关闭'}`\n"
         f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`，已线性归一至 `-14.0 LUFS`\n"
         f"- **当前验收状态**：`{'待技术 QA 与用户闸门 2 审片' if mode == 'preview' else '待技术 QA 与用户终版验收'}`"
     )
     append_production_log(episode_name, log_heading, log_body)
 
-    emit_progress(progress_cb, 100, f"{out_mp4.name} 渲染完成")
+    emit_progress(progress_cb, 100, f"{out_mp4.name} 渲染完成（缓存命中 {cache_hits}/{len(normalized_shots)}，耗时 {elapsed_sec}s）")
 
     return {
         "filename": out_mp4.name,
@@ -1000,6 +1200,12 @@ def render_episode(
         "abs_path": str(out_mp4.resolve()),
         "rel_path": safe_rel_path(out_mp4),
         "mode": mode,
+        "video_mode": video_mode,
+        "hud_style": hud_style,
+        "route_intro_included": route_intro_included,
+        "summary_outro_included": summary_outro_included,
+        "subtitles_burned": subtitles_burned,
+        "bgm_disabled": disable_bgm,
         "width": out_w,
         "height": out_h,
         "fps": fps,
@@ -1012,5 +1218,6 @@ def render_episode(
         "use_hud": use_hud,
         "hud_offset_sec": hud_offset_sec,
         "loudnorm_measured": loudnorm_measured,
+        "cache_stats": cache_stats,
         "bgm": bgm_meta,
     }

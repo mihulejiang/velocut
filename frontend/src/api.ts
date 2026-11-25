@@ -1,4 +1,4 @@
-import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, PresetsBundle, ShotlistDoc } from './types';
+import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, VideoModeMeta } from './types';
 
 export function mediaUrl(relPath: string): string {
   if (!relPath) return '';
@@ -29,6 +29,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getHealth: () => apiRequest<HealthResponse>('/api/health'),
+  getModes: () => apiRequest<{ default_mode: string; modes: VideoModeMeta[] }>('/api/modes'),
   listEpisodes: () => apiRequest<{ episodes: EpisodeListItem[] }>('/api/episodes'),
   createEpisode: (payload: {
     name: string;
@@ -36,9 +37,39 @@ export const api = {
     telemetry_file?: string;
     use_hud?: boolean;
     style_note?: string;
+    video_mode?: string;
   }) => apiRequest<{ ok: boolean; episode: any }>('/api/episodes', { method: 'POST', body: JSON.stringify(payload) }),
 
   getEpisode: (name: string) => apiRequest<EpisodeDetail>(`/api/episodes/${encodeURIComponent(name)}`),
+
+  setEpisodeMode: (name: string, video_mode: string, apply_recommended_hud = false) =>
+    apiRequest<{ ok: boolean; video_mode: string; video_mode_meta: VideoModeMeta; use_hud: boolean }>(
+      `/api/episodes/${encodeURIComponent(name)}/mode`,
+      { method: 'PUT', body: JSON.stringify({ video_mode, apply_recommended_hud }) }
+    ),
+
+  getHandoffPrompt: (name: string) =>
+    apiRequest<{ ok: boolean; episode: string; prompt: string }>(
+      `/api/episodes/${encodeURIComponent(name)}/handoff-prompt`
+    ),
+
+  analyzeVoiceover: (name: string, run_whisper = false) =>
+    apiRequest<{ ok: boolean; voiceover: any }>(`/api/episodes/${encodeURIComponent(name)}/voiceover/analyze`, {
+      method: 'POST',
+      body: JSON.stringify({ run_whisper }),
+    }),
+
+  syncMulticam: (name: string) =>
+    apiRequest<{ ok: boolean; multicam: any }>(`/api/episodes/${encodeURIComponent(name)}/multicam/sync`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  previewRouteIntro: (name: string, payload?: { title?: string; subtitle?: string; duration_sec?: number }) =>
+    apiRequest<{ ok: boolean; intro: any; outro: any }>(`/api/episodes/${encodeURIComponent(name)}/route-intro/preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 
   saveShotlist: (name: string, shotlist: ShotlistDoc) =>
     apiRequest<{ ok: boolean; shotlist: ShotlistDoc }>(`/api/episodes/${encodeURIComponent(name)}/shotlist`, {
@@ -46,14 +77,39 @@ export const api = {
       body: JSON.stringify({ shotlist }),
     }),
 
-  alignShotlistBeats: (name: string, bgm_filename: string, target_duration_sec?: number) =>
-    apiRequest<{ ok: boolean; shotlist: ShotlistDoc; beats: any }>(
+  alignShotlistBeats: (
+    name: string,
+    bgm_filename: string,
+    options?: { target_duration_sec?: number; lock_climax_to_drop?: boolean; climax_shot_id?: string }
+  ) =>
+    apiRequest<{ ok: boolean; shotlist: ShotlistDoc; beats: any; drop_lock_report?: any }>(
       `/api/episodes/${encodeURIComponent(name)}/shotlist/align-beats`,
       {
         method: 'POST',
-        body: JSON.stringify({ bgm_filename, target_duration_sec }),
+        body: JSON.stringify({
+          bgm_filename,
+          target_duration_sec: options?.target_duration_sec,
+          lock_climax_to_drop: options?.lock_climax_to_drop ?? true,
+          climax_shot_id: options?.climax_shot_id,
+        }),
       }
     ),
+
+  exportVertical: (
+    name: string,
+    payload: {
+      layout: 'cinema_blur' | 'crop_fill';
+      target_duration_sec: number;
+      headline?: string;
+      subline?: string;
+      color_preset?: string;
+      shot_ids?: string[];
+    }
+  ) =>
+    apiRequest<{ ok: boolean; run_id: string }>(`/api/episodes/${encodeURIComponent(name)}/export/vertical`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   updateGate: (
     name: string,
@@ -89,11 +145,27 @@ export const api = {
       body: JSON.stringify({ offset_sec, events }),
     }),
 
-  previewHud: (name: string, payload: { telemetry_file?: string; sample_t_sec?: number }) =>
-    apiRequest<{ ok: boolean; preview: { rel_path: string; sample: any; width: number; height: number } }>(
+  previewHud: (name: string, payload: { telemetry_file?: string; sample_t_sec?: number; hud_style?: string }) =>
+    apiRequest<{ ok: boolean; preview: { rel_path: string; sample: any; width: number; height: number; hud_style?: string } }>(
       `/api/episodes/${encodeURIComponent(name)}/hud/preview`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+
+  getHudThemes: () => apiRequest<{ themes: HudThemeMeta[] }>('/api/hud/themes'),
+
+  previewHudGallery: (name: string, payload?: { telemetry_file?: string; sample_t_sec?: number }) =>
+    apiRequest<{
+      ok: boolean;
+      gallery: {
+        episode: string;
+        is_demo_sample: boolean;
+        sample: any;
+        items: Array<HudThemeMeta & { rel_path: string; width: number; height: number }>;
+      };
+    }>(`/api/episodes/${encodeURIComponent(name)}/hud/gallery`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 
   runAgents: (
     name: string,
