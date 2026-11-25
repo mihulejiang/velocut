@@ -1,0 +1,133 @@
+import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, PresetsBundle, ShotlistDoc } from './types';
+
+export function mediaUrl(relPath: string): string {
+  if (!relPath) return '';
+  const cleaned = relPath.replace(/^\/+/, '');
+  return '/media/workspace/' + cleaned.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+}
+
+async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text };
+  }
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getHealth: () => apiRequest<HealthResponse>('/api/health'),
+  listEpisodes: () => apiRequest<{ episodes: EpisodeListItem[] }>('/api/episodes'),
+  createEpisode: (payload: {
+    name: string;
+    raw_dir: string;
+    telemetry_file?: string;
+    use_hud?: boolean;
+    style_note?: string;
+  }) => apiRequest<{ ok: boolean; episode: any }>('/api/episodes', { method: 'POST', body: JSON.stringify(payload) }),
+
+  getEpisode: (name: string) => apiRequest<EpisodeDetail>(`/api/episodes/${encodeURIComponent(name)}`),
+
+  saveShotlist: (name: string, shotlist: ShotlistDoc) =>
+    apiRequest<{ ok: boolean; shotlist: ShotlistDoc }>(`/api/episodes/${encodeURIComponent(name)}/shotlist`, {
+      method: 'PUT',
+      body: JSON.stringify({ shotlist }),
+    }),
+
+  alignShotlistBeats: (name: string, bgm_filename: string, target_duration_sec?: number) =>
+    apiRequest<{ ok: boolean; shotlist: ShotlistDoc; beats: any }>(
+      `/api/episodes/${encodeURIComponent(name)}/shotlist/align-beats`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ bgm_filename, target_duration_sec }),
+      }
+    ),
+
+  updateGate: (
+    name: string,
+    gate: 'gate_1_shotlist' | 'gate_2_preview',
+    payload: { status: 'approved' | 'revision_requested'; comment: string; version?: string }
+  ) =>
+    apiRequest<{ ok: boolean; gates: any }>(`/api/episodes/${encodeURIComponent(name)}/gates/${gate}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getPresets: () => apiRequest<PresetsBundle>('/api/presets'),
+  savePreset: (kind: 'color' | 'audio' | 'hud', payload: any) =>
+    apiRequest<{ ok: boolean }>(`/api/presets/${kind}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+  getBgmCatalog: () => apiRequest<{ tracks: BgmTrack[]; total_tracks: number }>('/api/bgm'),
+  analyzeBgm: (payload: { filename: string; episode_name?: string; target_duration_sec?: number }) =>
+    apiRequest<{ ok: boolean; beats: any }>('/api/bgm/analyze', { method: 'POST', body: JSON.stringify(payload) }),
+
+  analyzeTelemetry: (name: string, telemetry_file: string) =>
+    apiRequest<{ ok: boolean; telemetry_summary: any; telemetry_file: string }>(
+      `/api/episodes/${encodeURIComponent(name)}/telemetry/analyze`,
+      { method: 'POST', body: JSON.stringify({ telemetry_file }) }
+    ),
+
+  verifyHudSync: (
+    name: string,
+    offset_sec: number,
+    events: Array<{ clip_filename: string; video_t_sec: number; event_type: string; label?: string }>
+  ) =>
+    apiRequest<{ ok: boolean; hud_sync: any }>(`/api/episodes/${encodeURIComponent(name)}/hud/verify-sync`, {
+      method: 'POST',
+      body: JSON.stringify({ offset_sec, events }),
+    }),
+
+  previewHud: (name: string, payload: { telemetry_file?: string; sample_t_sec?: number }) =>
+    apiRequest<{ ok: boolean; preview: { rel_path: string; sample: any; width: number; height: number } }>(
+      `/api/episodes/${encodeURIComponent(name)}/hud/preview`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  runAgents: (
+    name: string,
+    payload: { mode: 'auto_next_gate' | 'stage1' | 'stage2' | 'stage3' | 'single'; agent_id?: string; options?: Record<string, any> }
+  ) =>
+    apiRequest<{ ok: boolean; run_id: string }>(`/api/episodes/${encodeURIComponent(name)}/agents/run`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  generatePublishKit: (name: string, payload: { export_filename?: string; include_fcpxml?: boolean }) =>
+    apiRequest<{ ok: boolean; publish_kit: any; fcpxml_rel_path?: string }>(
+      `/api/episodes/${encodeURIComponent(name)}/publish-kit`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  getCleanupPlan: (name: string) =>
+    apiRequest<{
+      items: Array<{ name: string; rel_path: string; size_mb: number; safe: boolean; reason: string }>;
+      total_mb: number;
+      reclaimable_mb: number;
+    }>(`/api/episodes/${encodeURIComponent(name)}/cleanup-plan`),
+
+  executeCleanup: (name: string, target_names: string[]) =>
+    apiRequest<{ ok: boolean; deleted: string[]; freed_mb: number }>(
+      `/api/episodes/${encodeURIComponent(name)}/cleanup`,
+      { method: 'POST', body: JSON.stringify({ target_names }) }
+    ),
+};
+
+export function fmtTime(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return '00:00';
+  const s = Math.max(0, Number(sec));
+  const m = Math.floor(s / 60);
+  const rem = s - m * 60;
+  return `${String(m).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+}

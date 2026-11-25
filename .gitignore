@@ -1,0 +1,38 @@
+# macOS & IDE
+.DS_Store
+**/.DS_Store
+.vscode/
+.idea/
+
+# Frontend build deps & tsbuildinfo
+frontend/node_modules/
+frontend/*.tsbuildinfo
+
+# Python virtualenvs & caches
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Large media binaries & transient working caches (keep scripts, configs, JSONs, logs, docs)
+assets/bgm/*.mp3
+assets/bgm/*.wav
+assets/bgm/*.flac
+assets/sfx/*.wav
+assets/sfx/*.mp3
+episodes/*/00_raw/
+episodes/*/02_work/
+episodes/*/03_export/*.mp4
+episodes/*/03_export/*.mov
+episodes/*/03_export/*.mkv
+episodes/*/03_export/covers/*.jpg
+episodes/*/03_export/covers/*.png
+episodes/*/01_analysis/contact_sheets/*.jpg
+episodes/*/01_analysis/nd_check/*.jpg
+episodes/*/01_analysis/telemetry_points.json
+
+# Runtime logs
+*.log
+.studio_server.pid

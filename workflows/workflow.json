@@ -1,0 +1,49 @@
+{
+  "name": "cycling-vlog-multi-agent",
+  "version": "1.0.0",
+  "description": "Insta360 GO Ultra 横屏骑行 Vlog 多智能体端到端剪辑工作流（SAFA 风格 HDR + 极简 HUD + 双审批闸门）",
+  "entry": "cycling_vlog_workflow.py",
+  "args": {
+    "type": "object",
+    "required": ["episode_name"],
+    "properties": {
+      "episode_name": {
+        "type": "string",
+        "description": "期次目录名，例如 2026-11-28_山路拉练"
+      },
+      "raw_dir": {
+        "type": "string",
+        "description": "只读原始素材目录绝对路径（可为外部目录或 episodes/<name>/00_raw/video）"
+      },
+      "telemetry_file": {
+        "type": "string",
+        "description": "可选：.fit 或 .gpx 骑行码表轨迹文件路径"
+      },
+      "use_hud": {
+        "type": "boolean",
+        "default": false,
+        "description": "是否叠加 SAFA 极简骑行 HUD 仪表盘"
+      },
+      "stage": {
+        "type": "string",
+        "enum": ["stage1_analyze_and_draft", "stage2_preview_and_qa", "stage3_final_and_publish"],
+        "default": "stage1_analyze_and_draft",
+        "description": "分阶段执行以严格遵守闸门 1（分镜审批）与闸门 2（预览验收）"
+      },
+      "target_duration_sec": {
+        "type": "number",
+        "default": 90,
+        "description": "目标成片时长（秒），默认 90s 紧凑高光节奏"
+      },
+      "bgm_filename": {
+        "type": "string",
+        "description": "可选：指定 assets/bgm/ 中的曲目文件名；留空则由音乐架构师自动推荐"
+      },
+      "color_preset": {
+        "type": "string",
+        "default": "safa_hdr_daylight",
+        "description": "HDR 调色主预设（Presets/color_grades.json）"
+      }
+    }
+  }
+}

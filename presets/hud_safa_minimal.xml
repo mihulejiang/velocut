@@ -1,0 +1,20 @@
+<layout>
+  <!-- SAFA Minimal Cycling Telemetry Layout for gopro-dashboard-overlay (1920x1080 base; scales to 2560x1440) -->
+  <translate x="72" y="925">
+    <metric metric="speed" units="kph" dp="1" size="84" rgb="255,255,255" align="left"/>
+    <text x="0" y="90" size="18" rgb="210,218,228">KM/H</text>
+  </translate>
+
+  <translate x="320" y="950">
+    <text x="0" y="0" size="16" rgb="200,208,218">GRADE</text>
+    <metric x="0" y="22" metric="grad" dp="1" size="34" rgb="255,255,255"/>
+    <text x="120" y="0" size="16" rgb="200,208,218">ELEV (M)</text>
+    <metric x="120" y="22" metric="alt" units="m" dp="0" size="34" rgb="255,255,255"/>
+    <text x="260" y="0" size="16" rgb="200,208,218">DIST (KM)</text>
+    <metric x="260" y="22" metric="odo" units="km" dp="1" size="34" rgb="255,255,255"/>
+  </translate>
+
+  <translate x="1660" y="860">
+    <journey_map size="180" fill="0,0,0,0" outline="255,255,255,0" path="255,255,255,150" marker="249,115,22,255" line_width="4"/>
+  </translate>
+</layout>

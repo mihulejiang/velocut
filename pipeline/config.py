@@ -1,0 +1,375 @@
+"""全局路径常量、环境检测、预设读写与红线安全护栏。"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+WORKSPACE_ROOT: Path = Path(__file__).resolve().parent.parent
+EPISODES_DIR: Path = WORKSPACE_ROOT / "episodes"
+ASSETS_DIR: Path = WORKSPACE_ROOT / "assets"
+BGM_DIR: Path = ASSETS_DIR / "bgm"
+PRESETS_DIR: Path = WORKSPACE_ROOT / "presets"
+VENV_DIR: Path = WORKSPACE_ROOT / ".venv"
+
+COLOR_PRESETS_PATH: Path = PRESETS_DIR / "color_grades.json"
+AUDIO_PROFILES_PATH: Path = PRESETS_DIR / "audio_profiles.json"
+HUD_CONFIG_PATH: Path = PRESETS_DIR / "hud_safa_minimal.json"
+HUD_XML_PATH: Path = PRESETS_DIR / "hud_safa_minimal.xml"
+
+
+def _resolve_binary(name: str, preferred_paths: list[str]) -> str:
+    for candidate in preferred_paths:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    found = shutil.which(name)
+    return found or preferred_paths[0]
+
+
+FFMPEG_BIN: str = _resolve_binary(
+    "ffmpeg", ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
+)
+FFPROBE_BIN: str = _resolve_binary(
+    "ffprobe", ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe"]
+)
+
+HARD_POLICY_SUMMARY: dict[str, Any] = {
+    "raw_media_read_only": True,
+    "skip_lrv_and_hidden": True,
+    "digital_nd_allowed": False,
+    "allow_step_speed_ramp": False,
+    "default_speed": 1.0,
+    "versioning_mode": "incremental_non_destructive",
+    "hud_sync_min_events": 2,
+    "hud_composite_order": "grade_then_hud",
+}
+
+
+def now_iso() -> str:
+    """返回带本地时区的 ISO8601 时间戳。"""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def emit_progress(progress_cb: Any, percent: int | float, message: str) -> None:
+    """安全调用进度回调（兼容 (int_percent, message) 签名）。"""
+    if progress_cb is None:
+        return
+    pct = int(round(percent * 100)) if isinstance(percent, float) and 0.0 < percent <= 1.0 else int(round(percent))
+    pct = max(0, min(100, pct))
+    try:
+        progress_cb(pct, str(message))
+    except TypeError:
+        try:
+            progress_cb(str(message), pct / 100.0)
+        except Exception:
+            pass
+
+
+def safe_rel_path(path: Path | str) -> str:
+    """返回相对于 WORKSPACE_ROOT 的 POSIX 路径；工作区外返回绝对 POSIX 路径。"""
+    p = Path(path).resolve()
+    root = WORKSPACE_ROOT.resolve()
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def assert_not_raw_write(target: Path | str, raw_dirs: list[Path] | None = None) -> None:
+    """红线硬护栏：严禁向 00_raw/ 或任意已知 raw_dir 写入、修改或删除文件。"""
+    resolved_target = Path(target).resolve()
+    if "00_raw" in resolved_target.parts:
+        raise PermissionError(
+            f"红线拦截：禁止对原始素材隔离区 00_raw 执行写操作：{resolved_target}"
+        )
+    if raw_dirs:
+        for raw_dir in raw_dirs:
+            if not raw_dir:
+                continue
+            resolved_raw = Path(raw_dir).resolve()
+            if resolved_target == resolved_raw or resolved_raw in resolved_target.parents:
+                raise PermissionError(
+                    f"红线拦截：禁止对原始素材目录执行写操作：{resolved_target}（受保护目录：{resolved_raw}）"
+                )
+
+
+def load_json(path: Path | str, default: Any = None) -> Any:
+    """安全读取 JSON 文件；不存在或解析失败返回 default 副本。"""
+    p = Path(path)
+    if not p.is_file():
+        return copy.deepcopy(default)
+    try:
+        with p.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return copy.deepcopy(default)
+
+
+def save_json(
+    path: Path | str,
+    data: Any,
+    raw_dirs: list[Path] | None = None,
+) -> Path:
+    """原子保存 JSON 文件，并在写入前执行原始素材目录保护校验。"""
+    p = Path(path)
+    assert_not_raw_write(p, raw_dirs=raw_dirs)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(tmp_path, p)
+    return p
+
+
+def load_color_presets() -> dict[str, Any]:
+    data = load_json(COLOR_PRESETS_PATH, default={})
+    if not isinstance(data, dict):
+        data = {}
+    policy = data.setdefault("policy", {})
+    policy["digital_nd_allowed"] = False
+    policy["allow_step_speed_ramp"] = False
+    policy["default_speed"] = 1.0
+    data.setdefault("default_preset", "safa_hdr_daylight")
+    data.setdefault("presets", {})
+    return data
+
+
+def save_color_presets(data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("color presets 必须为 JSON 对象")
+    sanitized = copy.deepcopy(data)
+    policy = sanitized.setdefault("policy", {})
+    # 强制维持红线，防止外部请求开启后期假 ND 或阶跃加速
+    policy["digital_nd_allowed"] = False
+    policy["allow_step_speed_ramp"] = False
+    policy["default_speed"] = 1.0
+    save_json(COLOR_PRESETS_PATH, sanitized)
+    return sanitized
+
+
+def load_audio_profiles() -> dict[str, Any]:
+    data = load_json(AUDIO_PROFILES_PATH, default={})
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault(
+        "master",
+        {
+            "target_lufs": -14.0,
+            "target_tp": -1.0,
+            "target_lra": 7.0,
+            "sample_rate": 48000,
+            "channels": 2,
+            "bgm_base_db": -2.5,
+            "bgm_fade_in_sec": 0.5,
+            "bgm_fade_out_sec": 3.5,
+        },
+    )
+    data.setdefault("groups", {})
+    return data
+
+
+def save_audio_profiles(data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("audio profiles 必须为 JSON 对象")
+    sanitized = copy.deepcopy(data)
+    save_json(AUDIO_PROFILES_PATH, sanitized)
+    return sanitized
+
+
+def load_hud_config() -> dict[str, Any]:
+    data = load_json(HUD_CONFIG_PATH, default={})
+    if not isinstance(data, dict):
+        data = {}
+    sync_policy = data.setdefault("sync_policy", {})
+    sync_policy["require_min_events"] = max(2, int(sync_policy.get("require_min_events", 2)))
+    return data
+
+
+def save_hud_config(data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("HUD config 必须为 JSON 对象")
+    sanitized = copy.deepcopy(data)
+    sync_policy = sanitized.setdefault("sync_policy", {})
+    sync_policy["require_min_events"] = max(2, int(sync_policy.get("require_min_events", 2)))
+    save_json(HUD_CONFIG_PATH, sanitized)
+    return sanitized
+
+
+def next_version_path(export_dir: Path, prefix: str, ext: str = ".mp4") -> Path:
+    """严格递增版本号路径（prefix-v1.ext, prefix-v2.ext...），永不覆盖已有文件。"""
+    export_path = Path(export_dir)
+    assert_not_raw_write(export_path)
+    if ext and not ext.startswith("."):
+        ext = f".{ext}"
+    pattern = re.compile(rf"^{re.escape(prefix)}-v(\d+){re.escape(ext)}$")
+    max_ver = 0
+    if export_path.is_dir():
+        for entry in export_path.iterdir():
+            m = pattern.match(entry.name)
+            if m:
+                max_ver = max(max_ver, int(m.group(1)))
+    ver = max_ver + 1
+    candidate = export_path / f"{prefix}-v{ver}{ext}"
+    while candidate.exists():
+        ver += 1
+        candidate = export_path / f"{prefix}-v{ver}{ext}"
+    return candidate
+
+
+def _run_cmd_first_line(cmd: list[str], timeout: float = 5.0) -> str | None:
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        out = (proc.stdout or proc.stderr or "").strip()
+        if not out:
+            return None
+        return out.splitlines()[0].strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _detect_hw_encoders() -> list[str]:
+    try:
+        proc = subprocess.run(
+            [FFMPEG_BIN, "-hide_banner", "-encoders"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=6.0,
+            check=False,
+        )
+        found: list[str] = []
+        for line in proc.stdout.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 2 and "videotoolbox" in parts[1]:
+                found.append(parts[1])
+        return sorted(set(found))
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def _check_python_pkg(module_name: str, venv_site_dirs: list[Path]) -> dict[str, Any]:
+    if importlib.util.find_spec(module_name) is not None:
+        return {"installed": True, "source": "active_python"}
+    for site_dir in venv_site_dirs:
+        if (site_dir / module_name).is_dir() or (site_dir / f"{module_name}.py").is_file():
+            return {"installed": True, "source": "workspace_venv"}
+    return {"installed": False, "source": None}
+
+
+def _find_venv_site_dirs() -> list[Path]:
+    lib_dir = VENV_DIR / "lib"
+    if not lib_dir.is_dir():
+        return []
+    return [p for p in lib_dir.glob("python*/site-packages") if p.is_dir()]
+
+
+def detect_environment() -> dict[str, Any]:
+    """检测本机运行环境、编解码能力、.venv 及可选工具状态。"""
+    venv_python = VENV_DIR / "bin" / "python"
+    venv_exists = venv_python.is_file()
+    venv_site_dirs = _find_venv_site_dirs()
+
+    ffmpeg_line = _run_cmd_first_line([FFMPEG_BIN, "-version"])
+    ffprobe_line = _run_cmd_first_line([FFPROBE_BIN, "-version"])
+    node_bin = shutil.which("node") or "/usr/local/bin/node"
+    node_ver = _run_cmd_first_line([node_bin, "-v"]) if os.path.isfile(node_bin) else None
+
+    hw_encoders = _detect_hw_encoders()
+
+    # 检测核心内置库版本
+    builtin_libs: dict[str, str | None] = {}
+    for mod_name in ("numpy", "scipy", "PIL"):
+        try:
+            mod = __import__(mod_name)
+            builtin_libs[mod_name] = getattr(mod, "__version__", "installed")
+        except ImportError:
+            builtin_libs[mod_name] = None
+
+    # 可选依赖检测
+    fitparse_info = _check_python_pkg("fitparse", venv_site_dirs)
+    gopro_cli = VENV_DIR / "bin" / "gopro-dashboard.py"
+    gopro_pkg = _check_python_pkg("gopro_overlay", venv_site_dirs)
+    gopro_installed = gopro_pkg["installed"] or gopro_cli.is_file() or bool(
+        shutil.which("gopro-dashboard.py")
+    )
+    librosa_info = _check_python_pkg("librosa", venv_site_dirs)
+    whisper_info = _check_python_pkg("faster_whisper", venv_site_dirs)
+    gyroflow_bin = shutil.which("gyroflow")
+    gyroflow_app = Path("/Applications/Gyroflow.app").exists()
+
+    optional_tools = {
+        "fitparse": {
+            "installed": fitparse_info["installed"],
+            "source": fitparse_info["source"],
+            "fallback": "builtin_fit_binary_parser",
+        },
+        "gopro_overlay": {
+            "installed": gopro_installed,
+            "cli_path": str(gopro_cli) if gopro_cli.is_file() else shutil.which("gopro-dashboard.py"),
+            "fallback": "builtin_pil_safa_hud",
+        },
+        "librosa": {
+            "installed": librosa_info["installed"],
+            "source": librosa_info["source"],
+            "fallback": "builtin_numpy_scipy_beat_sync",
+        },
+        "faster_whisper": {
+            "installed": whisper_info["installed"],
+            "source": whisper_info["source"],
+            "fallback": None,
+        },
+        "gyroflow": {
+            "installed": bool(gyroflow_bin or gyroflow_app),
+            "path": gyroflow_bin or ("/Applications/Gyroflow.app" if gyroflow_app else None),
+            "fallback": "insta360_studio_manual_export",
+        },
+    }
+
+    return {
+        "workspace_root": str(WORKSPACE_ROOT),
+        "python": {
+            "version": sys.version.split()[0],
+            "executable": sys.executable,
+            "builtin_libs": builtin_libs,
+        },
+        "ffmpeg": {
+            "bin": FFMPEG_BIN,
+            "available": ffmpeg_line is not None,
+            "version": ffmpeg_line,
+            "hw_encoders": hw_encoders,
+        },
+        "ffprobe": {
+            "bin": FFPROBE_BIN,
+            "available": ffprobe_line is not None,
+            "version": ffprobe_line,
+        },
+        "node": {
+            "available": node_ver is not None,
+            "bin": node_bin if node_ver is not None else None,
+            "version": node_ver,
+        },
+        "venv": {
+            "path": str(VENV_DIR),
+            "exists": venv_exists,
+            "python": str(venv_python) if venv_exists else None,
+        },
+        "optional_tools": optional_tools,
+        "policy": copy.deepcopy(HARD_POLICY_SUMMARY),
+    }

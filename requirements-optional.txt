@@ -1,0 +1,22 @@
+# 可选进阶依赖（仅在需要时安装至工作区独立 .venv，禁止污染系统全局 Python）
+# 安装命令示例：
+#   python3 -m venv .venv
+#   .venv/bin/pip install -r requirements-optional.txt
+#
+# 说明：
+# - 基础全流程（素材体检、风噪分析、接触表、GPX/标准FIT解析、节拍检测、SAFA内置HUD渲染、
+#   HDR调色剪辑、EBU R128混音、抽帧QA、Web工作台、多智能体编排）仅需系统自带 Python + numpy/scipy/PIL + FFmpeg，
+#   无需安装本文件中的任何包即可直接运行。
+# - 以下依赖仅用于高阶增强：
+
+# 1. 官方/社区完整 FIT 协议解析（当码表包含厂商自定义字段或开发字段时优先使用）
+fitparse>=1.2.0
+
+# 2. 开源 GoPro/通用码表高级仪表盘叠加层渲染器（支持 30+ 地图样式，搭配 presets/hud_safa_minimal.xml）
+gopro-overlay>=0.120.0
+
+# 3. 高阶音乐节拍与分轨能量分析（备选替代内置 scipy 包络检拍）
+# librosa>=0.10.2
+
+# 4. 本地口播自动字幕识别（仅在素材包含口播且需自动生成 .srt 字幕时按需安装）
+# faster-whisper>=1.0.3

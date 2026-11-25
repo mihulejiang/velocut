@@ -1,0 +1,747 @@
+"""成片技术质检（ffprobe / EBU R128 / 6点抽帧）、发布素材包（章节+CC-BY+封面）、FCPXML 1.10 导出与 02_work 安全清理。"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
+
+import numpy as np
+from PIL import Image
+
+from pipeline.beat_sync import list_bgm_catalog
+from pipeline.config import (
+    FFMPEG_BIN,
+    FFPROBE_BIN,
+    assert_not_raw_write,
+    emit_progress,
+    load_json,
+    next_version_path,
+    now_iso,
+    safe_rel_path,
+    save_json,
+)
+from pipeline.episode_store import (
+    append_production_log,
+    get_episode_dir,
+    get_episode_state,
+    load_shotlist,
+)
+
+
+def _format_timestamp(sec: float) -> str:
+    s = max(0, int(round(sec)))
+    h = s // 3600
+    m = (s % 3600) // 60
+    rem = s % 60
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{rem:02d}"
+    return f"{m:02d}:{rem:02d}"
+
+
+def _parse_fps(rate_str: str | None) -> float:
+    if not rate_str:
+        return 0.0
+    if "/" in rate_str:
+        n, d = rate_str.split("/", 1)
+        try:
+            den = float(d)
+            return float(n) / den if den != 0 else 0.0
+        except ValueError:
+            return 0.0
+    try:
+        return float(rate_str)
+    except ValueError:
+        return 0.0
+
+
+def run_video_qa(
+    episode_name: str,
+    export_filename: str,
+    progress_cb: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
+    """对 03_export/<export_filename> 执行 ffprobe 检验、EBU R128 响度实测与 6 点关键帧抽帧。"""
+    ep_dir = get_episode_dir(episode_name)
+    if "/" in export_filename or "\\" in export_filename or ".." in export_filename:
+        raise ValueError(f"非法导出文件名：{export_filename!r}")
+    video_path = ep_dir / "03_export" / export_filename
+    if not video_path.is_file():
+        raise FileNotFoundError(f"待检成片不存在：{video_path}")
+
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+
+    emit_progress(progress_cb, 15, "执行 ffprobe 流参数与音画时长偏差检验...")
+
+    probe_proc = subprocess.run(
+        [
+            FFPROBE_BIN,
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            str(video_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if probe_proc.returncode != 0 or not probe_proc.stdout.strip():
+        raise RuntimeError(f"ffprobe 检验失败：{export_filename}")
+    info = json.loads(probe_proc.stdout)
+    streams = info.get("streams", []) or []
+    fmt = info.get("format", {}) or {}
+    vs = next((s for s in streams if s.get("codec_type") == "video"), {})
+    as_ = next((s for s in streams if s.get("codec_type") == "audio"), {})
+
+    v_dur = float(vs.get("duration") or fmt.get("duration") or 0.0)
+    a_dur = float(as_.get("duration") or 0.0) if as_ else 0.0
+    av_diff_sec = round(abs(v_dur - a_dur), 4) if as_ else 0.0
+    v_fps = round(_parse_fps(vs.get("avg_frame_rate") or vs.get("r_frame_rate")), 3)
+    bit_rate_kbps = round(float(vs.get("bit_rate") or fmt.get("bit_rate") or 0.0) / 1000.0, 1)
+
+    emit_progress(progress_cb, 45, "执行 EBU R128 响度与真峰值实测...")
+
+    ebur_proc = subprocess.run(
+        [
+            FFMPEG_BIN,
+            "-hide_banner",
+            "-i",
+            str(video_path),
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    ebur_text = ebur_proc.stderr or ""
+    summary_idx = ebur_text.rfind("Summary:")
+    summary_block = ebur_text[summary_idx:] if summary_idx != -1 else ebur_text
+
+    def _extract_float(pattern: str) -> float | None:
+        m = re.search(pattern, summary_block)
+        return float(m.group(1)) if m else None
+
+    integrated_lufs = _extract_float(r"I:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*LUFS")
+    lra_lu = _extract_float(r"LRA:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*LU")
+    true_peak_dbfs = _extract_float(r"Peak:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dBFS")
+
+    emit_progress(progress_cb, 72, "抽取 6 个关键时间点 QA 截图...")
+
+    stem_tag = video_path.stem.replace("-", "_")
+    qa_dir = ep_dir / "02_work" / f"qa_{stem_tag}"
+    assert_not_raw_write(qa_dir, raw_dirs=raw_dirs)
+    qa_dir.mkdir(parents=True, exist_ok=True)
+
+    ratios = [0.04, 0.20, 0.38, 0.58, 0.78, 0.95]
+    qa_frames: list[dict[str, Any]] = []
+    black_frames: list[str] = []
+
+    for idx, r in enumerate(ratios, start=1):
+        ts = round(max(0.1, min(max(0.1, v_dur - 0.15), v_dur * r)), 3)
+        out_jpg = qa_dir / f"qa_{idx:02d}_t{int(round(ts))}s.jpg"
+        assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
+        subprocess.run(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{ts:.3f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                str(out_jpg),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        mean_luma = None
+        if out_jpg.is_file():
+            try:
+                with Image.open(out_jpg) as im:
+                    gray = np.asarray(im.convert("L"), dtype=np.float32)
+                    mean_luma = round(float(np.mean(gray)), 1)
+                    if mean_luma < 3.0:
+                        black_frames.append(out_jpg.name)
+            except OSError:
+                pass
+            qa_frames.append(
+                {
+                    "index": idx,
+                    "time_sec": ts,
+                    "name": out_jpg.name,
+                    "rel_path": safe_rel_path(out_jpg),
+                    "mean_luma": mean_luma,
+                }
+            )
+
+    warnings: list[str] = []
+    av_ok = av_diff_sec <= 0.08
+    if not av_ok:
+        warnings.append(f"音画时长偏差偏大：{av_diff_sec:.4f}s（阈值 <= 0.08s）")
+
+    lufs_ok = integrated_lufs is not None and (-16.0 <= integrated_lufs <= -12.0)
+    if not lufs_ok:
+        warnings.append(f"综合响度超出推荐范围：{integrated_lufs} LUFS（目标 -14.0 ± 2.0 LUFS）")
+
+    tp_ok = true_peak_dbfs is not None and true_peak_dbfs <= -0.9
+    if not tp_ok:
+        warnings.append(f"真峰值偏高：{true_peak_dbfs} dBFS（目标 <= -1.0 dBTP）")
+
+    frames_ok = len(qa_frames) == len(ratios) and not black_frames
+    if black_frames:
+        warnings.append(f"检测到疑似黑帧：{', '.join(black_frames)}")
+
+    passed = bool(vs and as_ and av_ok and lufs_ok and tp_ok and frames_ok)
+
+    report = {
+        "episode_name": episode_name,
+        "export_filename": export_filename,
+        "export_rel_path": safe_rel_path(video_path),
+        "checked_at": now_iso(),
+        "passed": passed,
+        "warnings": warnings,
+        "video": {
+            "width": int(vs.get("width") or 0),
+            "height": int(vs.get("height") or 0),
+            "fps": v_fps,
+            "vcodec": vs.get("codec_name"),
+            "profile": vs.get("profile"),
+            "pix_fmt": vs.get("pix_fmt"),
+            "color_space": vs.get("color_space"),
+            "color_transfer": vs.get("color_transfer"),
+            "color_primaries": vs.get("color_primaries"),
+            "duration_sec": round(v_dur, 4),
+            "nb_frames": int(vs.get("nb_frames") or 0),
+            "bit_rate_kbps": bit_rate_kbps,
+        },
+        "audio": {
+            "acodec": as_.get("codec_name"),
+            "sample_rate": int(as_.get("sample_rate") or 0),
+            "channels": int(as_.get("channels") or 0),
+            "duration_sec": round(a_dur, 4),
+        },
+        "av_diff_sec": av_diff_sec,
+        "loudness": {
+            "integrated_lufs": integrated_lufs,
+            "lra_lu": lra_lu,
+            "true_peak_dbfs": true_peak_dbfs,
+        },
+        "qa_frames": qa_frames,
+    }
+
+    report_path = qa_dir / "qa_report.json"
+    report["qa_report_rel_path"] = safe_rel_path(report_path)
+    save_json(report_path, report, raw_dirs=raw_dirs)
+
+    emit_progress(progress_cb, 100, "成片技术 QA 完成")
+    return report
+
+
+def generate_publish_kit(
+    episode_name: str,
+    export_filename: str | None = None,
+) -> dict[str, Any]:
+    """生成章节时间戳、强制 CC-BY 公开署名文案、遥测摘要与 3 张高光封面图。"""
+    ep_dir = get_episode_dir(episode_name)
+    export_dir = ep_dir / "03_export"
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+
+    target_video: Path | None = None
+    if export_filename:
+        cand = export_dir / export_filename
+        if cand.is_file():
+            target_video = cand
+    else:
+        for prefix in ("final-v", "preview-v"):
+            cands = sorted(export_dir.glob(f"{prefix}*.mp4"), key=lambda p: p.name, reverse=True)
+            if cands:
+                target_video = cands[0]
+                break
+
+    shotlist, _ = load_shotlist(episode_name)
+    shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
+    telemetry = load_json(ep_dir / "01_analysis" / "telemetry_summary.json", default=None)
+
+    # 1. 提取各幕起始时间生成章节时间戳
+    chapters: list[dict[str, Any]] = []
+    seen_acts: set[str] = set()
+    for s in shots:
+        act = str(s.get("act") or "Main").strip()
+        if act not in seen_acts:
+            seen_acts.add(act)
+            t_in = float(s.get("timeline_in_sec", 0.0))
+            chapters.append({"time_sec": round(t_in, 2), "timestamp": _format_timestamp(t_in), "title": act})
+    if not chapters:
+        chapters.append({"time_sec": 0.0, "timestamp": "00:00", "title": "骑行正片"})
+
+    # 2. 匹配 assets/bgm/catalog.json 生成强制 CC-BY 署名
+    bgm_meta = (shotlist or {}).get("bgm") or {}
+    bgm_file_name = Path(str(bgm_meta.get("file", ""))).name
+    bgm_title = str(bgm_meta.get("track") or "")
+    cat = list_bgm_catalog()
+    matched_track = None
+    for t in cat.get("tracks", []):
+        if (bgm_file_name and t.get("filename") == bgm_file_name) or (
+            bgm_title and str(t.get("title", "")).lower() == bgm_title.lower()
+        ):
+            matched_track = t
+            break
+
+    if matched_track:
+        music_credit = {
+            "track": matched_track.get("title"),
+            "artist": matched_track.get("artist"),
+            "license": matched_track.get("license"),
+            "attribution_required": "CC0" not in str(matched_track.get("license", "")),
+            "attribution_text": matched_track.get("attribution"),
+            "source_page": matched_track.get("source_page"),
+        }
+    elif bgm_title:
+        music_credit = {
+            "track": bgm_title,
+            "artist": bgm_meta.get("artist", "Unknown"),
+            "license": bgm_meta.get("license", "请核实许可"),
+            "attribution_required": "CC0" not in str(bgm_meta.get("license", "")),
+            "attribution_text": f"Music: '{bgm_title}' by {bgm_meta.get('artist', 'Unknown')} ({bgm_meta.get('license', '')})",
+            "source_page": "",
+        }
+    else:
+        music_credit = {
+            "track": "未记录",
+            "artist": "",
+            "license": "",
+            "attribution_required": False,
+            "attribution_text": "（本期未记录 BGM 曲目）",
+            "source_page": "",
+        }
+
+    # 3. 抽取 3 张高光封面图至 03_export/covers/
+    covers: list[dict[str, Any]] = []
+    if target_video and target_video.is_file():
+        covers_dir = export_dir / "covers"
+        assert_not_raw_write(covers_dir, raw_dirs=raw_dirs)
+        covers_dir.mkdir(parents=True, exist_ok=True)
+        total_sec = float((shotlist or {}).get("actual_total_sec") or 60.0)
+
+        # 优先挑最长高潮镜头中点、前半高潮与开场亮眼时刻
+        pick_times: list[tuple[float, str]] = []
+        if shots:
+            ranked = sorted(shots, key=lambda x: -float(x.get("out_dur_sec", 0.0)))
+            for idx_r, sh in enumerate(ranked[:3]):
+                mid = (float(sh.get("timeline_in_sec", 0.0)) + float(sh.get("timeline_out_sec", 0.0))) * 0.5
+                pick_times.append((round(mid, 2), f"{sh.get('shot_id', f'H{idx_r+1}')} · {sh.get('act', '')}"))
+            pick_times.sort(key=lambda x: x[0])
+        else:
+            pick_times = [
+                (round(total_sec * 0.15, 2), "开场高光"),
+                (round(total_sec * 0.55, 2), "中段巡航"),
+                (round(total_sec * 0.80, 2), "落日高潮"),
+            ]
+
+        for idx, (ts, label) in enumerate(pick_times[:3], start=1):
+            cov_jpg = covers_dir / f"cover_{idx:02d}.jpg"
+            assert_not_raw_write(cov_jpg, raw_dirs=raw_dirs)
+            subprocess.run(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{max(0.1, ts):.2f}",
+                    "-i",
+                    str(target_video),
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "2",
+                    str(cov_jpg),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            if cov_jpg.is_file():
+                covers.append(
+                    {
+                        "index": idx,
+                        "time_sec": ts,
+                        "label": label,
+                        "name": cov_jpg.name,
+                        "rel_path": safe_rel_path(cov_jpg),
+                    }
+                )
+
+    tel_summary = (telemetry or {}).get("summary") if isinstance(telemetry, dict) else None
+
+    # 4. 组装 Markdown 与 JSON 发布包
+    md_lines = [
+        f"# {episode_name} · 发布素材包（Publish Kit）",
+        "",
+        f"- **成片文件**：`{target_video.name if target_video else '未导出'}`",
+        f"- **生成时间**：`{now_iso()}`",
+        "",
+        "## 一、建议标题（可直接选用或微调）",
+        f"1. `{episode_name.replace('_', ' ')} | Insta360 GO Ultra 纯享破风第一视角`",
+        f"2. `全原速通透 HDR 骑行实录 · {episode_name.replace('_', ' ')}`",
+        "",
+        "## 二、视频章节时间戳（YouTube / B 站简介直贴）",
+    ]
+    for ch in chapters:
+        md_lines.append(f"- `{ch['timestamp']}` {ch['title']}")
+
+    if tel_summary:
+        md_lines.extend(
+            [
+                "",
+                "## 三、骑行数据摘要",
+                f"- **总里程**：`{tel_summary.get('total_distance_km', 0)} km`",
+                f"- **最高时速 / 均速**：`{tel_summary.get('max_speed_kmh', 0)} km/h` / `{tel_summary.get('moving_avg_speed_kmh', 0)} km/h`",
+                f"- **累计爬升 / 最大坡度**：`{tel_summary.get('total_ascent_m', 0)} m` / `{tel_summary.get('max_grade_pct', 0)}%`",
+            ]
+        )
+
+    md_lines.extend(
+        [
+            "",
+            "## 四、BGM 版权与公开署名（CC-BY 合规必贴）",
+            f"- **曲目**：{music_credit.get('track')} — {music_credit.get('artist')}",
+            f"- **许可协议**：`{music_credit.get('license')}`（{'必须公开署名' if music_credit.get('attribution_required') else '免署名'}）",
+            "",
+            "```text",
+            str(music_credit.get("attribution_text") or ""),
+            "```",
+            "",
+            "## 五、高光封面候选帧",
+        ]
+    )
+    for cov in covers:
+        md_lines.append(f"- 封面 {cov['index']}（`{_format_timestamp(cov['time_sec'])}` · {cov['label']}）：`{cov['rel_path']}`")
+
+    kit_data = {
+        "episode_name": episode_name,
+        "export_filename": target_video.name if target_video else None,
+        "generated_at": now_iso(),
+        "chapters": chapters,
+        "music_credit": music_credit,
+        "telemetry_summary": tel_summary,
+        "covers": covers,
+        "md_rel_path": safe_rel_path(export_dir / "publish_kit.md"),
+        "markdown_rel_path": safe_rel_path(export_dir / "publish_kit.md"),
+    }
+
+    kit_md_path = export_dir / "publish_kit.md"
+    kit_json_path = export_dir / "publish_kit.json"
+    assert_not_raw_write(kit_md_path, raw_dirs=raw_dirs)
+    kit_md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    save_json(kit_json_path, kit_data, raw_dirs=raw_dirs)
+    return kit_data
+
+
+def export_fcpxml(
+    episode_name: str,
+    shotlist: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """生成合规 FCPXML 1.10 工程文件至 03_export/timeline-vN.fcpxml（递增版本号）。"""
+    ep_dir = get_episode_dir(episode_name)
+    state = get_episode_state(episode_name)
+    raw_dir = Path(state.get("raw_dir") or (ep_dir / "00_raw" / "video"))
+    raw_dirs = [raw_dir]
+
+    if shotlist is None:
+        shotlist, _ = load_shotlist(episode_name)
+    if not isinstance(shotlist, dict) or not shotlist.get("shots"):
+        raise ValueError("未找到有效分镜单，无法导出 FCPXML")
+
+    shots = shotlist["shots"]
+    fps = int(shotlist.get("target_fps", 24) or 24)
+    res_str = str(shotlist.get("target_resolution_final") or "2560x1440")
+    m_res = re.match(r"(\d+)x(\d+)", res_str)
+    out_w, out_h = (int(m_res.group(1)), int(m_res.group(2))) if m_res else (2560, 1440)
+
+    media_inv = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
+    clip_lookup: dict[str, dict[str, Any]] = {}
+    if isinstance(media_inv, dict):
+        for c in media_inv.get("clips", []):
+            clip_lookup[str(c.get("filename", ""))] = c
+            clip_lookup[str(c.get("id", ""))] = c
+
+    # 收集唯一资源
+    assets: dict[str, dict[str, Any]] = {}
+    asset_id_counter = 2
+    for s in shots:
+        fname = str(s.get("filename") or "")
+        if fname in assets:
+            continue
+        cinfo = clip_lookup.get(fname) or clip_lookup.get(str(s.get("clip_id", ""))) or {}
+        abs_p = Path(cinfo["abs_path"]) if cinfo.get("abs_path") else (raw_dir / fname)
+        dur_frames = max(fps, int(round(float(cinfo.get("duration_sec", 60.0)) * fps)))
+        assets[fname] = {
+            "id": f"r{asset_id_counter}",
+            "name": fname,
+            "src": "file://" + quote(str(abs_p.resolve())),
+            "dur_frames": dur_frames,
+            "has_audio": "1" if cinfo.get("acodec", "aac") else "0",
+        }
+        asset_id_counter += 1
+
+    bgm_meta = shotlist.get("bgm") or {}
+    bgm_asset: dict[str, Any] | None = None
+    if bgm_meta.get("file"):
+        bgm_p = Path(str(bgm_meta["file"]))
+        bgm_asset = {
+            "id": f"r{asset_id_counter}",
+            "name": str(bgm_meta.get("track") or bgm_p.name),
+            "src": "file://" + quote(str(bgm_p.resolve())),
+            "dur_frames": max(fps * 120, int(round(float(shotlist.get("actual_total_sec", 120.0)) * fps))),
+        }
+        asset_id_counter += 1
+
+    total_frames = 0
+    spine_lines: list[str] = []
+    offset_frames = 0
+
+    for idx, s in enumerate(shots):
+        fname = str(s.get("filename") or "")
+        asset = assets[fname]
+        start_frames = max(0, int(round(float(s.get("start_sec", 0.0)) * fps)))
+        n_frames = int(
+            s.get("n_frames")
+            or max(fps, round(max(1.0, float(s.get("end_sec", 4.0)) - float(s.get("start_sec", 0.0))) * fps))
+        )
+        trans = str(s.get("transition_in", "beat_cut"))
+        if idx > 0 and "dissolve" in trans:
+            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans)
+            d_frames = max(2, int(round((float(md.group(1)) if md else 0.25) * fps)))
+            half = d_frames // 2
+            spine_lines.append(
+                f'            <transition name="Cross Dissolve" offset="{max(0, offset_frames - half)}/{fps}s" '
+                f'duration="{d_frames}/{fps}s">'
+                f'<filter-video ref="r_dissolve" name="Cross Dissolve"/></transition>'
+            )
+
+        clip_name = xml_escape(f"{s.get('shot_id', f'C{idx+1:02d}')}_{s.get('act', '')}")
+        note_text = xml_escape(str(s.get("notes", "")))
+        clip_open = (
+            f'            <asset-clip ref="{asset["id"]}" offset="{offset_frames}/{fps}s" '
+            f'name="{clip_name}" start="{start_frames}/{fps}s" duration="{n_frames}/{fps}s" '
+            f'format="r1" tcFormat="NDF">'
+        )
+        spine_lines.append(clip_open)
+        if note_text:
+            spine_lines.append(f"              <note>{note_text}</note>")
+        if idx == 0 and bgm_asset is not None:
+            bgm_start_f = max(0, int(round(float(bgm_meta.get("bgm_start_sec", 0.0)) * fps)))
+            total_est_f = sum(
+                int(sh.get("n_frames") or round(max(1.0, float(sh.get("end_sec", 4.0)) - float(sh.get("start_sec", 0.0))) * fps))
+                for sh in shots
+            )
+            spine_lines.append(
+                f'              <asset-clip ref="{bgm_asset["id"]}" lane="-1" offset="{start_frames}/{fps}s" '
+                f'name="{xml_escape(bgm_asset["name"])}" start="{bgm_start_f}/{fps}s" '
+                f'duration="{total_est_f}/{fps}s" role="music"/>'
+            )
+        spine_lines.append("            </asset-clip>")
+        offset_frames += n_frames
+        total_frames = offset_frames
+
+    res_lines = [
+        f'    <format id="r1" name="FFVideoFormat{out_h}p{fps}" frameDuration="1/{fps}s" '
+        f'width="{out_w}" height="{out_h}" colorSpace="1-1-1 (Rec. 709)"/>',
+        '    <effect id="r_dissolve" name="Cross Dissolve" uid="FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265"/>',
+    ]
+    for a in assets.values():
+        res_lines.append(
+            f'    <asset id="{a["id"]}" name="{xml_escape(a["name"])}" start="0s" '
+            f'duration="{a["dur_frames"]}/{fps}s" hasVideo="1" format="r1" '
+            f'hasAudio="{a["has_audio"]}" audioSources="1" audioChannels="2" audioRate="48000">'
+            f'<media-rep kind="original-media" src="{xml_escape(a["src"])}"/></asset>'
+        )
+    if bgm_asset is not None:
+        res_lines.append(
+            f'    <asset id="{bgm_asset["id"]}" name="{xml_escape(bgm_asset["name"])}" start="0s" '
+            f'duration="{bgm_asset["dur_frames"]}/{fps}s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="44100">'
+            f'<media-rep kind="original-media" src="{xml_escape(bgm_asset["src"])}"/></asset>'
+        )
+
+    xml_content = "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            "<!DOCTYPE fcpxml>",
+            '<fcpxml version="1.10">',
+            "  <resources>",
+            *res_lines,
+            "  </resources>",
+            "  <library>",
+            f'    <event name="{xml_escape(episode_name)}">',
+            f'      <project name="{xml_escape(episode_name)}_Timeline">',
+            f'        <sequence format="r1" duration="{total_frames}/{fps}s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">',
+            "          <spine>",
+            *spine_lines,
+            "          </spine>",
+            "        </sequence>",
+            "      </project>",
+            "    </event>",
+            "  </library>",
+            "</fcpxml>",
+            "",
+        ]
+    )
+
+    export_dir = ep_dir / "03_export"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    out_fcpxml = next_version_path(export_dir, "timeline", ".fcpxml")
+    assert_not_raw_write(out_fcpxml, raw_dirs=raw_dirs)
+    out_fcpxml.write_text(xml_content, encoding="utf-8")
+
+    return {
+        "filename": out_fcpxml.name,
+        "abs_path": str(out_fcpxml.resolve()),
+        "rel_path": safe_rel_path(out_fcpxml),
+        "shot_count": len(shots),
+        "fps": fps,
+        "total_sec": round(total_frames / float(fps), 3),
+    }
+
+
+def _calc_entry_size_and_count(path: Path) -> tuple[float, int]:
+    if path.is_file():
+        return round(path.stat().st_size / (1024 * 1024), 2), 1
+    total_b = 0
+    cnt = 0
+    for f in path.rglob("*"):
+        if f.is_file():
+            cnt += 1
+            try:
+                total_b += f.stat().st_size
+            except OSError:
+                continue
+    return round(total_b / (1024 * 1024), 2), cnt
+
+
+def plan_work_cleanup(episode_name: str) -> dict[str, Any]:
+    """只读扫描 02_work/ 列出各中间子项体积与可安全清理建议，绝不触碰 00_raw/01_analysis/03_export。"""
+    ep_dir = get_episode_dir(episode_name)
+    work_dir = ep_dir / "02_work"
+    items: list[dict[str, Any]] = []
+    total_mb = 0.0
+    reclaimable_mb = 0.0
+
+    if work_dir.is_dir():
+        for entry in sorted(work_dir.iterdir(), key=lambda p: p.name):
+            if entry.name.startswith("."):
+                continue
+            size_mb, file_cnt = _calc_entry_size_and_count(entry)
+            total_mb += size_mb
+
+            name_l = entry.name.lower()
+            if name_l.startswith(("segments", "nd_mask", "tmp", "cache")):
+                safe = True
+                reason = "渲染中间切片或历史废弃缓存，终版确认后可安全清理释放空间"
+            elif name_l.startswith("qa_") or name_l == "hud_sync_check":
+                safe = False
+                reason = "质检截图 / HUD 同步核验归档证据，建议保留"
+            elif name_l == "hud_overlay":
+                safe = True
+                reason = "HUD 透明叠层中间视频，可随时重新渲染，清理前请确认无需复用"
+            else:
+                safe = False
+                reason = "未归类工作目录，请人工确认用途后再决定是否清理"
+
+            if safe:
+                reclaimable_mb += size_mb
+
+            items.append(
+                {
+                    "name": entry.name,
+                    "rel_path": safe_rel_path(entry),
+                    "kind": "dir" if entry.is_dir() else "file",
+                    "size_mb": size_mb,
+                    "file_count": file_cnt,
+                    "recommended_safe": safe,
+                    "reason": reason,
+                }
+            )
+
+    return {
+        "episode_name": episode_name,
+        "work_dir_rel": safe_rel_path(work_dir),
+        "total_work_mb": round(total_mb, 2),
+        "reclaimable_mb": round(reclaimable_mb, 2),
+        "items": items,
+    }
+
+
+def execute_work_cleanup(episode_name: str, target_names: list[str]) -> dict[str, Any]:
+    """仅删除 02_work/ 下明确指定的子项，严格防路径穿越且绝不触碰 00_raw/01_analysis/03_export。"""
+    if not isinstance(target_names, list) or not target_names:
+        raise ValueError("target_names 不能为空")
+
+    ep_dir = get_episode_dir(episode_name)
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+    work_dir = (ep_dir / "02_work").resolve()
+    if not work_dir.is_dir():
+        return {"episode_name": episode_name, "deleted": [], "skipped": target_names, "freed_mb": 0.0}
+
+    deleted: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    freed_mb = 0.0
+
+    for raw_name in target_names:
+        name = str(raw_name).strip()
+        if not name or "/" in name or "\\" in name or ".." in name or name.startswith("."):
+            raise PermissionError(f"安全拦截：非法清理目标名称：{raw_name!r}")
+        target = (work_dir / name).resolve()
+        if target.parent != work_dir:
+            raise PermissionError(f"安全拦截：清理目标越界（必须位于 02_work 内）：{raw_name!r}")
+        assert_not_raw_write(target, raw_dirs=raw_dirs)
+
+        if not target.exists():
+            skipped.append(name)
+            continue
+
+        sz, cnt = _calc_entry_size_and_count(target)
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        freed_mb += sz
+        deleted.append({"name": name, "size_mb": sz, "file_count": cnt})
+
+    if deleted:
+        lines = [
+            f"- **释放空间**：`{freed_mb:.2f} MB`（仅清理 `02_work/` 指定中间产物，未触碰 `00_raw/`、`01_analysis/`、`03_export/`）",
+            "- **已删除项**：" + ", ".join(f"`{d['name']}` ({d['size_mb']} MB)" for d in deleted),
+        ]
+        append_production_log(episode_name, "工作目录 02_work 安全清理", "\n".join(lines))
+
+    return {
+        "episode_name": episode_name,
+        "deleted": deleted,
+        "skipped": skipped,
+        "freed_mb": round(freed_mb, 2),
+    }

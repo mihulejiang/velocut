@@ -1,0 +1,11 @@
+[
+  {
+    "run_id": "run-dd8fb942",
+    "mode": "stage2",
+    "agent_id": null,
+    "status": "waiting_gate",
+    "summary": "Stage 2 完成：preview-v4.mp4 已完成渲染与 QA，停在【闸门 2】等待用户审片。",
+    "started_at": "2026-11-24T21:34:44-08:00",
+    "finished_at": "2026-11-24T21:35:38-08:00"
+  }
+]

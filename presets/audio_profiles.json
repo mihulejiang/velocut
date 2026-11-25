@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "master": {
+    "target_lufs": -14.0,
+    "target_tp": -1.2,
+    "target_lra": 7.0,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bgm_base_db": -2.5,
+    "bgm_fade_in_sec": 0.5,
+    "bgm_fade_out_sec": 3.5
+  },
+  "groups": {
+    "wind": {
+      "label": "高速破风（抑低频风噪）",
+      "highpass_hz": 280,
+      "lowpass_hz": 11500,
+      "ambient_gain_db": -14.0,
+      "bgm_duck_db": 0.0
+    },
+    "wind_sunset": {
+      "label": "落日巡航（轻破风）",
+      "highpass_hz": 240,
+      "lowpass_hz": 12000,
+      "ambient_gain_db": -12.5,
+      "bgm_duck_db": 0.0
+    },
+    "clean_233": {
+      "label": "干净现场原声（棘轮/胎噪）",
+      "highpass_hz": 120,
+      "lowpass_hz": 15000,
+      "ambient_gain_db": -7.5,
+      "bgm_duck_db": -1.5
+    },
+    "clean_239": {
+      "label": "呼吸过渡（凸显环境原声）",
+      "highpass_hz": 90,
+      "lowpass_hz": 16000,
+      "ambient_gain_db": -4.0,
+      "bgm_duck_db": -5.0
+    },
+    "finale_sunset": {
+      "label": "收尾滑行（平滑淡出）",
+      "highpass_hz": 150,
+      "lowpass_hz": 14000,
+      "ambient_gain_db": -9.5,
+      "bgm_duck_db": 0.0
+    },
+    "voiceover": {
+      "label": "人声口播（强闪避 BGM）",
+      "highpass_hz": 85,
+      "lowpass_hz": 16000,
+      "ambient_gain_db": 0.0,
+      "bgm_duck_db": -10.5
+    }
+  }
+}

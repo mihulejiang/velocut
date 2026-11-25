@@ -1,0 +1,593 @@
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+import traceback
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from . import beat_sync, config, episode_store, hud_renderer, inspector, qa_publish, renderer, telemetry
+
+AGENT_DEFINITIONS: List[Dict[str, str]] = [
+    {
+        "id": "media_inspector",
+        "name": "MediaTelemetryInspector",
+        "title": "素材与遥测体检",
+        "phase": "Phase 0",
+        "description": "只读扫描原片（跳 .lrv）、FreeFrame 判定、风噪/动态窗口分析、接触表生成与 .fit/.gpx 遥测体检。",
+    },
+    {
+        "id": "visual_director",
+        "name": "VisualDirector",
+        "title": "视觉编导与分镜",
+        "phase": "Phase 1",
+        "description": "综合画面动态、风噪干净窗与遥测高光，按 SAFA 四幕速度感编排全原速 1.0x 分镜单（闸门 1）。",
+    },
+    {
+        "id": "music_architect",
+        "name": "MusicBeatArchitect",
+        "title": "音乐与节拍架构",
+        "phase": "Phase 2",
+        "description": "从合规 BGM 曲库匹配场景配乐、分析 BPM/能量 Drop 结构，并将全部分镜切点整帧量化至强拍网格。",
+    },
+    {
+        "id": "render_engineer",
+        "name": "RenderHudEngineer",
+        "title": "HDR 调色 / HUD / 渲染",
+        "phase": "Phase 3–4",
+        "description": "执行双事件点 HUD 校时检查、SAFA 透明叠层、通透 HDR 调色（零假 ND）与 EBU R128 混音，渲染预览与终版。",
+    },
+    {
+        "id": "qa_publisher",
+        "name": "QualityAssuranceReviewer",
+        "title": "视听 QA 与发布交付",
+        "phase": "Phase 4–5",
+        "description": "运行 ffprobe 检验、EBU R128 响度核查、6 帧 QA 抽检、封面与 CC-BY 发布包生成及可选 FCPXML 导出。",
+    },
+]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+class EventBus:
+    """线程安全的 SSE 实时事件广播总线。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subscribers: List[queue.Queue] = []
+
+    def subscribe(self) -> queue.Queue:
+        q: queue.Queue = queue.Queue(maxsize=256)
+        with self._lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue) -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def publish(self, event: str, payload: Dict[str, Any]) -> None:
+        msg = {"event": event, "data": payload}
+        with self._lock:
+            dead: List[queue.Queue] = []
+            for q in self._subscribers:
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    try:
+                        q.get_nowait()
+                        q.put_nowait(msg)
+                    except Exception:
+                        dead.append(q)
+            for q in dead:
+                if q in self._subscribers:
+                    self._subscribers.remove(q)
+
+
+class MultiAgentOrchestrator:
+    """本地可执行的多智能体工作流编排器（支持并行阶段、双审批闸门与实时 SSE 推送）。"""
+
+    def __init__(self) -> None:
+        self.bus = EventBus()
+        self._lock = threading.Lock()
+        # episode_name -> {agent_id: state_dict}
+        self._agent_states: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        # episode_name -> recent log lines
+        self._logs: Dict[str, List[Dict[str, Any]]] = {}
+        # active episode run flags
+        self._active_runs: Dict[str, str] = {}
+
+    def _ensure_episode_agents(self, episode_name: str) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            if episode_name not in self._agent_states:
+                states: Dict[str, Dict[str, Any]] = {}
+                for d in AGENT_DEFINITIONS:
+                    states[d["id"]] = {
+                        **d,
+                        "status": "idle",
+                        "percent": 0,
+                        "summary": "待命",
+                        "started_at": None,
+                        "finished_at": None,
+                        "duration_sec": None,
+                        "artifacts": [],
+                    }
+                self._agent_states[episode_name] = states
+            return self._agent_states[episode_name]
+
+    def get_agents_snapshot(self, episode_name: str) -> Dict[str, Any]:
+        states = self._ensure_episode_agents(episode_name)
+        # 如果尚无实时运行记录，结合磁盘已有产物推断历史完成态，避免首期展示全灰
+        try:
+            detail = episode_store.get_episode_detail(episode_name)
+        except Exception:
+            detail = {}
+
+        with self._lock:
+            copied = [dict(states[d["id"]]) for d in AGENT_DEFINITIONS]
+            active_run = self._active_runs.get(episode_name)
+            recent_logs = list(self._logs.get(episode_name, [])[-120:])
+
+        if not active_run and detail:
+            for item in copied:
+                if item["status"] != "idle":
+                    continue
+                aid = item["id"]
+                if aid == "media_inspector" and detail.get("media_inventory"):
+                    clips = len(detail["media_inventory"].get("clips", []))
+                    item["status"] = "completed"
+                    item["percent"] = 100
+                    item["summary"] = f"已盘点 {clips} 段素材与接触表"
+                elif aid == "visual_director" and detail.get("shotlist"):
+                    shots = len(detail["shotlist"].get("shots", []))
+                    item["status"] = "completed"
+                    item["percent"] = 100
+                    item["summary"] = f"已编排 {shots} 镜分镜单"
+                elif aid == "music_architect" and detail.get("beats_summary"):
+                    bpm = detail["beats_summary"].get("bpm", "-")
+                    track = detail["beats_summary"].get("track", "BGM")
+                    item["status"] = "completed"
+                    item["percent"] = 100
+                    item["summary"] = f"{track} · {bpm} BPM 已对齐"
+                elif aid == "render_engineer" and detail.get("exports"):
+                    latest = detail["exports"][-1]["filename"]
+                    item["status"] = "completed"
+                    item["percent"] = 100
+                    item["summary"] = f"最新产物 {latest}"
+                elif aid == "qa_publisher" and detail.get("exports"):
+                    with_qa = [e for e in detail["exports"] if e.get("qa_frames")]
+                    if with_qa:
+                        item["status"] = "completed"
+                        item["percent"] = 100
+                        item["summary"] = f"已完成 {len(with_qa)} 版抽帧 QA"
+
+        return {
+            "episode": episode_name,
+            "active_run_id": active_run,
+            "agents": copied,
+            "logs": recent_logs,
+        }
+
+    def _emit_log(
+        self,
+        episode_name: str,
+        run_id: str,
+        agent_id: str,
+        message: str,
+        level: str = "info",
+    ) -> None:
+        entry = {
+            "episode": episode_name,
+            "run_id": run_id,
+            "agent_id": agent_id,
+            "level": level,
+            "message": message,
+            "timestamp": _now_iso(),
+        }
+        with self._lock:
+            buf = self._logs.setdefault(episode_name, [])
+            buf.append(entry)
+            if len(buf) > 400:
+                del buf[:-400]
+        self.bus.publish("log", entry)
+
+    def _set_agent(
+        self,
+        episode_name: str,
+        run_id: str,
+        agent_id: str,
+        status: str,
+        percent: Optional[int] = None,
+        summary: Optional[str] = None,
+        artifacts: Optional[List[str]] = None,
+    ) -> None:
+        states = self._ensure_episode_agents(episode_name)
+        now = _now_iso()
+        with self._lock:
+            st = states[agent_id]
+            st["status"] = status
+            if percent is not None:
+                st["percent"] = max(0, min(100, int(percent)))
+            if summary is not None:
+                st["summary"] = summary
+            if artifacts is not None:
+                st["artifacts"] = artifacts
+            if status == "running" and not st.get("started_at"):
+                st["started_at"] = now
+                st["finished_at"] = None
+                st["_t0"] = time.time()
+            elif status in ("completed", "failed", "waiting_gate"):
+                st["finished_at"] = now
+                t0 = st.get("_t0")
+                if t0:
+                    st["duration_sec"] = round(time.time() - t0, 2)
+            payload = {
+                "episode": episode_name,
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "status": st["status"],
+                "percent": st["percent"],
+                "summary": st["summary"],
+                "duration_sec": st.get("duration_sec"),
+                "artifacts": st.get("artifacts", []),
+                "timestamp": now,
+            }
+        self.bus.publish("agent_status", payload)
+
+    def _persist_run_record(self, episode_name: str, record: Dict[str, Any]) -> None:
+        try:
+            ep_dir = episode_store.get_episode_dir(episode_name)
+            runs_file = ep_dir / "01_analysis" / "workflow_runs.json"
+            runs = config.load_json(runs_file, default=[])
+            if not isinstance(runs, list):
+                runs = []
+            runs.append(record)
+            config.save_json(runs_file, runs[-40:])
+        except Exception:
+            pass
+
+    def start_run(
+        self,
+        episode_name: str,
+        mode: str = "auto_next_gate",
+        agent_id: Optional[str] = None,
+        options: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        options = dict(options or {})
+        # 校验期次存在
+        episode_store.get_episode_dir(episode_name)
+        with self._lock:
+            if episode_name in self._active_runs:
+                raise RuntimeError(f"期次 {episode_name} 已有在途任务 ({self._active_runs[episode_name]})，请等待完成")
+            run_id = f"run-{uuid.uuid4().hex[:8]}"
+            self._active_runs[episode_name] = run_id
+
+        t = threading.Thread(
+            target=self._run_worker,
+            args=(episode_name, run_id, mode, agent_id, options),
+            daemon=True,
+            name=f"orch-{episode_name}-{run_id}",
+        )
+        t.start()
+        return {"ok": True, "run_id": run_id, "mode": mode, "agent_id": agent_id}
+
+    def _progress_factory(self, episode_name: str, run_id: str, agent_id: str) -> Callable[[int, str], None]:
+        def _cb(percent: int, message: str) -> None:
+            self._set_agent(episode_name, run_id, agent_id, "running", percent=percent, summary=message)
+            self._emit_log(episode_name, run_id, agent_id, f"[{percent}%] {message}")
+            self.bus.publish(
+                "progress",
+                {
+                    "episode": episode_name,
+                    "run_id": run_id,
+                    "agent_id": agent_id,
+                    "percent": percent,
+                    "message": message,
+                    "timestamp": _now_iso(),
+                },
+            )
+
+        return _cb
+
+    def _execute_single_agent(
+        self,
+        episode_name: str,
+        run_id: str,
+        agent_id: str,
+        options: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        cb = self._progress_factory(episode_name, run_id, agent_id)
+        states = self._ensure_episode_agents(episode_name)
+        with self._lock:
+            states[agent_id]["started_at"] = None
+            states[agent_id]["_t0"] = time.time()
+
+        self._set_agent(episode_name, run_id, agent_id, "running", percent=5, summary="启动中...")
+        self._emit_log(episode_name, run_id, agent_id, f"开始执行 {agent_id}")
+
+        try:
+            detail = episode_store.get_episode_detail(episode_name)
+            result: Dict[str, Any] = {}
+            artifacts: List[str] = []
+
+            if agent_id == "media_inspector":
+                raw_dir = options.get("raw_dir") or detail.get("raw_dir")
+                inv = inspector.inspect_episode_media(
+                    episode_name,
+                    raw_dir=raw_dir,
+                    generate_sheets=bool(options.get("generate_sheets", True)),
+                    progress_cb=cb,
+                )
+                artifacts.append("01_analysis/media_inventory.json")
+                artifacts.append("01_analysis/activity_metrics.json")
+                tele_file = options.get("telemetry_file") or detail.get("telemetry_file")
+                tele_res = None
+                if tele_file and Path(tele_file).exists():
+                    self._emit_log(episode_name, run_id, agent_id, f"同步体检遥测文件: {tele_file}")
+                    tele_res = telemetry.analyze_episode_telemetry(episode_name, tele_file, progress_cb=cb)
+                    artifacts.append("01_analysis/telemetry_summary.json")
+                clip_n = len(inv.get("clips", []))
+                ff_warn = " [检测到 FreeFrame!]" if inv.get("episode_config", {}).get("freeframe_detected") else ""
+                summary = f"体检完成：{clip_n} 段原片{ff_warn}" + (" + 遥测已解析" if tele_res else "")
+                result = {"inventory": inv, "telemetry": tele_res}
+
+            elif agent_id == "visual_director":
+                target_dur = float(options.get("target_duration_sec", 90.0))
+                bgm_file = options.get("bgm_filename")
+                draft = inspector.auto_draft_shotlist(
+                    episode_name,
+                    target_duration_sec=target_dur,
+                    bgm_filename=bgm_file,
+                    progress_cb=cb,
+                )
+                artifacts.extend(["01_analysis/shotlist_active.json", "01_analysis/shotlist_active.md"])
+                summary = f"已生成 {len(draft.get('shots', []))} 镜四幕全原速分镜单（待闸门 1 审批）"
+                result = {"shotlist": draft}
+
+            elif agent_id == "music_architect":
+                bgm_filename = options.get("bgm_filename")
+                shotlist, _ = episode_store.load_shotlist(episode_name)
+                if not bgm_filename:
+                    if shotlist and shotlist.get("bgm", {}).get("file"):
+                        bgm_filename = Path(shotlist["bgm"]["file"]).name
+                    else:
+                        cat = beat_sync.list_bgm_catalog()
+                        tracks = cat.get("tracks", [])
+                        if not tracks:
+                            raise RuntimeError("assets/bgm/ 曲库为空，请先放入合规 BGM")
+                        bgm_filename = tracks[0]["filename"]
+                bgm_path = config.BGM_DIR / bgm_filename
+                if not bgm_path.exists():
+                    raise FileNotFoundError(f"未找到曲目文件: {bgm_filename}")
+                ep_dir = episode_store.get_episode_dir(episode_name)
+                target_dur = float(options.get("target_duration_sec", (shotlist or {}).get("actual_total_sec") or 92.0))
+                beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir, progress_cb=cb)
+                artifacts.append("01_analysis/beats.json")
+                aligned = None
+                if shotlist and options.get("align_shotlist", True):
+                    cb(82, "量化全部分镜切点至强拍整帧网格...")
+                    aligned = beat_sync.align_shotlist_to_beats(shotlist, beats)
+                    episode_store.save_shotlist(episode_name, aligned)
+                    artifacts.append("01_analysis/shotlist_active.json")
+                summary = f"{beats.get('track', bgm_filename)} · {beats.get('bpm')} BPM（强拍 {beats.get('strong_beat_interval_sec')}s）"
+                result = {"beats": beats, "aligned_shotlist": aligned}
+
+            elif agent_id == "render_engineer":
+                render_mode = options.get("render_mode", "preview")
+                gates = detail.get("gates", {})
+                if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                    self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
+                    self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
+                    return {"blocked": True, "gate": "gate_1_shotlist"}
+                if render_mode == "final" and gates.get("gate_2_preview", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                    self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 2 预览验收")
+                    self._emit_log(episode_name, run_id, agent_id, "闸门 2（预览验收）尚未通过，终版渲染已阻断。", level="warn")
+                    return {"blocked": True, "gate": "gate_2_preview"}
+                res = renderer.render_episode(
+                    episode_name,
+                    mode=render_mode,
+                    options=options,
+                    progress_cb=cb,
+                )
+                artifacts.append(res.get("rel_path", ""))
+                summary = f"渲染完成：{res.get('filename')}（{res.get('size_mb')} MB）"
+                result = res
+
+            elif agent_id == "qa_publisher":
+                export_filename = options.get("export_filename")
+                exports = detail.get("exports", [])
+                if not export_filename:
+                    if not exports:
+                        raise RuntimeError("当前期次尚无任何导出成片，无法执行 QA")
+                    export_filename = exports[-1]["filename"]
+                qa_res = qa_publish.run_video_qa(episode_name, export_filename, progress_cb=cb)
+                artifacts.append(qa_res.get("qa_report_rel_path", ""))
+                pub_res = None
+                fcpxml_res = None
+                if options.get("generate_publish_kit", False) or export_filename.startswith("final-"):
+                    cb(85, "生成封面帧与 CC-BY 发布套件...")
+                    pub_res = qa_publish.generate_publish_kit(episode_name, export_filename)
+                    artifacts.append(pub_res.get("md_rel_path", ""))
+                    if options.get("export_fcpxml", True):
+                        fcpxml_res = qa_publish.export_fcpxml(episode_name)
+                        artifacts.append(fcpxml_res.get("rel_path", ""))
+                lufs = qa_res.get("loudness", {}).get("integrated_lufs", "-")
+                tp = qa_res.get("loudness", {}).get("true_peak_dbfs", "-")
+                summary = f"QA 完成：{export_filename} · {lufs} LUFS / TP {tp} dBFS"
+                result = {"qa": qa_res, "publish_kit": pub_res, "fcpxml": fcpxml_res}
+
+            else:
+                raise ValueError(f"未知智能体 ID: {agent_id}")
+
+            self._set_agent(
+                episode_name,
+                run_id,
+                agent_id,
+                "completed",
+                percent=100,
+                summary=summary,
+                artifacts=[a for a in artifacts if a],
+            )
+            self._emit_log(episode_name, run_id, agent_id, f"完成：{summary}", level="success")
+            self.bus.publish("episode_updated", {"episode": episode_name, "run_id": run_id, "agent_id": agent_id})
+            return result
+
+        except Exception as exc:
+            err_msg = str(exc)
+            self._set_agent(episode_name, run_id, agent_id, "failed", summary=f"失败：{err_msg}")
+            self._emit_log(episode_name, run_id, agent_id, f"异常：{err_msg}\n{traceback.format_exc(limit=4)}", level="error")
+            raise
+
+    def _run_worker(
+        self,
+        episode_name: str,
+        run_id: str,
+        mode: str,
+        agent_id: Optional[str],
+        options: Dict[str, Any],
+    ) -> None:
+        started_at = _now_iso()
+        status = "completed"
+        summary = ""
+        try:
+            # 自动决策下一步阶段
+            effective_mode = mode
+            if mode == "auto_next_gate":
+                detail = episode_store.get_episode_detail(episode_name)
+                g1 = detail.get("gates", {}).get("gate_1_shotlist", {}).get("status")
+                g2 = detail.get("gates", {}).get("gate_2_preview", {}).get("status")
+                if g1 != "approved":
+                    effective_mode = "stage1"
+                elif g2 != "approved":
+                    effective_mode = "stage2"
+                else:
+                    effective_mode = "stage3"
+                self._emit_log(episode_name, run_id, "orchestrator", f"智能路由至 {effective_mode}（闸门1={g1}, 闸门2={g2}）")
+
+            if effective_mode == "single":
+                if not agent_id:
+                    raise ValueError("single 模式必须提供 agent_id")
+                self._execute_single_agent(episode_name, run_id, agent_id, options)
+                summary = f"单智能体 {agent_id} 执行完毕"
+
+            elif effective_mode == "stage1":
+                self._emit_log(episode_name, run_id, "orchestrator", "Stage 1 启动：并发运行 MediaTelemetryInspector + MusicBeatArchitect")
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_ins = pool.submit(self._execute_single_agent, episode_name, run_id, "media_inspector", options)
+                    f_mus = pool.submit(
+                        self._execute_single_agent,
+                        episode_name,
+                        run_id,
+                        "music_architect",
+                        {**options, "align_shotlist": False},
+                    )
+                    ins_res = f_ins.result()
+                    mus_res = f_mus.result()
+
+                if ins_res.get("inventory", {}).get("episode_config", {}).get("freeframe_detected"):
+                    status = "waiting_gate"
+                    summary = "检测到 FreeFrame 未固化视频，已暂停等待用户选择预处理方案"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
+                else:
+                    bgm_name = Path(mus_res["beats"]["file"]).name if mus_res.get("beats", {}).get("file") else None
+                    self._execute_single_agent(
+                        episode_name,
+                        run_id,
+                        "visual_director",
+                        {**options, "bgm_filename": bgm_name},
+                    )
+                    self._execute_single_agent(
+                        episode_name,
+                        run_id,
+                        "music_architect",
+                        {**options, "bgm_filename": bgm_name, "align_shotlist": True},
+                    )
+                    status = "waiting_gate"
+                    summary = "Stage 1 完成：分镜单与强拍对齐已就绪，停在【闸门 1】等待人工审批。"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
+
+            elif effective_mode == "stage2":
+                self._emit_log(episode_name, run_id, "orchestrator", "Stage 2 启动：核验闸门 1 -> 720p 预览渲染 -> 视听 QA")
+                ren_res = self._execute_single_agent(
+                    episode_name,
+                    run_id,
+                    "render_engineer",
+                    {**options, "render_mode": "preview"},
+                )
+                if ren_res.get("blocked"):
+                    status = "waiting_gate"
+                    summary = "已阻断：请先审批通过闸门 1（分镜单）"
+                else:
+                    self._execute_single_agent(
+                        episode_name,
+                        run_id,
+                        "qa_publisher",
+                        {**options, "export_filename": ren_res["filename"], "generate_publish_kit": False},
+                    )
+                    status = "waiting_gate"
+                    summary = f"Stage 2 完成：{ren_res['filename']} 已完成渲染与 QA，停在【闸门 2】等待用户审片。"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
+
+            elif effective_mode == "stage3":
+                self._emit_log(episode_name, run_id, "orchestrator", "Stage 3 启动：核验闸门 2 -> 2K/原画终版渲染 -> 终版 QA 与发布包")
+                ren_res = self._execute_single_agent(
+                    episode_name,
+                    run_id,
+                    "render_engineer",
+                    {**options, "render_mode": "final"},
+                )
+                if ren_res.get("blocked"):
+                    status = "waiting_gate"
+                    summary = "已阻断：请先审批通过闸门 2（预览验收）"
+                else:
+                    self._execute_single_agent(
+                        episode_name,
+                        run_id,
+                        "qa_publisher",
+                        {
+                            **options,
+                            "export_filename": ren_res["filename"],
+                            "generate_publish_kit": True,
+                            "export_fcpxml": True,
+                        },
+                    )
+                    summary = f"Stage 3 完成：终版 {ren_res['filename']}、QA、封面与 CC-BY 发布包已交付，待用户最终确认。"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
+            else:
+                raise ValueError(f"不支持的执行模式: {effective_mode}")
+
+        except Exception as exc:
+            status = "failed"
+            summary = f"工作流异常中止：{exc}"
+            self._emit_log(episode_name, run_id, "orchestrator", summary, level="error")
+        finally:
+            self._persist_run_record(
+                episode_name,
+                {
+                    "run_id": run_id,
+                    "mode": mode,
+                    "agent_id": agent_id,
+                    "status": status,
+                    "summary": summary,
+                    "started_at": started_at,
+                    "finished_at": _now_iso(),
+                },
+            )
+            with self._lock:
+                if self._active_runs.get(episode_name) == run_id:
+                    del self._active_runs[episode_name]
+            self.bus.publish(
+                "episode_updated",
+                {"episode": episode_name, "run_id": run_id, "status": status, "summary": summary},
+            )
+
+
+ORCHESTRATOR = MultiAgentOrchestrator()

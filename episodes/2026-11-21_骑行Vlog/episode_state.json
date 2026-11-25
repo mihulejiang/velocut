@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "2026-11-21_骑行Vlog",
+  "raw_dir": "/Users/liyongxing/Documents/Biking/Bike Video/20261121/原片",
+  "telemetry_file": null,
+  "use_hud": false,
+  "style_note": "SAFA Brian 电影速度感（极简硬切 + 少量 ND 质感 + BGM，无复杂特效）",
+  "created_at": "2026-11-23T17:52:01-08:00",
+  "final_status": "pending_user_acceptance",
+  "latest_final": "final-v1.mp4",
+  "shotlist_filename": "shotlist_compact_v3.json",
+  "gates": {
+    "gate_1_shotlist": {
+      "status": "approved",
+      "updated_at": "2026-11-23T19:10:36-08:00",
+      "comment": "从既有 PRODUCTION_LOG.md 推导：分镜单已通过审批"
+    },
+    "gate_2_preview": {
+      "status": "approved",
+      "updated_at": "2026-11-23T19:10:36-08:00",
+      "comment": "从既有 PRODUCTION_LOG.md 推导：预览版已通过验收",
+      "version": "preview-v4.mp4"
+    }
+  },
+  "workflow_runs": [],
+  "updated_at": "2026-11-24T21:35:36-08:00"
+}

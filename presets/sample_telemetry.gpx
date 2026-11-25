@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="SAFA Studio Sample Cycling Route"
+     xmlns="http://www.topografix.com/GPX/1/1"
+     xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <metadata>
+    <name>Lakeside Golden Hour Loop (Sample Telemetry)</name>
+    <time>2026-11-15T00:20:50Z</time>
+  </metadata>
+  <trk>
+    <name>Sample Road Cycling Ride</name>
+    <trkseg>
+      <!-- 0-4s 静止准备起步（同步事件点 1：起步加速） -->
+      <trkpt lat="30.250000" lon="120.150000"><ele>18.0</ele><time>2026-11-15T00:20:50Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>98</gpxtpx:hr><gpxtpx:cad>0</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250000" lon="120.150000"><ele>18.0</ele><time>2026-11-15T00:20:52Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>102</gpxtpx:hr><gpxtpx:cad>0</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250025" lon="120.150045"><ele>18.1</ele><time>2026-11-15T00:20:54Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>116</gpxtpx:hr><gpxtpx:cad>72</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250095" lon="120.150160"><ele>18.3</ele><time>2026-11-15T00:20:56Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>128</gpxtpx:hr><gpxtpx:cad>84</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250195" lon="120.150320"><ele>18.7</ele><time>2026-11-15T00:20:58Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>138</gpxtpx:hr><gpxtpx:cad>90</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <!-- 提速与高速巡航段 -->
+      <trkpt lat="30.250320" lon="120.150510"><ele>19.4</ele><time>2026-11-15T00:21:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>146</gpxtpx:hr><gpxtpx:cad>92</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250465" lon="120.150725"><ele>20.5</ele><time>2026-11-15T00:21:02Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>152</gpxtpx:hr><gpxtpx:cad>94</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250625" lon="120.150955"><ele>22.1</ele><time>2026-11-15T00:21:04Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>158</gpxtpx:hr><gpxtpx:cad>95</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250800" lon="120.151185"><ele>24.2</ele><time>2026-11-15T00:21:06Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>164</gpxtpx:hr><gpxtpx:cad>96</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.250980" lon="120.151410"><ele>26.8</ele><time>2026-11-15T00:21:08Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>168</gpxtpx:hr><gpxtpx:cad>94</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <!-- 缓坡爬升转高速下坡冲刺 -->
+      <trkpt lat="30.251150" lon="120.151650"><ele>29.5</ele><time>2026-11-15T00:21:10Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>171</gpxtpx:hr><gpxtpx:cad>90</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.251340" lon="120.151910"><ele>31.2</ele><time>2026-11-15T00:21:12Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>173</gpxtpx:hr><gpxtpx:cad>92</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.251565" lon="120.152205"><ele>30.1</ele><time>2026-11-15T00:21:14Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>170</gpxtpx:hr><gpxtpx:cad>98</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.251820" lon="120.152530"><ele>27.6</ele><time>2026-11-15T00:21:16Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>166</gpxtpx:hr><gpxtpx:cad>102</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.252095" lon="120.152865"><ele>24.8</ele><time>2026-11-15T00:21:18Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>165</gpxtpx:hr><gpxtpx:cad>104</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.252365" lon="120.153185"><ele>22.3</ele><time>2026-11-15T00:21:20Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>162</gpxtpx:hr><gpxtpx:cad>100</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.252610" lon="120.153495"><ele>20.6</ele><time>2026-11-15T00:21:22Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>158</gpxtpx:hr><gpxtpx:cad>94</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <!-- 大弯压弯 + 减速刹停（同步事件点 2：刹停归零） -->
+      <trkpt lat="30.252815" lon="120.153760"><ele>19.8</ele><time>2026-11-15T00:21:24Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>152</gpxtpx:hr><gpxtpx:cad>82</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.252950" lon="120.153940"><ele>19.5</ele><time>2026-11-15T00:21:26Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>142</gpxtpx:hr><gpxtpx:cad>45</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253015" lon="120.154030"><ele>19.4</ele><time>2026-11-15T00:21:28Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>130</gpxtpx:hr><gpxtpx:cad>0</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253020" lon="120.154036"><ele>19.4</ele><time>2026-11-15T00:21:30Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>122</gpxtpx:hr><gpxtpx:cad>0</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253020" lon="120.154036"><ele>19.4</ele><time>2026-11-15T00:21:32Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>118</gpxtpx:hr><gpxtpx:cad>0</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <!-- 二次起步巡航收尾 -->
+      <trkpt lat="30.253070" lon="120.154120"><ele>19.5</ele><time>2026-11-15T00:21:34Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>128</gpxtpx:hr><gpxtpx:cad>78</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253175" lon="120.154295"><ele>19.6</ele><time>2026-11-15T00:21:36Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>138</gpxtpx:hr><gpxtpx:cad>88</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253315" lon="120.154510"><ele>19.7</ele><time>2026-11-15T00:21:38Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>146</gpxtpx:hr><gpxtpx:cad>92</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253480" lon="120.154755"><ele>19.8</ele><time>2026-11-15T00:21:40Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>150</gpxtpx:hr><gpxtpx:cad>93</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253655" lon="120.155010"><ele>19.9</ele><time>2026-11-15T00:21:42Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>152</gpxtpx:hr><gpxtpx:cad>94</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.253835" lon="120.155275"><ele>20.0</ele><time>2026-11-15T00:21:44Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>154</gpxtpx:hr><gpxtpx:cad>94</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.254020" lon="120.155550"><ele>20.0</ele><time>2026-11-15T00:21:46Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>155</gpxtpx:hr><gpxtpx:cad>95</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.254205" lon="120.155830"><ele>20.0</ele><time>2026-11-15T00:21:48Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>153</gpxtpx:hr><gpxtpx:cad>92</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="30.254380" lon="120.156100"><ele>19.9</ele><time>2026-11-15T00:21:50Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>149</gpxtpx:hr><gpxtpx:cad>88</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

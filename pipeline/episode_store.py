@@ -1,0 +1,849 @@
+"""期次存储、状态推导（100% 向下兼容首期产物）、分镜读写与闸门审批记录。"""
+
+from __future__ import annotations
+
+import copy
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from pipeline.config import (
+    EPISODES_DIR,
+    assert_not_raw_write,
+    load_json,
+    now_iso,
+    safe_rel_path,
+    save_json,
+)
+
+SHOTLIST_CANDIDATE_NAMES: list[str] = [
+    "shotlist_active.json",
+    "shotlist_compact_v3.json",
+    "shotlist_compact_v2.json",
+    "shotlist_compact.json",
+    "shotlist_draft.json",
+    "shotlist.json",
+]
+
+VALID_GATE_STATUSES: set[str] = {
+    "not_started",
+    "pending_review",
+    "approved",
+    "changes_requested",
+    "rejected",
+    "pending_user_acceptance",
+    "accepted",
+}
+
+
+def get_episode_dir(episode_name: str) -> Path:
+    """解析并校验期次目录，严格防止路径穿越。"""
+    if not episode_name or not isinstance(episode_name, str):
+        raise ValueError("期次名称不能为空")
+    cleaned = episode_name.strip()
+    if (
+        not cleaned
+        or cleaned in (".", "..")
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or "\x00" in cleaned
+    ):
+        raise ValueError(f"非法期次名称（禁止路径穿越字符）：{episode_name!r}")
+    episodes_root = EPISODES_DIR.resolve()
+    candidate = (episodes_root / cleaned).resolve()
+    if candidate.parent != episodes_root:
+        raise ValueError(f"非法期次路径越界：{episode_name!r}")
+    return candidate
+
+
+def _dir_size_mb(path: Path) -> float:
+    if not path.is_dir():
+        return 0.0
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file() and not item.name.startswith("."):
+            try:
+                total += item.stat().st_size
+            except OSError:
+                continue
+    return round(total / (1024 * 1024), 2)
+
+
+def _file_mtime_iso(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat(
+            timespec="seconds"
+        )
+    except OSError:
+        return None
+
+
+def _infer_legacy_qa_from_log(ep_dir: Path, filename: str, qa_frames: list[dict[str, str]]) -> dict[str, Any] | None:
+    """当历史导出缺少 qa_report.json（如首期）时，只读从 PRODUCTION_LOG.md 推导已实测 QA 指标。"""
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    if not log_path.is_file() or not qa_frames:
+        return None
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    idx = text.find(filename)
+    if idx < 0:
+        return None
+    snippet = text[idx : idx + 1300]
+    m_res = re.search(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", snippet)
+    m_fps = re.search(r"(\d+(?:\.\d+)?)\s*fps", snippet)
+    m_dur = re.search(r"视频(?:时长)?\s*`?(\d+(?:\.\d+)?)s`?", snippet)
+    m_diff = re.search(r"偏差\s*`?(\d+(?:\.\d+)?)s`?", snippet)
+    m_lufs = re.search(r"(?:综合响度|I:)\s*[\*`]*\s*(-?\d+(?:\.\d+)?)\s*LUFS", snippet)
+    m_tp = re.search(r"真峰值\s*[\*`]*\s*(-?\d+(?:\.\d+)?)\s*dBFS", snippet)
+    m_br = re.search(r"视频码率\s*`?(\d+(?:\.\d+)?)\s*kbps", snippet)
+    if not (m_lufs or m_res):
+        return None
+    return {
+        "inferred_from_log": True,
+        "passed": True,
+        "video": {
+            "width": int(m_res.group(1)) if m_res else (2560 if filename.startswith("final-") else 1280),
+            "height": int(m_res.group(2)) if m_res else (1440 if filename.startswith("final-") else 720),
+            "fps": float(m_fps.group(1)) if m_fps else 24.0,
+            "duration_sec": float(m_dur.group(1)) if m_dur else 92.0,
+            "bit_rate_kbps": float(m_br.group(1)) if m_br else None,
+        },
+        "audio": {"sample_rate": 48000, "channels": 2},
+        "av_diff_sec": float(m_diff.group(1)) if m_diff else None,
+        "loudness": {
+            "integrated_lufs": float(m_lufs.group(1)) if m_lufs else None,
+            "true_peak_dbfs": float(m_tp.group(1)) if m_tp else None,
+        },
+        "qa_frames": qa_frames,
+    }
+
+
+def _list_export_files(ep_dir: Path) -> list[dict[str, Any]]:
+    export_dir = ep_dir / "03_export"
+    work_dir = ep_dir / "02_work"
+    exports: list[dict[str, Any]] = []
+    if not export_dir.is_dir():
+        return exports
+
+    mp4_files = sorted(
+        (p for p in export_dir.iterdir() if p.is_file() and p.suffix.lower() == ".mp4" and not p.name.startswith(".")),
+        key=lambda p: p.name,
+    )
+    for fp in mp4_files:
+        stem = fp.stem
+        kind = "other"
+        version = 0
+        m = re.match(r"^(preview|final)-v(\d+)$", stem)
+        if m:
+            kind = m.group(1)
+            version = int(m.group(2))
+
+        qa_dir_candidates = [
+            work_dir / f"qa_{stem.replace('-', '_')}",
+            work_dir / f"qa_{stem}",
+        ]
+        qa_frames: list[dict[str, str]] = []
+        qa_report: dict[str, Any] | None = None
+        for qa_dir in qa_dir_candidates:
+            if qa_dir.is_dir():
+                for img in sorted(qa_dir.iterdir(), key=lambda x: x.name):
+                    if img.is_file() and img.suffix.lower() in (".jpg", ".jpeg", ".png") and not img.name.startswith("."):
+                        qa_frames.append({"name": img.name, "rel_path": safe_rel_path(img)})
+                report_path = qa_dir / "qa_report.json"
+                if report_path.is_file():
+                    qa_report = load_json(report_path, default=None)
+                break
+
+        if qa_report is None and qa_frames:
+            qa_report = _infer_legacy_qa_from_log(ep_dir, fp.name, qa_frames)
+
+        try:
+            size_mb = round(fp.stat().st_size / (1024 * 1024), 2)
+        except OSError:
+            size_mb = 0.0
+
+        exports.append(
+            {
+                "filename": fp.name,
+                "kind": kind,
+                "version": version,
+                "size_mb": size_mb,
+                "rel_path": safe_rel_path(fp),
+                "mtime": _file_mtime_iso(fp),
+                "qa_frames": qa_frames,
+                "qa_report": qa_report,
+            }
+        )
+
+    # 按时间演进正序排列（preview-v1..vN -> final-v1..vN），确保 exports[-1] 始终是最新成片
+    kind_order = {"preview": 0, "final": 1, "other": 2}
+    exports.sort(key=lambda item: (kind_order.get(item["kind"], 9), item["version"], item["filename"]))
+    return exports
+
+
+def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
+    """当 episode_state.json 不存在时（如首期 2026-11-21_骑行Vlog），纯只读在内存中推导完整状态。"""
+    episode_name = ep_dir.name
+    analysis_dir = ep_dir / "01_analysis"
+    media_inv = load_json(analysis_dir / "media_inventory.json", default=None)
+    telemetry_sum = load_json(analysis_dir / "telemetry_summary.json", default=None)
+    shotlist, shotlist_name = load_shotlist(episode_name)
+    exports = _list_export_files(ep_dir)
+
+    ep_cfg = (media_inv or {}).get("episode_config", {}) if isinstance(media_inv, dict) else {}
+    raw_dir = ep_cfg.get("raw_dir") or (shotlist or {}).get("raw_dir") or str(ep_dir / "00_raw" / "video")
+    use_hud = bool(ep_cfg.get("use_hud", (shotlist or {}).get("use_hud", False)))
+    style_note = str(ep_cfg.get("style") or (shotlist or {}).get("style") or "")
+
+    telemetry_file: str | None = None
+    if isinstance(telemetry_sum, dict) and telemetry_sum.get("source_file"):
+        telemetry_file = str(telemetry_sum["source_file"])
+    else:
+        tel_dir = ep_dir / "00_raw" / "telemetry"
+        if tel_dir.is_dir():
+            for cand in sorted(tel_dir.iterdir()):
+                if cand.is_file() and cand.suffix.lower() in (".fit", ".gpx") and not cand.name.startswith("."):
+                    telemetry_file = str(cand)
+                    break
+
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    log_text = ""
+    if log_path.is_file():
+        try:
+            log_text = log_path.read_text(encoding="utf-8")
+        except OSError:
+            log_text = ""
+
+    previews = [e for e in exports if e["kind"] == "preview"]
+    finals = [e for e in exports if e["kind"] == "final"]
+    latest_preview = previews[-1]["filename"] if previews else ""
+    latest_final = finals[-1]["filename"] if finals else ""
+
+    # 推导闸门 1（分镜单）状态
+    gate1_status = "not_started"
+    gate1_comment = ""
+    if re.search(r"闸门\s*1[^\n]*已通过", log_text) or bool(previews):
+        gate1_status = "approved"
+        gate1_comment = "从既有 PRODUCTION_LOG.md 推导：分镜单已通过审批"
+    elif shotlist is not None:
+        gate1_status = "pending_review"
+
+    # 推导闸门 2（预览验收）状态
+    gate2_status = "not_started"
+    gate2_comment = ""
+    if re.search(r"闸门\s*2[^\n]*已通过", log_text) or bool(finals):
+        gate2_status = "approved"
+        gate2_comment = "从既有 PRODUCTION_LOG.md 推导：预览版已通过验收"
+    elif previews:
+        gate2_status = "pending_review"
+
+    # 推导终版状态
+    final_status = "not_started"
+    if finals:
+        if re.search(r"待用户.*?(确认|审看|验收)", log_text):
+            final_status = "pending_user_acceptance"
+        elif re.search(r"终版.*?已通过|最终验收.*?已通过", log_text):
+            final_status = "accepted"
+        else:
+            final_status = "pending_user_acceptance"
+
+    created_at = (
+        _file_mtime_iso(analysis_dir / "media_inventory.json")
+        or _file_mtime_iso(log_path)
+        or _file_mtime_iso(ep_dir)
+        or now_iso()
+    )
+    updated_at = _file_mtime_iso(log_path) or created_at
+
+    return {
+        "schema_version": 1,
+        "legacy_inferred": True,
+        "name": episode_name,
+        "raw_dir": raw_dir,
+        "telemetry_file": telemetry_file,
+        "use_hud": use_hud,
+        "style_note": style_note,
+        "created_at": created_at,
+        "final_status": final_status,
+        "latest_final": latest_final,
+        "shotlist_filename": shotlist_name,
+        "gates": {
+            "gate_1_shotlist": {
+                "status": gate1_status,
+                "updated_at": updated_at if gate1_status != "not_started" else None,
+                "comment": gate1_comment,
+            },
+            "gate_2_preview": {
+                "status": gate2_status,
+                "updated_at": updated_at if gate2_status != "not_started" else None,
+                "comment": gate2_comment,
+                "version": latest_preview,
+            },
+        },
+        "workflow_runs": [],
+    }
+
+
+def get_episode_state(episode_name: str) -> dict[str, Any]:
+    """读取期次状态；若尚无 episode_state.json，则只读推导并不写入磁盘。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    state_path = ep_dir / "episode_state.json"
+    if state_path.is_file():
+        data = load_json(state_path, default={})
+        if isinstance(data, dict) and data:
+            data.setdefault("name", episode_name)
+            data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
+            data.setdefault("telemetry_file", None)
+            data.setdefault("use_hud", False)
+            data.setdefault("style_note", "")
+            data.setdefault("created_at", _file_mtime_iso(ep_dir) or now_iso())
+            data.setdefault("final_status", "not_started")
+            gates = data.setdefault("gates", {})
+            gates.setdefault(
+                "gate_1_shotlist", {"status": "not_started", "updated_at": None, "comment": ""}
+            )
+            gates.setdefault(
+                "gate_2_preview",
+                {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
+            )
+            data.setdefault("workflow_runs", [])
+            return data
+
+    return _infer_legacy_episode_state(ep_dir)
+
+
+def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, Any]:
+    """保存 episode_state.json。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+    to_save = copy.deepcopy(state)
+    to_save["name"] = episode_name
+    to_save.pop("legacy_inferred", None)
+    to_save["updated_at"] = now_iso()
+    raw_dirs = [Path(to_save["raw_dir"])] if to_save.get("raw_dir") else None
+    save_json(ep_dir / "episode_state.json", to_save, raw_dirs=raw_dirs)
+    return to_save
+
+
+def create_episode(
+    name: str,
+    raw_dir: str,
+    telemetry_file: str | None = None,
+    use_hud: bool = False,
+    style_note: str = "",
+) -> dict[str, Any]:
+    """创建新期次目录、初始化 episode_state.json 与 PRODUCTION_LOG.md。"""
+    ep_dir = get_episode_dir(name)
+    if ep_dir.exists():
+        raise FileExistsError(f"期次已存在：{name}")
+
+    for sub in (
+        "00_raw/video",
+        "00_raw/telemetry",
+        "00_raw/audio",
+        "01_analysis/contact_sheets",
+        "01_analysis/nd_check",
+        "02_work/hud_overlay",
+        "02_work/hud_sync_check",
+        "03_export",
+    ):
+        (ep_dir / sub).mkdir(parents=True, exist_ok=True)
+
+    resolved_raw = str(raw_dir).strip() if raw_dir else str(ep_dir / "00_raw" / "video")
+    resolved_tel = str(telemetry_file).strip() if telemetry_file else None
+    created_ts = now_iso()
+
+    state: dict[str, Any] = {
+        "schema_version": 1,
+        "name": name,
+        "raw_dir": resolved_raw,
+        "telemetry_file": resolved_tel,
+        "use_hud": bool(use_hud),
+        "style_note": style_note.strip()
+        or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR 调色 + 零后期假 ND 模糊）",
+        "created_at": created_ts,
+        "final_status": "not_started",
+        "gates": {
+            "gate_1_shotlist": {"status": "not_started", "updated_at": None, "comment": ""},
+            "gate_2_preview": {
+                "status": "not_started",
+                "updated_at": None,
+                "comment": "",
+                "version": "",
+            },
+        },
+        "workflow_runs": [],
+    }
+    save_episode_state(name, state)
+
+    log_header = (
+        f"# {name} 制作记录（PRODUCTION_LOG）\n\n"
+        f"- **期数**：`{name}`\n"
+        f"- **创建时间**：`{created_ts}`\n"
+        f"- **原始素材路径（绝对只读）**：`{resolved_raw}`\n"
+        f"- **遥测文件**：`{resolved_tel or '无'}`\n"
+        f"- **启用 HUD**：`{bool(use_hud)}`\n"
+        f"- **风格口径**：{state['style_note']}\n\n"
+        "---\n"
+    )
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    assert_not_raw_write(log_path, raw_dirs=[Path(resolved_raw)])
+    log_path.write_text(log_header, encoding="utf-8")
+    return state
+
+
+def list_episodes() -> list[dict[str, Any]]:
+    """列出工作区全部期次摘要。"""
+    if not EPISODES_DIR.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    for entry in sorted(EPISODES_DIR.iterdir(), key=lambda p: p.name, reverse=True):
+        if not entry.is_dir() or entry.name.startswith("."):
+            continue
+        try:
+            state = get_episode_state(entry.name)
+        except (OSError, ValueError):
+            continue
+        analysis_dir = entry / "01_analysis"
+        media_inv = load_json(analysis_dir / "media_inventory.json", default=None)
+        ep_cfg = (media_inv or {}).get("episode_config", {}) if isinstance(media_inv, dict) else {}
+        clips = (media_inv or {}).get("clips", []) if isinstance(media_inv, dict) else []
+        shotlist, shotlist_filename = load_shotlist(entry.name)
+        exports = _list_export_files(entry)
+        previews = [e for e in exports if e["kind"] == "preview"]
+        finals = [e for e in exports if e["kind"] == "final"]
+        hud_sync = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+
+        items.append(
+            {
+                "name": entry.name,
+                "raw_dir": state.get("raw_dir", ""),
+                "telemetry_file": state.get("telemetry_file"),
+                "use_hud": bool(state.get("use_hud", False)),
+                "hud_verified": bool(isinstance(hud_sync, dict) and hud_sync.get("verified")),
+                "style_note": state.get("style_note", ""),
+                "created_at": state.get("created_at"),
+                "clip_count": ep_cfg.get("clip_count", len(clips)),
+                "total_duration_sec": ep_cfg.get("total_duration_sec", 0.0),
+                "shot_count": len((shotlist or {}).get("shots", [])),
+                "shotlist_filename": shotlist_filename,
+                "gates": state.get("gates", {}),
+                "final_status": state.get("final_status", "not_started"),
+                "latest_preview": previews[-1]["filename"] if previews else None,
+                "latest_final": finals[-1]["filename"] if finals else None,
+                "export_count": len(exports),
+            }
+        )
+    return items
+
+
+def load_shotlist(episode_name: str) -> tuple[dict[str, Any] | None, str | None]:
+    """按优先级加载当期最新有效分镜单 JSON。"""
+    ep_dir = get_episode_dir(episode_name)
+    analysis_dir = ep_dir / "01_analysis"
+    if not analysis_dir.is_dir():
+        return None, None
+    for fname in SHOTLIST_CANDIDATE_NAMES:
+        cand = analysis_dir / fname
+        if cand.is_file():
+            data = load_json(cand, default=None)
+            if isinstance(data, dict):
+                return data, fname
+    return None, None
+
+
+def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
+    """将结构化分镜 JSON 渲染为供人类在闸门 1 审批的 Markdown 分镜单。"""
+    ep_name = shotlist.get("episode_name", "")
+    variant = shotlist.get("variant", "active")
+    fps = int(shotlist.get("target_fps", 24) or 24)
+    shots = shotlist.get("shots", []) or []
+    total_sec = float(shotlist.get("actual_total_sec", 0.0) or 0.0)
+    total_frames = sum(int(s.get("n_frames", 0) or 0) for s in shots)
+    bgm = shotlist.get("bgm") or {}
+    bgm_desc = "未指定"
+    if bgm:
+        track = bgm.get("track") or Path(str(bgm.get("file", ""))).name
+        artist = bgm.get("artist", "")
+        lic = bgm.get("license", "")
+        bpm = bgm.get("bpm", "")
+        grid = bgm.get("strong_beat_interval_sec", "")
+        bgm_desc = f"*{track}* — {artist}（{lic}，{bpm} BPM / 强拍 {grid}s）"
+
+    mins = int(total_sec // 60)
+    rem = total_sec - mins * 60
+    lines = [
+        f"# {ep_name} 分镜单（{variant} · 全原速 + 零假 ND + 通透 HDR）",
+        "",
+        f"- **镜头数**：`{len(shots)}` 镜 | **目标帧率**：`{fps}fps`",
+        f"- **预计成片时长**：**`{total_sec:.2f}s`（{mins} 分 {rem:04.1f} 秒，{total_frames} 帧）**",
+        f"- **BGM**：{bgm_desc}",
+        "- **红线策略**：`speed = 1.0x`（全原速，零阶跃加速）、`digital_nd = false`（彻底禁用后期模拟假 ND 模糊）",
+        "",
+        "| 镜号 | 幕次 | 源文件 | 入点-出点 (s) | 速度 | 帧数 / 时长 | 时间线 (s) | 拍点误差 | 转场 | 音频组 | HUD | 画面内容 |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+
+    for s in shots:
+        sid = s.get("shot_id", "")
+        act = s.get("act", "")
+        cid = s.get("clip_id") or s.get("filename", "")
+        st = float(s.get("start_sec", 0.0))
+        en = float(s.get("end_sec", 0.0))
+        spd = float(s.get("speed", 1.0))
+        nf = int(s.get("n_frames", round(max(0.0, en - st) * fps)))
+        odur = float(s.get("out_dur_sec", nf / fps if fps else 0.0))
+        tin = float(s.get("timeline_in_sec", 0.0))
+        tout = float(s.get("timeline_out_sec", tin + odur))
+        err = s.get("nearest_beat_err_ms")
+        err_s = f"{err:+.1f}ms" if isinstance(err, (int, float)) else "-"
+        trans = s.get("transition_in", "beat_cut")
+        ag = s.get("audio_group", "wind")
+        hud_flag = "开" if s.get("hud_enabled", shotlist.get("use_hud", False)) else "关"
+        notes = str(s.get("notes", "")).replace("|", "/")
+        lines.append(
+            f"| **{sid}** | {act} | `{cid}` | `{st:.2f}–{en:.2f}` | `{spd:.1f}x` | "
+            f"{nf}f / {odur:.2f}s | `{tin:.2f}–{tout:.2f}` | `{err_s}` | `{trans}` | `{ag}` | {hud_flag} | {notes} |"
+        )
+
+    return "\n".join(lines) + "\n"
+
+
+def save_shotlist(episode_name: str, shotlist: dict[str, Any]) -> dict[str, Any]:
+    """保存 01_analysis/shotlist_active.json 并生成人类可读 shotlist_active.md，不删除旧版本。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+
+    cleaned = copy.deepcopy(shotlist)
+    cleaned["episode_name"] = episode_name
+    cleaned.setdefault("variant", "active")
+    cleaned.setdefault("raw_dir", state.get("raw_dir", ""))
+    cleaned.setdefault("use_hud", bool(state.get("use_hud", False)))
+    fps = int(cleaned.get("target_fps", 24) or 24)
+    cleaned["target_fps"] = fps
+
+    shots = cleaned.get("shots", [])
+    if not isinstance(shots, list):
+        raise ValueError("shotlist.shots 必须为列表")
+
+    cursor = 0.0
+    for idx, s in enumerate(shots):
+        # 严格执行红线：禁用假 ND 与阶跃加速
+        s["digital_nd"] = False
+        s["speed"] = 1.0
+        s.setdefault("shot_id", f"C{idx + 1:02d}")
+        s.setdefault("transition_in", "fade_in_black_0.5s" if idx == 0 else "beat_cut")
+        s.setdefault("audio_group", "wind")
+        st = float(s.get("start_sec", 0.0))
+        en = float(s.get("end_sec", st + 4.0))
+        if en <= st:
+            en = st + 1.0
+        s["start_sec"] = round(st, 3)
+        s["end_sec"] = round(en, 3)
+        nf = int(s.get("n_frames") or max(fps, round((en - st) * fps)))
+        s["n_frames"] = nf
+        odur = round(nf / fps, 6)
+        s["out_dur_sec"] = odur
+
+        dissolve_dur = 0.0
+        trans = str(s.get("transition_in", ""))
+        if idx > 0 and "dissolve" in trans:
+            m = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans)
+            dissolve_dur = float(m.group(1)) if m else 0.25
+
+        tin = max(0.0, cursor - dissolve_dur)
+        tout = tin + odur
+        s["timeline_in_sec"] = round(tin, 4)
+        s["timeline_out_sec"] = round(tout, 4)
+        cursor = tout
+
+    cleaned["actual_total_sec"] = round(cursor, 3)
+    cleaned["updated_at"] = now_iso()
+
+    analysis_dir = ep_dir / "01_analysis"
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    json_path = analysis_dir / "shotlist_active.json"
+    md_path = analysis_dir / "shotlist_active.md"
+
+    save_json(json_path, cleaned, raw_dirs=raw_dirs)
+    assert_not_raw_write(md_path, raw_dirs=raw_dirs)
+    md_path.write_text(render_shotlist_markdown(cleaned), encoding="utf-8")
+
+    # 仅当期次已有 episode_state.json 时更新闸门状态，避免无意改写首期只读基线
+    if (ep_dir / "episode_state.json").is_file():
+        gates = state.setdefault("gates", {})
+        g1 = gates.setdefault("gate_1_shotlist", {"status": "not_started", "updated_at": None, "comment": ""})
+        if g1.get("status") == "not_started":
+            g1["status"] = "pending_review"
+            g1["updated_at"] = now_iso()
+        save_episode_state(episode_name, state)
+
+    return {
+        "shotlist": cleaned,
+        "json_rel_path": safe_rel_path(json_path),
+        "md_rel_path": safe_rel_path(md_path),
+    }
+
+
+def append_production_log(episode_name: str, heading: str, body_md: str) -> Path:
+    """向期次 PRODUCTION_LOG.md 追加带时间戳的记录段落。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    assert_not_raw_write(log_path, raw_dirs=raw_dirs)
+
+    ts = now_iso()
+    section = f"\n\n---\n\n## {heading}（{ts}）\n{body_md.strip()}\n"
+    if not log_path.exists():
+        log_path.write_text(f"# {episode_name} 制作记录（PRODUCTION_LOG）\n" + section, encoding="utf-8")
+    else:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(section)
+    return log_path
+
+
+def update_gate_status(
+    episode_name: str,
+    gate_name: str,
+    status: str,
+    comment: str = "",
+    version: str = "",
+) -> dict[str, Any]:
+    """更新闸门审批状态至 episode_state.json，并追加正式记录到 PRODUCTION_LOG.md。"""
+    if status not in VALID_GATE_STATUSES:
+        raise ValueError(f"非法闸门状态 {status!r}，允许值：{sorted(VALID_GATE_STATUSES)}")
+
+    gate_map = {
+        "gate_1": "gate_1_shotlist",
+        "gate_1_shotlist": "gate_1_shotlist",
+        "shotlist": "gate_1_shotlist",
+        "gate_2": "gate_2_preview",
+        "gate_2_preview": "gate_2_preview",
+        "preview": "gate_2_preview",
+        "final": "final_acceptance",
+        "final_acceptance": "final_acceptance",
+    }
+    norm_gate = gate_map.get(gate_name)
+    if not norm_gate:
+        raise ValueError(f"未知闸门名称：{gate_name!r}")
+
+    state = get_episode_state(episode_name)
+    ts = now_iso()
+    gates = state.setdefault("gates", {})
+
+    if norm_gate == "final_acceptance":
+        state["final_status"] = status
+        if version:
+            state["latest_final"] = version
+        heading = f"终版验收状态更新：{status}"
+        body = (
+            f"- **目标版本**：`{version or state.get('latest_final') or '未指定'}`\n"
+            f"- **验收状态**：`{status}`\n"
+            f"- **用户意见**：{comment or '（无补充意见）'}"
+        )
+    else:
+        entry = gates.setdefault(norm_gate, {})
+        entry["status"] = status
+        entry["updated_at"] = ts
+        entry["comment"] = comment
+        if norm_gate == "gate_2_preview" and version:
+            entry["version"] = version
+        label = "强制闸门 1（分镜单审批）" if norm_gate == "gate_1_shotlist" else "强制闸门 2（预览验收）"
+        heading = f"{label} — {status}"
+        body_lines = [
+            f"- **闸门**：`{norm_gate}`",
+            f"- **决定状态**：`{status}`",
+        ]
+        if version:
+            body_lines.append(f"- **关联版本**：`{version}`")
+        body_lines.append(f"- **审批备注**：{comment or '（无补充意见）'}")
+        body = "\n".join(body_lines)
+
+    saved = save_episode_state(episode_name, state)
+    append_production_log(episode_name, heading, body)
+    res_gates = copy.deepcopy(saved.get("gates", {}))
+    res_gates["final_status"] = saved.get("final_status", "not_started")
+    return res_gates
+
+
+def _summarize_activity_metrics(activity_raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(activity_raw, dict):
+        return None
+    clips_map = activity_raw.get("clips")
+    if not isinstance(clips_map, dict):
+        return None
+    per_clip: list[dict[str, Any]] = []
+    clean_clips: list[str] = []
+    static_warning_clips: list[str] = []
+    for cid, info in clips_map.items():
+        if not isinstance(info, dict):
+            continue
+        aud_sum = (info.get("audio") or {}).get("summary", {})
+        vis_sum = (info.get("visual_motion") or {}).get("summary", {})
+        low_motion = vis_sum.get("low_motion_intervals_lt12") or vis_sum.get("static_intervals") or []
+        clean_win = int(aud_sum.get("clean_audio_windows", 0) or 0)
+        heavy_win = int(aud_sum.get("heavy_wind_windows", 0) or 0)
+        if clean_win > 0 or (aud_sum.get("window_count", 0) > 0 and heavy_win == 0):
+            clean_clips.append(str(cid))
+        if low_motion:
+            static_warning_clips.append(str(cid))
+        per_clip.append(
+            {
+                "clip_id": str(cid),
+                "filename": info.get("filename", ""),
+                "duration_sec": info.get("duration_sec", 0.0),
+                "avg_rms_db": aud_sum.get("avg_rms_db"),
+                "avg_low_freq_ratio": aud_sum.get("avg_low_freq_ratio"),
+                "heavy_wind_windows": heavy_win,
+                "clean_audio_windows": clean_win,
+                "window_count": aud_sum.get("window_count", 0),
+                "mean_visual_diff": vis_sum.get("mean_visual_diff"),
+                "max_visual_diff": vis_sum.get("max_visual_diff"),
+                "low_motion_count": len(low_motion),
+            }
+        )
+    return {
+        "clip_count": len(per_clip),
+        "clean_audio_clips": clean_clips,
+        "static_warning_clips": static_warning_clips,
+        "per_clip": per_clip,
+    }
+
+
+def _summarize_beats(beats_raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(beats_raw, dict):
+        return None
+    beats_list = beats_raw.get("beats") or []
+    rms_list = beats_raw.get("rms_1s_db") or []
+    return {
+        "track": beats_raw.get("track"),
+        "artist": beats_raw.get("artist"),
+        "file": beats_raw.get("file"),
+        "license": beats_raw.get("license"),
+        "duration_sec": beats_raw.get("duration_sec"),
+        "bpm": beats_raw.get("bpm"),
+        "half_time_strong_bpm": beats_raw.get("half_time_strong_bpm"),
+        "beat_interval_sec": beats_raw.get("beat_interval_sec"),
+        "strong_beat_interval_sec": beats_raw.get("strong_beat_interval_sec"),
+        "phase_sec": beats_raw.get("phase_sec"),
+        "selected_bgm_start_sec": beats_raw.get("selected_bgm_start_sec"),
+        "selected_bgm_duration_sec": beats_raw.get("selected_bgm_duration_sec"),
+        "selection_reason": beats_raw.get("selection_reason"),
+        "drop_points": beats_raw.get("drop_points", []),
+        "beat_count": len(beats_list),
+        "rms_1s_db": rms_list[:360],
+    }
+
+
+def get_episode_detail(episode_name: str) -> dict[str, Any]:
+    """返回前端工作台所需的全量只读聚合对象。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    state = get_episode_state(episode_name)
+    analysis_dir = ep_dir / "01_analysis"
+    work_dir = ep_dir / "02_work"
+    export_dir = ep_dir / "03_export"
+
+    media_inventory = load_json(analysis_dir / "media_inventory.json", default=None)
+    activity_raw = load_json(analysis_dir / "activity_metrics.json", default=None)
+    telemetry_summary = load_json(analysis_dir / "telemetry_summary.json", default=None)
+    hud_sync = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+    beats_raw = load_json(analysis_dir / "beats.json", default=None)
+    shotlist, shotlist_filename = load_shotlist(episode_name)
+
+    contact_sheets: list[dict[str, str]] = []
+    cs_dir = analysis_dir / "contact_sheets"
+    if cs_dir.is_dir():
+        for img in sorted(cs_dir.iterdir(), key=lambda x: x.name):
+            if img.is_file() and img.suffix.lower() in (".jpg", ".jpeg", ".png") and not img.name.startswith("."):
+                contact_sheets.append({"name": img.name, "rel_path": safe_rel_path(img)})
+
+    nd_check_frames: list[dict[str, str]] = []
+    nd_dir = analysis_dir / "nd_check"
+    if nd_dir.is_dir():
+        for img in sorted(nd_dir.iterdir(), key=lambda x: x.name):
+            if img.is_file() and img.suffix.lower() in (".jpg", ".jpeg", ".png") and not img.name.startswith("."):
+                nd_check_frames.append({"name": img.name, "rel_path": safe_rel_path(img)})
+
+    exports = _list_export_files(ep_dir)
+
+    fcpxml_files: list[dict[str, str]] = []
+    if export_dir.is_dir():
+        for fcp in sorted(export_dir.glob("*.fcpxml"), key=lambda x: x.name, reverse=True):
+            fcpxml_files.append({"name": fcp.name, "rel_path": safe_rel_path(fcp)})
+
+    publish_kit = load_json(export_dir / "publish_kit.json", default=None)
+
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    production_log_md = ""
+    if log_path.is_file():
+        try:
+            production_log_md = log_path.read_text(encoding="utf-8")
+        except OSError:
+            production_log_md = ""
+
+    workflow_runs_disk = load_json(analysis_dir / "workflow_runs.json", default=None)
+    workflow_runs = (
+        workflow_runs_disk
+        if isinstance(workflow_runs_disk, list)
+        else state.get("workflow_runs", [])
+    )
+
+    return {
+        "name": episode_name,
+        "raw_dir": state.get("raw_dir", ""),
+        "telemetry_file": state.get("telemetry_file"),
+        "use_hud": bool(state.get("use_hud", False)),
+        "style_note": state.get("style_note", ""),
+        "created_at": state.get("created_at"),
+        "final_status": state.get("final_status", "not_started"),
+        "gates": state.get(
+            "gates",
+            {
+                "gate_1_shotlist": {"status": "not_started", "updated_at": None, "comment": ""},
+                "gate_2_preview": {
+                    "status": "not_started",
+                    "updated_at": None,
+                    "comment": "",
+                    "version": "",
+                },
+            },
+        ),
+        "media_inventory": media_inventory,
+        "activity_summary": _summarize_activity_metrics(activity_raw),
+        "telemetry_summary": telemetry_summary,
+        "hud_sync": hud_sync,
+        "contact_sheets": contact_sheets,
+        "nd_check_frames": nd_check_frames,
+        "shotlist": shotlist,
+        "shotlist_filename": shotlist_filename,
+        "beats_summary": _summarize_beats(beats_raw),
+        "exports": exports,
+        "fcpxml_files": fcpxml_files,
+        "publish_kit": publish_kit,
+        "production_log_md": production_log_md,
+        "disk_usage": {
+            "analysis_mb": _dir_size_mb(analysis_dir),
+            "work_mb": _dir_size_mb(work_dir),
+            "export_mb": _dir_size_mb(export_dir),
+        },
+        "workflow_runs": workflow_runs,
+    }

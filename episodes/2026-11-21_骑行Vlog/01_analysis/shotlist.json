@@ -1,0 +1,314 @@
+{
+  "episode_name": "2026-11-21_骑行Vlog",
+  "raw_dir": "/Users/liyongxing/Documents/Biking/Bike Video/20261121/原片",
+  "use_hud": false,
+  "style": "SAFA Brian 电影速度感（极简硬切 + 流畅 Speed Ramp + 少量后期数字 ND 质感 + BGM，无复杂特效）",
+  "target_fps": 24,
+  "target_resolution_preview": "1280x720",
+  "target_resolution_final": "2560x1440",
+  "estimated_total_sec": 140.8,
+  "nd_strategy": {
+    "physical_nd_detected": false,
+    "evidence_frames": [
+      "01_analysis/nd_check/nd_230_t25s.jpg",
+      "01_analysis/nd_check/nd_237_t20s.jpg",
+      "01_analysis/nd_check/nd_241_t40s.jpg"
+    ],
+    "policy": "原片为日光高快门直出、路面颗粒与树叶完全锐利，仅对 6 个高速压弯/巡航/落日长堤镜头施加轻量后期数字 ND 运动模糊并温和压高光"
+  },
+  "shots": [
+    {
+      "shot_id": "S01",
+      "act": "Act1 晨光出发",
+      "clip_id": "230",
+      "filename": "VID_20261115_082052_230.mp4",
+      "start_sec": 2.0,
+      "end_sec": 9.0,
+      "speed_segments": [
+        { "start": 2.0, "end": 9.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 7.0,
+      "digital_nd": false,
+      "transition_in": "fade_in_black_0.5s",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "清晨绿道林荫起弯，无人干净路面，温和调色开场建立第一视角沉浸基调"
+    },
+    {
+      "shot_id": "S02",
+      "act": "Act1 晨光出发",
+      "clip_id": "231",
+      "filename": "VID_20261115_082224_231.mp4",
+      "start_sec": 0.0,
+      "end_sec": 5.0,
+      "speed_segments": [
+        { "start": 0.0, "end": 5.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 5.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "雨后微湿柏油林荫直道，蓝天白云视野通透（避开 00:07 行人）"
+    },
+    {
+      "shot_id": "S03",
+      "act": "Act1 晨光出发",
+      "clip_id": "230",
+      "filename": "VID_20261115_082052_230.mp4",
+      "start_sec": 47.0,
+      "end_sec": 55.0,
+      "speed_segments": [
+        { "start": 47.0, "end": 55.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 8.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "宽阔 S 弯明显倾角压弯冲入蓝天直道，SAFA Brian 典型弯道镜头，加少量数字 ND"
+    },
+    {
+      "shot_id": "S04",
+      "act": "Act1 晨光出发",
+      "clip_id": "232",
+      "filename": "VID_20261115_082444_232.mp4",
+      "start_sec": 26.0,
+      "end_sec": 38.0,
+      "speed_segments": [
+        { "start": 26.0, "end": 31.0, "speed": 1.0 },
+        { "start": 31.0, "end": 37.0, "speed": 2.5 },
+        { "start": 37.0, "end": 38.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 8.4,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "视觉惊艳点 1：驶入水杉/落羽杉湿地大道，湿润柏油倒映蓝天白云；保留水面反光不加糊"
+    },
+    {
+      "shot_id": "S05",
+      "act": "Act2 提速追风",
+      "clip_id": "233",
+      "filename": "VID_20261115_083328_233.mp4",
+      "start_sec": 1.0,
+      "end_sec": 8.0,
+      "speed_segments": [
+        { "start": 1.0, "end": 8.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 7.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_clean_ambient",
+      "notes": "晨光穿林洒下树影，加速追击前方公路车手，适度保留较干净原声"
+    },
+    {
+      "shot_id": "S06",
+      "act": "Act2 提速追风",
+      "clip_id": "233",
+      "filename": "VID_20261115_083328_233.mp4",
+      "start_sec": 25.0,
+      "end_sec": 36.0,
+      "speed_segments": [
+        { "start": 25.0, "end": 36.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 11.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_clean_ambient",
+      "notes": "前半段高潮：高速俯冲切入高架桥下大左弯压弯（含阳光眩光），冲出桥洞见开阔湖天"
+    },
+    {
+      "shot_id": "S07",
+      "act": "Act2 提速追风",
+      "clip_id": "234",
+      "filename": "VID_20261115_094435_234.mp4",
+      "start_sec": 25.0,
+      "end_sec": 29.0,
+      "speed_segments": [
+        { "start": 25.0, "end": 29.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 4.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "湖畔建筑白亭与大片蓝天积云，承上启下；严格于 29.0s 切出避免手离车把动作"
+    },
+    {
+      "shot_id": "S08",
+      "act": "Act2 提速追风",
+      "clip_id": "236",
+      "filename": "VID_20261115_123738_236.mp4",
+      "start_sec": 5.0,
+      "end_sec": 15.0,
+      "speed_segments": [
+        { "start": 5.0, "end": 15.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 10.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_light_ambient",
+      "notes": "午后黑柏油流畅 S 弯跟拍/追击前方全套骑行服车手，画面极干净，加少量数字 ND"
+    },
+    {
+      "shot_id": "S09",
+      "act": "Act3 午后巡航",
+      "clip_id": "237",
+      "filename": "VID_20261115_123913_237.mp4",
+      "start_sec": 18.0,
+      "end_sec": 27.0,
+      "speed_segments": [
+        { "start": 18.0, "end": 27.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 9.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "午后湖边弯道巡航（跳过前 17s 拥挤路口），左湖右坡层次分明"
+    },
+    {
+      "shot_id": "S10",
+      "act": "Act3 午后巡航",
+      "clip_id": "237",
+      "filename": "VID_20261115_123913_237.mp4",
+      "start_sec": 32.0,
+      "end_sec": 46.0,
+      "speed_segments": [
+        { "start": 32.0, "end": 34.0, "speed": 1.0 },
+        { "start": 34.0, "end": 43.0, "speed": 3.0 },
+        { "start": 43.0, "end": 46.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 8.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "14s 全空旷林间宽道，平滑 3.0x 速度曲线 + 少量数字 ND 营造强流动速度感"
+    },
+    {
+      "shot_id": "S11",
+      "act": "Act3 午后巡航",
+      "clip_id": "238",
+      "filename": "VID_20261115_125329_238.mp4",
+      "start_sec": 0.0,
+      "end_sec": 11.0,
+      "speed_segments": [
+        { "start": 0.0, "end": 5.0, "speed": 1.0 },
+        { "start": 5.0, "end": 11.0, "speed": 2.0 }
+      ],
+      "estimated_out_sec": 8.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "连续双白线空旷弯道压弯（避开 14s 后人流）"
+    },
+    {
+      "shot_id": "S12",
+      "act": "Act3 午后巡航",
+      "clip_id": "239",
+      "filename": "VID_20261115_134904_239.mp4",
+      "start_sec": 0.0,
+      "end_sec": 9.5,
+      "speed_segments": [
+        { "start": 0.0, "end": 9.5, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 9.5,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "clean_ambient_featured",
+      "notes": "午后斑驳光影林荫大道疾驰（全片最干净原声段 7/7 干净窗），音乐微落凸显真实骑行声蓄力转场至黄昏"
+    },
+    {
+      "shot_id": "S13",
+      "act": "Act4 黄金落日",
+      "clip_id": "240",
+      "filename": "VID_20261115_161048_240.mp4",
+      "start_sec": 4.5,
+      "end_sec": 10.5,
+      "speed_segments": [
+        { "start": 4.5, "end": 10.5, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 6.0,
+      "digital_nd": false,
+      "transition_in": "dissolve_0.25s",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "夕阳金光洒满坡道，骑手长影斜映草坡，暖金调色轻叠化进入落日篇（避开前后停放车辆与绿色围挡）"
+    },
+    {
+      "shot_id": "S14",
+      "act": "Act4 黄金落日",
+      "clip_id": "241",
+      "filename": "VID_20261115_163831_241.mp4",
+      "start_sec": 8.0,
+      "end_sec": 14.0,
+      "speed_segments": [
+        { "start": 8.0, "end": 14.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 6.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "驶上落日湖堤，长影笔直向前，右侧远山湖水泛金，加少量数字 ND"
+    },
+    {
+      "shot_id": "S15",
+      "act": "Act4 黄金落日",
+      "clip_id": "241",
+      "filename": "VID_20261115_163831_241.mp4",
+      "start_sec": 46.0,
+      "end_sec": 51.5,
+      "speed_segments": [
+        { "start": 46.0, "end": 51.5, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 5.5,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "夕阳穿透林荫长廊，完全空旷干净路面"
+    },
+    {
+      "shot_id": "S16",
+      "act": "Act4 黄金落日",
+      "clip_id": "241",
+      "filename": "VID_20261115_163831_241.mp4",
+      "start_sec": 60.0,
+      "end_sec": 74.0,
+      "speed_segments": [
+        { "start": 60.0, "end": 74.0, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 14.0,
+      "digital_nd": true,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "全片最高潮：金色环湖长堤大弯道，湖面泛光、远山叠翠，长影飞驰且 01:05 镜头自然扫望湖景，完整保留并加少量数字 ND"
+    },
+    {
+      "shot_id": "S17",
+      "act": "Act4 黄金落日",
+      "clip_id": "241",
+      "filename": "VID_20261115_163831_241.mp4",
+      "start_sec": 82.5,
+      "end_sec": 93.5,
+      "speed_segments": [
+        { "start": 82.5, "end": 93.5, "speed": 2.5 }
+      ],
+      "estimated_out_sec": 4.4,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "bgm_plus_filtered_ambient",
+      "notes": "暮色树影环湖大道最后冲刺向终点推进"
+    },
+    {
+      "shot_id": "S18",
+      "act": "Act4 黄金落日",
+      "clip_id": "241",
+      "filename": "VID_20261115_163831_241.mp4",
+      "start_sec": 111.5,
+      "end_sec": 121.5,
+      "speed_segments": [
+        { "start": 111.5, "end": 121.5, "speed": 1.0 }
+      ],
+      "estimated_out_sec": 10.0,
+      "digital_nd": false,
+      "transition_in": "beat_cut",
+      "audio_mode": "ambient_fade_out",
+      "notes": "电影级收尾：压过 13.14 公里地面标线缓缓滑行抵达暮色湖畔骑行驿站，抬头定格蓝天飞檐后渐弱淡出黑屏"
+    }
+  ]
+}

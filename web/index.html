@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>SAFA Studio · Cycling Vlog Workflow Canvas</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('safa-studio-theme');
+          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute('content', theme);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-D_bjXQ-z.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DziHKQpU.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

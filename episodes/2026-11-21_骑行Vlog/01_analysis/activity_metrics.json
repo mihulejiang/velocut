@@ -1,0 +1,3775 @@
+{
+  "episode_name": "2026-11-21_骑行Vlog",
+  "clips": {
+    "230": {
+      "filename": "VID_20261115_082052_230.mp4",
+      "duration_sec": 67.083,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -26.01,
+            "peak_db": -14.43,
+            "low_freq_ratio_lt250hz": 0.7438,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -24.28,
+            "peak_db": -13.74,
+            "low_freq_ratio_lt250hz": 0.7167,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -23.29,
+            "peak_db": -12.95,
+            "low_freq_ratio_lt250hz": 0.7116,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -23.09,
+            "peak_db": -8.49,
+            "low_freq_ratio_lt250hz": 0.67,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -23.66,
+            "peak_db": -12.41,
+            "low_freq_ratio_lt250hz": 0.7023,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -23.58,
+            "peak_db": -11.88,
+            "low_freq_ratio_lt250hz": 0.6105,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -23.74,
+            "peak_db": -11.64,
+            "low_freq_ratio_lt250hz": 0.6999,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -23.82,
+            "peak_db": -14.1,
+            "low_freq_ratio_lt250hz": 0.7731,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -23.47,
+            "peak_db": -11.77,
+            "low_freq_ratio_lt250hz": 0.7276,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -22.38,
+            "peak_db": -8.44,
+            "low_freq_ratio_lt250hz": 0.6467,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -23.24,
+            "peak_db": -12.21,
+            "low_freq_ratio_lt250hz": 0.6216,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -22.43,
+            "peak_db": -10.68,
+            "low_freq_ratio_lt250hz": 0.6553,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -22.82,
+            "peak_db": -10.45,
+            "low_freq_ratio_lt250hz": 0.6372,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -22.71,
+            "peak_db": -11.92,
+            "low_freq_ratio_lt250hz": 0.6455,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -22.89,
+            "peak_db": -10.7,
+            "low_freq_ratio_lt250hz": 0.6361,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -22.75,
+            "peak_db": -9.53,
+            "low_freq_ratio_lt250hz": 0.6989,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -23.4,
+            "peak_db": -11.94,
+            "low_freq_ratio_lt250hz": 0.6745,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -23.1,
+            "peak_db": -9.96,
+            "low_freq_ratio_lt250hz": 0.6311,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -23.98,
+            "peak_db": -12.19,
+            "low_freq_ratio_lt250hz": 0.7337,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 38.0,
+            "t_end": 40.0,
+            "rms_db": -23.68,
+            "peak_db": -13.91,
+            "low_freq_ratio_lt250hz": 0.7686,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 40.0,
+            "t_end": 42.0,
+            "rms_db": -24.04,
+            "peak_db": -13.01,
+            "low_freq_ratio_lt250hz": 0.6729,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 42.0,
+            "t_end": 44.0,
+            "rms_db": -24.34,
+            "peak_db": -7.9,
+            "low_freq_ratio_lt250hz": 0.7392,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 44.0,
+            "t_end": 46.0,
+            "rms_db": -23.89,
+            "peak_db": -13.62,
+            "low_freq_ratio_lt250hz": 0.7781,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 46.0,
+            "t_end": 48.0,
+            "rms_db": -24.38,
+            "peak_db": -13.7,
+            "low_freq_ratio_lt250hz": 0.7541,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 48.0,
+            "t_end": 50.0,
+            "rms_db": -25.21,
+            "peak_db": -13.77,
+            "low_freq_ratio_lt250hz": 0.7935,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 50.0,
+            "t_end": 52.0,
+            "rms_db": -26.35,
+            "peak_db": -6.88,
+            "low_freq_ratio_lt250hz": 0.8566,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 52.0,
+            "t_end": 54.0,
+            "rms_db": -26.88,
+            "peak_db": -17.63,
+            "low_freq_ratio_lt250hz": 0.8633,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 54.0,
+            "t_end": 56.0,
+            "rms_db": -25.94,
+            "peak_db": -16.72,
+            "low_freq_ratio_lt250hz": 0.9159,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 56.0,
+            "t_end": 58.0,
+            "rms_db": -27.25,
+            "peak_db": -16.85,
+            "low_freq_ratio_lt250hz": 0.8758,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 58.0,
+            "t_end": 60.0,
+            "rms_db": -28.53,
+            "peak_db": -18.47,
+            "low_freq_ratio_lt250hz": 0.8463,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 60.0,
+            "t_end": 62.0,
+            "rms_db": -27.11,
+            "peak_db": -16.95,
+            "low_freq_ratio_lt250hz": 0.8855,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 62.0,
+            "t_end": 64.0,
+            "rms_db": -27.08,
+            "peak_db": -16.16,
+            "low_freq_ratio_lt250hz": 0.8168,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 64.0,
+            "t_end": 66.0,
+            "rms_db": -27.32,
+            "peak_db": -12.95,
+            "low_freq_ratio_lt250hz": 0.6811,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 66.0,
+            "t_end": 67.05,
+            "rms_db": -31.08,
+            "peak_db": -15.96,
+            "low_freq_ratio_lt250hz": 0.6613,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 34,
+          "avg_rms_db": -24.64,
+          "peak_db": -6.88,
+          "avg_low_freq_ratio": 0.7307,
+          "heavy_wind_windows": 32,
+          "clean_audio_windows": 0
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 3.0,
+            "visual_diff": 38.05
+          },
+          {
+            "t_prev": 3.0,
+            "t_curr": 6.0,
+            "visual_diff": 48.66
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 9.0,
+            "visual_diff": 41.46
+          },
+          {
+            "t_prev": 9.0,
+            "t_curr": 12.0,
+            "visual_diff": 46.27
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 15.0,
+            "visual_diff": 49.5
+          },
+          {
+            "t_prev": 15.0,
+            "t_curr": 18.0,
+            "visual_diff": 40.41
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 21.0,
+            "visual_diff": 40.4
+          },
+          {
+            "t_prev": 21.0,
+            "t_curr": 24.0,
+            "visual_diff": 36.12
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 27.0,
+            "visual_diff": 41.15
+          },
+          {
+            "t_prev": 27.0,
+            "t_curr": 30.0,
+            "visual_diff": 38.28
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 33.0,
+            "visual_diff": 35.85
+          },
+          {
+            "t_prev": 33.0,
+            "t_curr": 36.0,
+            "visual_diff": 35.37
+          },
+          {
+            "t_prev": 36.0,
+            "t_curr": 39.0,
+            "visual_diff": 40.29
+          },
+          {
+            "t_prev": 39.0,
+            "t_curr": 42.0,
+            "visual_diff": 44.46
+          },
+          {
+            "t_prev": 42.0,
+            "t_curr": 45.0,
+            "visual_diff": 43.28
+          },
+          {
+            "t_prev": 45.0,
+            "t_curr": 48.0,
+            "visual_diff": 49.38
+          },
+          {
+            "t_prev": 48.0,
+            "t_curr": 51.0,
+            "visual_diff": 55.51
+          },
+          {
+            "t_prev": 51.0,
+            "t_curr": 54.0,
+            "visual_diff": 35.54
+          },
+          {
+            "t_prev": 54.0,
+            "t_curr": 57.0,
+            "visual_diff": 34.96
+          },
+          {
+            "t_prev": 57.0,
+            "t_curr": 60.0,
+            "visual_diff": 41.08
+          },
+          {
+            "t_prev": 60.0,
+            "t_curr": 63.0,
+            "visual_diff": 34.69
+          },
+          {
+            "t_prev": 63.0,
+            "t_curr": 66.0,
+            "visual_diff": 51.56
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 41.92,
+          "min_visual_diff": 34.69,
+          "max_visual_diff": 55.51,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->3.0s (38.05)",
+            "3.0->6.0s (48.66)",
+            "6.0->9.0s (41.46)",
+            "9.0->12.0s (46.27)",
+            "12.0->15.0s (49.5)",
+            "15.0->18.0s (40.41)",
+            "18.0->21.0s (40.4)",
+            "21.0->24.0s (36.12)",
+            "24.0->27.0s (41.15)",
+            "27.0->30.0s (38.28)",
+            "30.0->33.0s (35.85)",
+            "33.0->36.0s (35.37)",
+            "36.0->39.0s (40.29)",
+            "39.0->42.0s (44.46)",
+            "42.0->45.0s (43.28)",
+            "45.0->48.0s (49.38)",
+            "48.0->51.0s (55.51)",
+            "51.0->54.0s (35.54)",
+            "57.0->60.0s (41.08)",
+            "63.0->66.0s (51.56)"
+          ]
+        }
+      }
+    },
+    "231": {
+      "filename": "VID_20261115_082224_231.mp4",
+      "duration_sec": 10.292,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -30.18,
+            "peak_db": -18.13,
+            "low_freq_ratio_lt250hz": 0.7584,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -27.51,
+            "peak_db": -16.27,
+            "low_freq_ratio_lt250hz": 0.802,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -25.21,
+            "peak_db": -14.62,
+            "low_freq_ratio_lt250hz": 0.7472,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -24.68,
+            "peak_db": -11.6,
+            "low_freq_ratio_lt250hz": 0.6948,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -24.86,
+            "peak_db": -13.53,
+            "low_freq_ratio_lt250hz": 0.6682,
+            "audio_class": "heavy_wind_noise"
+          }
+        ],
+        "summary": {
+          "window_count": 5,
+          "avg_rms_db": -26.49,
+          "peak_db": -11.6,
+          "avg_low_freq_ratio": 0.7341,
+          "heavy_wind_windows": 4,
+          "clean_audio_windows": 0
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 1.0,
+            "visual_diff": 25.82
+          },
+          {
+            "t_prev": 1.0,
+            "t_curr": 2.0,
+            "visual_diff": 21.9
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 3.0,
+            "visual_diff": 29.92
+          },
+          {
+            "t_prev": 3.0,
+            "t_curr": 4.0,
+            "visual_diff": 31.41
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 5.0,
+            "visual_diff": 33.27
+          },
+          {
+            "t_prev": 5.0,
+            "t_curr": 6.0,
+            "visual_diff": 31.4
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 7.0,
+            "visual_diff": 38.0
+          },
+          {
+            "t_prev": 7.0,
+            "t_curr": 8.0,
+            "visual_diff": 43.84
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 9.0,
+            "visual_diff": 44.92
+          },
+          {
+            "t_prev": 9.0,
+            "t_curr": 10.0,
+            "visual_diff": 31.24
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 33.17,
+          "min_visual_diff": 21.9,
+          "max_visual_diff": 44.92,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "6.0->7.0s (38.0)",
+            "7.0->8.0s (43.84)",
+            "8.0->9.0s (44.92)"
+          ]
+        }
+      }
+    },
+    "232": {
+      "filename": "VID_20261115_082444_232.mp4",
+      "duration_sec": 43.583,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -27.61,
+            "peak_db": -7.43,
+            "low_freq_ratio_lt250hz": 0.6278,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -25.12,
+            "peak_db": -5.05,
+            "low_freq_ratio_lt250hz": 0.754,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -25.83,
+            "peak_db": -15.72,
+            "low_freq_ratio_lt250hz": 0.8122,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -25.5,
+            "peak_db": -14.27,
+            "low_freq_ratio_lt250hz": 0.716,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -24.09,
+            "peak_db": -11.66,
+            "low_freq_ratio_lt250hz": 0.6557,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -24.93,
+            "peak_db": -13.91,
+            "low_freq_ratio_lt250hz": 0.7702,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -26.23,
+            "peak_db": -15.07,
+            "low_freq_ratio_lt250hz": 0.739,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -26.52,
+            "peak_db": -16.45,
+            "low_freq_ratio_lt250hz": 0.7775,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -26.9,
+            "peak_db": -16.49,
+            "low_freq_ratio_lt250hz": 0.8125,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -24.99,
+            "peak_db": -15.34,
+            "low_freq_ratio_lt250hz": 0.84,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -24.02,
+            "peak_db": -14.07,
+            "low_freq_ratio_lt250hz": 0.7758,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -25.42,
+            "peak_db": -13.46,
+            "low_freq_ratio_lt250hz": 0.7364,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -27.63,
+            "peak_db": -16.67,
+            "low_freq_ratio_lt250hz": 0.7843,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -30.91,
+            "peak_db": -17.15,
+            "low_freq_ratio_lt250hz": 0.8793,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -28.36,
+            "peak_db": -18.67,
+            "low_freq_ratio_lt250hz": 0.9165,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -27.84,
+            "peak_db": -18.37,
+            "low_freq_ratio_lt250hz": 0.8771,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -28.38,
+            "peak_db": -19.02,
+            "low_freq_ratio_lt250hz": 0.8739,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -27.28,
+            "peak_db": -17.13,
+            "low_freq_ratio_lt250hz": 0.8166,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -28.53,
+            "peak_db": -17.92,
+            "low_freq_ratio_lt250hz": 0.836,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 38.0,
+            "t_end": 40.0,
+            "rms_db": -27.3,
+            "peak_db": -18.17,
+            "low_freq_ratio_lt250hz": 0.9353,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 40.0,
+            "t_end": 42.0,
+            "rms_db": -27.91,
+            "peak_db": -16.08,
+            "low_freq_ratio_lt250hz": 0.7979,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 42.0,
+            "t_end": 43.54,
+            "rms_db": -28.9,
+            "peak_db": -14.32,
+            "low_freq_ratio_lt250hz": 0.7317,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 22,
+          "avg_rms_db": -26.83,
+          "peak_db": -5.05,
+          "avg_low_freq_ratio": 0.7939,
+          "heavy_wind_windows": 17,
+          "clean_audio_windows": 0
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 39.02
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 45.0
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 48.92
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 44.63
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 39.34
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 50.01
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 42.71
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 35.24
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 55.2
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 57.45
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 44.37
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 45.69
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 68.21
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 43.66
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 32.6
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.0,
+            "visual_diff": 39.39
+          },
+          {
+            "t_prev": 32.0,
+            "t_curr": 34.0,
+            "visual_diff": 29.1
+          },
+          {
+            "t_prev": 34.0,
+            "t_curr": 36.0,
+            "visual_diff": 37.44
+          },
+          {
+            "t_prev": 36.0,
+            "t_curr": 38.0,
+            "visual_diff": 38.45
+          },
+          {
+            "t_prev": 38.0,
+            "t_curr": 40.0,
+            "visual_diff": 32.64
+          },
+          {
+            "t_prev": 40.0,
+            "t_curr": 42.0,
+            "visual_diff": 36.98
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 43.15,
+          "min_visual_diff": 29.1,
+          "max_visual_diff": 68.21,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (39.02)",
+            "2.0->4.0s (45.0)",
+            "4.0->6.0s (48.92)",
+            "6.0->8.0s (44.63)",
+            "8.0->10.0s (39.34)",
+            "10.0->12.0s (50.01)",
+            "12.0->14.0s (42.71)",
+            "14.0->16.0s (35.24)",
+            "16.0->18.0s (55.2)",
+            "18.0->20.0s (57.45)",
+            "20.0->22.0s (44.37)",
+            "22.0->24.0s (45.69)",
+            "24.0->26.0s (68.21)",
+            "26.0->28.0s (43.66)",
+            "30.0->32.0s (39.39)",
+            "34.0->36.0s (37.44)",
+            "36.0->38.0s (38.45)",
+            "40.0->42.0s (36.98)"
+          ]
+        }
+      }
+    },
+    "233": {
+      "filename": "VID_20261115_083328_233.mp4",
+      "duration_sec": 36.333,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -30.3,
+            "peak_db": -18.86,
+            "low_freq_ratio_lt250hz": 0.6534,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -30.06,
+            "peak_db": -19.08,
+            "low_freq_ratio_lt250hz": 0.5223,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -29.82,
+            "peak_db": -17.91,
+            "low_freq_ratio_lt250hz": 0.4038,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -29.95,
+            "peak_db": -17.53,
+            "low_freq_ratio_lt250hz": 0.5856,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -30.94,
+            "peak_db": -18.72,
+            "low_freq_ratio_lt250hz": 0.4273,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -29.56,
+            "peak_db": -16.03,
+            "low_freq_ratio_lt250hz": 0.4089,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -30.24,
+            "peak_db": -17.01,
+            "low_freq_ratio_lt250hz": 0.4493,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -30.18,
+            "peak_db": -17.59,
+            "low_freq_ratio_lt250hz": 0.3775,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -31.35,
+            "peak_db": -19.16,
+            "low_freq_ratio_lt250hz": 0.4397,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -30.25,
+            "peak_db": -18.95,
+            "low_freq_ratio_lt250hz": 0.4272,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -30.49,
+            "peak_db": -18.81,
+            "low_freq_ratio_lt250hz": 0.3955,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -30.63,
+            "peak_db": -18.5,
+            "low_freq_ratio_lt250hz": 0.3814,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -30.9,
+            "peak_db": -19.12,
+            "low_freq_ratio_lt250hz": 0.347,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -31.78,
+            "peak_db": -18.05,
+            "low_freq_ratio_lt250hz": 0.3802,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -31.91,
+            "peak_db": -19.96,
+            "low_freq_ratio_lt250hz": 0.2422,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -34.63,
+            "peak_db": -19.15,
+            "low_freq_ratio_lt250hz": 0.346,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -33.57,
+            "peak_db": -21.42,
+            "low_freq_ratio_lt250hz": 0.7428,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -31.99,
+            "peak_db": -14.73,
+            "low_freq_ratio_lt250hz": 0.7613,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 18,
+          "avg_rms_db": -31.03,
+          "peak_db": -14.73,
+          "avg_low_freq_ratio": 0.4606,
+          "heavy_wind_windows": 0,
+          "clean_audio_windows": 7
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 49.25
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 49.28
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 44.99
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 56.77
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 34.27
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 46.08
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 49.32
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 54.16
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 57.44
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 36.71
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 36.51
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 75.56
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 75.47
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 75.32
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 65.36
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.0,
+            "visual_diff": 54.4
+          },
+          {
+            "t_prev": 32.0,
+            "t_curr": 34.0,
+            "visual_diff": 41.71
+          },
+          {
+            "t_prev": 34.0,
+            "t_curr": 36.0,
+            "visual_diff": 44.22
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 52.6,
+          "min_visual_diff": 34.27,
+          "max_visual_diff": 75.56,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (49.25)",
+            "2.0->4.0s (49.28)",
+            "4.0->6.0s (44.99)",
+            "6.0->8.0s (56.77)",
+            "10.0->12.0s (46.08)",
+            "12.0->14.0s (49.32)",
+            "14.0->16.0s (54.16)",
+            "16.0->18.0s (57.44)",
+            "18.0->20.0s (36.71)",
+            "20.0->22.0s (36.51)",
+            "22.0->24.0s (75.56)",
+            "24.0->26.0s (75.47)",
+            "26.0->28.0s (75.32)",
+            "28.0->30.0s (65.36)",
+            "30.0->32.0s (54.4)",
+            "32.0->34.0s (41.71)",
+            "34.0->36.0s (44.22)"
+          ]
+        }
+      }
+    },
+    "234": {
+      "filename": "VID_20261115_094435_234.mp4",
+      "duration_sec": 31.167,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -31.08,
+            "peak_db": -17.74,
+            "low_freq_ratio_lt250hz": 0.6062,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -26.21,
+            "peak_db": -13.19,
+            "low_freq_ratio_lt250hz": 0.763,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -24.46,
+            "peak_db": -12.38,
+            "low_freq_ratio_lt250hz": 0.7717,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -24.02,
+            "peak_db": -13.18,
+            "low_freq_ratio_lt250hz": 0.7909,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -25.12,
+            "peak_db": -9.11,
+            "low_freq_ratio_lt250hz": 0.7626,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -23.85,
+            "peak_db": -11.11,
+            "low_freq_ratio_lt250hz": 0.7932,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -26.17,
+            "peak_db": -12.56,
+            "low_freq_ratio_lt250hz": 0.8711,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -27.98,
+            "peak_db": -17.03,
+            "low_freq_ratio_lt250hz": 0.883,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -28.66,
+            "peak_db": -11.58,
+            "low_freq_ratio_lt250hz": 0.8005,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -28.03,
+            "peak_db": -12.33,
+            "low_freq_ratio_lt250hz": 0.7814,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -27.35,
+            "peak_db": -11.99,
+            "low_freq_ratio_lt250hz": 0.6884,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -31.4,
+            "peak_db": -19.64,
+            "low_freq_ratio_lt250hz": 0.8067,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -31.03,
+            "peak_db": -16.99,
+            "low_freq_ratio_lt250hz": 0.563,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -34.87,
+            "peak_db": -16.72,
+            "low_freq_ratio_lt250hz": 0.6893,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -31.5,
+            "peak_db": -11.96,
+            "low_freq_ratio_lt250hz": 0.5721,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 31.13,
+            "rms_db": -31.84,
+            "peak_db": -20.77,
+            "low_freq_ratio_lt250hz": 0.6376,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 16,
+          "avg_rms_db": -28.35,
+          "peak_db": -9.11,
+          "avg_low_freq_ratio": 0.7363,
+          "heavy_wind_windows": 8,
+          "clean_audio_windows": 0
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 40.41
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 36.72
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 40.78
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 34.33
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 37.73
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 42.61
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 40.03
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 41.59
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 39.93
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 46.37
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 38.41
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 42.93
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 35.98
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 46.69
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 44.2
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 40.58,
+          "min_visual_diff": 34.33,
+          "max_visual_diff": 46.69,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (40.41)",
+            "2.0->4.0s (36.72)",
+            "4.0->6.0s (40.78)",
+            "8.0->10.0s (37.73)",
+            "10.0->12.0s (42.61)",
+            "12.0->14.0s (40.03)",
+            "14.0->16.0s (41.59)",
+            "16.0->18.0s (39.93)",
+            "18.0->20.0s (46.37)",
+            "20.0->22.0s (38.41)",
+            "22.0->24.0s (42.93)",
+            "24.0->26.0s (35.98)",
+            "26.0->28.0s (46.69)",
+            "28.0->30.0s (44.2)"
+          ]
+        }
+      }
+    },
+    "235": {
+      "filename": "VID_20261115_122928_235.mp4",
+      "duration_sec": 25.5,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -31.01,
+            "peak_db": -17.2,
+            "low_freq_ratio_lt250hz": 0.2036,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -30.82,
+            "peak_db": -18.74,
+            "low_freq_ratio_lt250hz": 0.2115,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -30.84,
+            "peak_db": -17.4,
+            "low_freq_ratio_lt250hz": 0.216,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -31.24,
+            "peak_db": -19.26,
+            "low_freq_ratio_lt250hz": 0.2339,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -34.5,
+            "peak_db": -22.41,
+            "low_freq_ratio_lt250hz": 0.5902,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -34.81,
+            "peak_db": -22.41,
+            "low_freq_ratio_lt250hz": 0.6997,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -33.38,
+            "peak_db": -22.59,
+            "low_freq_ratio_lt250hz": 0.6817,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -30.62,
+            "peak_db": -19.14,
+            "low_freq_ratio_lt250hz": 0.7015,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -30.74,
+            "peak_db": -19.3,
+            "low_freq_ratio_lt250hz": 0.7107,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -31.39,
+            "peak_db": -20.69,
+            "low_freq_ratio_lt250hz": 0.7204,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -29.43,
+            "peak_db": -19.31,
+            "low_freq_ratio_lt250hz": 0.7195,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -30.8,
+            "peak_db": -17.59,
+            "low_freq_ratio_lt250hz": 0.5195,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 25.47,
+            "rms_db": -31.92,
+            "peak_db": -20.03,
+            "low_freq_ratio_lt250hz": 0.3911,
+            "audio_class": "clean_ambient_or_speech"
+          }
+        ],
+        "summary": {
+          "window_count": 13,
+          "avg_rms_db": -31.65,
+          "peak_db": -17.2,
+          "avg_low_freq_ratio": 0.5076,
+          "heavy_wind_windows": 0,
+          "clean_audio_windows": 5
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 44.25
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 42.47
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 35.05
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 34.76
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 38.25
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 33.4
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 31.94
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 38.91
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 36.17
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 55.76
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 58.47
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 41.13
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 40.88,
+          "min_visual_diff": 31.94,
+          "max_visual_diff": 58.47,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (44.25)",
+            "2.0->4.0s (42.47)",
+            "4.0->6.0s (35.05)",
+            "8.0->10.0s (38.25)",
+            "14.0->16.0s (38.91)",
+            "16.0->18.0s (36.17)",
+            "18.0->20.0s (55.76)",
+            "20.0->22.0s (58.47)",
+            "22.0->24.0s (41.13)"
+          ]
+        }
+      }
+    },
+    "236": {
+      "filename": "VID_20261115_123738_236.mp4",
+      "duration_sec": 38.417,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -30.26,
+            "peak_db": -10.25,
+            "low_freq_ratio_lt250hz": 0.4668,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -34.22,
+            "peak_db": -16.93,
+            "low_freq_ratio_lt250hz": 0.4368,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -34.84,
+            "peak_db": -22.53,
+            "low_freq_ratio_lt250hz": 0.5178,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -33.73,
+            "peak_db": -20.15,
+            "low_freq_ratio_lt250hz": 0.375,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -33.95,
+            "peak_db": -21.66,
+            "low_freq_ratio_lt250hz": 0.5889,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -35.38,
+            "peak_db": -23.66,
+            "low_freq_ratio_lt250hz": 0.6771,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -36.16,
+            "peak_db": -23.69,
+            "low_freq_ratio_lt250hz": 0.6184,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -34.23,
+            "peak_db": -20.59,
+            "low_freq_ratio_lt250hz": 0.4338,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -35.09,
+            "peak_db": -22.32,
+            "low_freq_ratio_lt250hz": 0.6857,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -34.9,
+            "peak_db": -21.7,
+            "low_freq_ratio_lt250hz": 0.5665,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -33.17,
+            "peak_db": -16.99,
+            "low_freq_ratio_lt250hz": 0.5579,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -35.52,
+            "peak_db": -22.67,
+            "low_freq_ratio_lt250hz": 0.596,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -34.76,
+            "peak_db": -22.42,
+            "low_freq_ratio_lt250hz": 0.4576,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -31.87,
+            "peak_db": -20.52,
+            "low_freq_ratio_lt250hz": 0.3758,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -31.44,
+            "peak_db": -19.34,
+            "low_freq_ratio_lt250hz": 0.5088,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -33.57,
+            "peak_db": -22.25,
+            "low_freq_ratio_lt250hz": 0.5896,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -34.23,
+            "peak_db": -22.0,
+            "low_freq_ratio_lt250hz": 0.6973,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -33.22,
+            "peak_db": -22.08,
+            "low_freq_ratio_lt250hz": 0.6604,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -30.1,
+            "peak_db": -18.46,
+            "low_freq_ratio_lt250hz": 0.7022,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 19,
+          "avg_rms_db": -33.72,
+          "peak_db": -10.25,
+          "avg_low_freq_ratio": 0.5533,
+          "heavy_wind_windows": 0,
+          "clean_audio_windows": 2
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 37.28
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 42.58
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 38.64
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 33.05
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 40.34
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 40.08
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 45.29
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 47.28
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 42.77
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 41.02
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 49.47
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 50.98
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 37.86
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 42.7
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 43.16
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.0,
+            "visual_diff": 43.19
+          },
+          {
+            "t_prev": 32.0,
+            "t_curr": 34.0,
+            "visual_diff": 39.42
+          },
+          {
+            "t_prev": 34.0,
+            "t_curr": 36.0,
+            "visual_diff": 37.88
+          },
+          {
+            "t_prev": 36.0,
+            "t_curr": 38.0,
+            "visual_diff": 43.96
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 41.94,
+          "min_visual_diff": 33.05,
+          "max_visual_diff": 50.98,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (37.28)",
+            "2.0->4.0s (42.58)",
+            "4.0->6.0s (38.64)",
+            "8.0->10.0s (40.34)",
+            "10.0->12.0s (40.08)",
+            "12.0->14.0s (45.29)",
+            "14.0->16.0s (47.28)",
+            "16.0->18.0s (42.77)",
+            "18.0->20.0s (41.02)",
+            "20.0->22.0s (49.47)",
+            "22.0->24.0s (50.98)",
+            "24.0->26.0s (37.86)",
+            "26.0->28.0s (42.7)",
+            "28.0->30.0s (43.16)",
+            "30.0->32.0s (43.19)",
+            "32.0->34.0s (39.42)",
+            "34.0->36.0s (37.88)",
+            "36.0->38.0s (43.96)"
+          ]
+        }
+      }
+    },
+    "237": {
+      "filename": "VID_20261115_123913_237.mp4",
+      "duration_sec": 47.167,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -34.97,
+            "peak_db": -21.0,
+            "low_freq_ratio_lt250hz": 0.5306,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -33.81,
+            "peak_db": -18.52,
+            "low_freq_ratio_lt250hz": 0.4098,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -26.0,
+            "peak_db": -10.19,
+            "low_freq_ratio_lt250hz": 0.3269,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -24.09,
+            "peak_db": -11.37,
+            "low_freq_ratio_lt250hz": 0.2283,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -27.19,
+            "peak_db": -17.46,
+            "low_freq_ratio_lt250hz": 0.9077,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -26.85,
+            "peak_db": -15.01,
+            "low_freq_ratio_lt250hz": 0.9022,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -29.82,
+            "peak_db": -16.08,
+            "low_freq_ratio_lt250hz": 0.7849,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -28.98,
+            "peak_db": -18.95,
+            "low_freq_ratio_lt250hz": 0.95,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -28.55,
+            "peak_db": -14.64,
+            "low_freq_ratio_lt250hz": 0.7451,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -27.08,
+            "peak_db": -13.95,
+            "low_freq_ratio_lt250hz": 0.8943,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -26.31,
+            "peak_db": -16.52,
+            "low_freq_ratio_lt250hz": 0.9099,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -26.89,
+            "peak_db": -17.23,
+            "low_freq_ratio_lt250hz": 0.8944,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -27.63,
+            "peak_db": -17.87,
+            "low_freq_ratio_lt250hz": 0.8832,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -28.84,
+            "peak_db": -17.82,
+            "low_freq_ratio_lt250hz": 0.8347,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -29.48,
+            "peak_db": -18.25,
+            "low_freq_ratio_lt250hz": 0.8013,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -27.14,
+            "peak_db": -16.48,
+            "low_freq_ratio_lt250hz": 0.8208,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -27.17,
+            "peak_db": -17.42,
+            "low_freq_ratio_lt250hz": 0.8857,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -26.52,
+            "peak_db": -15.44,
+            "low_freq_ratio_lt250hz": 0.8703,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -26.24,
+            "peak_db": -15.48,
+            "low_freq_ratio_lt250hz": 0.8082,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 38.0,
+            "t_end": 40.0,
+            "rms_db": -24.95,
+            "peak_db": -14.4,
+            "low_freq_ratio_lt250hz": 0.9243,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 40.0,
+            "t_end": 42.0,
+            "rms_db": -26.22,
+            "peak_db": -16.09,
+            "low_freq_ratio_lt250hz": 0.8798,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 42.0,
+            "t_end": 44.0,
+            "rms_db": -25.3,
+            "peak_db": -15.39,
+            "low_freq_ratio_lt250hz": 0.8772,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 44.0,
+            "t_end": 46.0,
+            "rms_db": -25.81,
+            "peak_db": -14.86,
+            "low_freq_ratio_lt250hz": 0.7609,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 46.0,
+            "t_end": 47.13,
+            "rms_db": -26.33,
+            "peak_db": -13.2,
+            "low_freq_ratio_lt250hz": 0.7537,
+            "audio_class": "heavy_wind_noise"
+          }
+        ],
+        "summary": {
+          "window_count": 24,
+          "avg_rms_db": -27.59,
+          "peak_db": -10.19,
+          "avg_low_freq_ratio": 0.7743,
+          "heavy_wind_windows": 15,
+          "clean_audio_windows": 2
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 36.32
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 42.58
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 40.69
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 39.72
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 47.61
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 38.01
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 43.21
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 52.56
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 43.53
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 40.25
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 34.4
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 39.15
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 38.67
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 39.01
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 39.15
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.0,
+            "visual_diff": 37.65
+          },
+          {
+            "t_prev": 32.0,
+            "t_curr": 34.0,
+            "visual_diff": 39.96
+          },
+          {
+            "t_prev": 34.0,
+            "t_curr": 36.0,
+            "visual_diff": 40.1
+          },
+          {
+            "t_prev": 36.0,
+            "t_curr": 38.0,
+            "visual_diff": 37.27
+          },
+          {
+            "t_prev": 38.0,
+            "t_curr": 40.0,
+            "visual_diff": 33.61
+          },
+          {
+            "t_prev": 40.0,
+            "t_curr": 42.0,
+            "visual_diff": 39.13
+          },
+          {
+            "t_prev": 42.0,
+            "t_curr": 44.0,
+            "visual_diff": 42.19
+          },
+          {
+            "t_prev": 44.0,
+            "t_curr": 46.0,
+            "visual_diff": 48.45
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 40.57,
+          "min_visual_diff": 33.61,
+          "max_visual_diff": 52.56,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->2.0s (36.32)",
+            "2.0->4.0s (42.58)",
+            "4.0->6.0s (40.69)",
+            "6.0->8.0s (39.72)",
+            "8.0->10.0s (47.61)",
+            "10.0->12.0s (38.01)",
+            "12.0->14.0s (43.21)",
+            "14.0->16.0s (52.56)",
+            "16.0->18.0s (43.53)",
+            "18.0->20.0s (40.25)",
+            "22.0->24.0s (39.15)",
+            "24.0->26.0s (38.67)",
+            "26.0->28.0s (39.01)",
+            "28.0->30.0s (39.15)",
+            "30.0->32.0s (37.65)",
+            "32.0->34.0s (39.96)",
+            "34.0->36.0s (40.1)",
+            "36.0->38.0s (37.27)",
+            "40.0->42.0s (39.13)",
+            "42.0->44.0s (42.19)",
+            "44.0->46.0s (48.45)"
+          ]
+        }
+      }
+    },
+    "238": {
+      "filename": "VID_20261115_125329_238.mp4",
+      "duration_sec": 53.917,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -33.89,
+            "peak_db": -21.24,
+            "low_freq_ratio_lt250hz": 0.3613,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -31.11,
+            "peak_db": -19.65,
+            "low_freq_ratio_lt250hz": 0.6288,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -28.15,
+            "peak_db": -16.57,
+            "low_freq_ratio_lt250hz": 0.7637,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -25.15,
+            "peak_db": -13.64,
+            "low_freq_ratio_lt250hz": 0.7261,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -25.23,
+            "peak_db": -14.38,
+            "low_freq_ratio_lt250hz": 0.7261,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -27.15,
+            "peak_db": -15.82,
+            "low_freq_ratio_lt250hz": 0.8467,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -26.25,
+            "peak_db": -16.39,
+            "low_freq_ratio_lt250hz": 0.8361,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -26.86,
+            "peak_db": -17.1,
+            "low_freq_ratio_lt250hz": 0.9078,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -27.84,
+            "peak_db": -18.16,
+            "low_freq_ratio_lt250hz": 0.8567,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -27.93,
+            "peak_db": -16.6,
+            "low_freq_ratio_lt250hz": 0.7986,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -27.66,
+            "peak_db": -16.6,
+            "low_freq_ratio_lt250hz": 0.8278,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -28.4,
+            "peak_db": -16.99,
+            "low_freq_ratio_lt250hz": 0.7117,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -27.52,
+            "peak_db": -15.44,
+            "low_freq_ratio_lt250hz": 0.8273,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -27.58,
+            "peak_db": -15.29,
+            "low_freq_ratio_lt250hz": 0.5938,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -27.67,
+            "peak_db": -13.25,
+            "low_freq_ratio_lt250hz": 0.2739,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -31.59,
+            "peak_db": -20.12,
+            "low_freq_ratio_lt250hz": 0.7736,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -29.86,
+            "peak_db": -19.03,
+            "low_freq_ratio_lt250hz": 0.7675,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -28.62,
+            "peak_db": -17.59,
+            "low_freq_ratio_lt250hz": 0.7427,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -24.46,
+            "peak_db": -7.31,
+            "low_freq_ratio_lt250hz": 0.2806,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 38.0,
+            "t_end": 40.0,
+            "rms_db": -23.37,
+            "peak_db": -8.2,
+            "low_freq_ratio_lt250hz": 0.1566,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 40.0,
+            "t_end": 42.0,
+            "rms_db": -31.13,
+            "peak_db": -16.46,
+            "low_freq_ratio_lt250hz": 0.6579,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 42.0,
+            "t_end": 44.0,
+            "rms_db": -31.54,
+            "peak_db": -20.22,
+            "low_freq_ratio_lt250hz": 0.8409,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 44.0,
+            "t_end": 46.0,
+            "rms_db": -27.85,
+            "peak_db": -17.49,
+            "low_freq_ratio_lt250hz": 0.8287,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 46.0,
+            "t_end": 48.0,
+            "rms_db": -25.97,
+            "peak_db": -14.67,
+            "low_freq_ratio_lt250hz": 0.7464,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 48.0,
+            "t_end": 50.0,
+            "rms_db": -25.95,
+            "peak_db": -12.14,
+            "low_freq_ratio_lt250hz": 0.6089,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 50.0,
+            "t_end": 52.0,
+            "rms_db": -27.72,
+            "peak_db": -12.63,
+            "low_freq_ratio_lt250hz": 0.6279,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 52.0,
+            "t_end": 53.87,
+            "rms_db": -26.43,
+            "peak_db": -12.25,
+            "low_freq_ratio_lt250hz": 0.5076,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 27,
+          "avg_rms_db": -27.88,
+          "peak_db": -7.31,
+          "avg_low_freq_ratio": 0.675,
+          "heavy_wind_windows": 13,
+          "clean_audio_windows": 4
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.0,
+            "visual_diff": 26.87
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 4.0,
+            "visual_diff": 28.89
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 6.0,
+            "visual_diff": 42.12
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 8.0,
+            "visual_diff": 34.18
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 10.0,
+            "visual_diff": 38.44
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.0,
+            "visual_diff": 40.71
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 14.0,
+            "visual_diff": 44.71
+          },
+          {
+            "t_prev": 14.0,
+            "t_curr": 16.0,
+            "visual_diff": 53.39
+          },
+          {
+            "t_prev": 16.0,
+            "t_curr": 18.0,
+            "visual_diff": 38.2
+          },
+          {
+            "t_prev": 18.0,
+            "t_curr": 20.0,
+            "visual_diff": 37.12
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.0,
+            "visual_diff": 40.6
+          },
+          {
+            "t_prev": 22.0,
+            "t_curr": 24.0,
+            "visual_diff": 50.34
+          },
+          {
+            "t_prev": 24.0,
+            "t_curr": 26.0,
+            "visual_diff": 43.36
+          },
+          {
+            "t_prev": 26.0,
+            "t_curr": 28.0,
+            "visual_diff": 43.42
+          },
+          {
+            "t_prev": 28.0,
+            "t_curr": 30.0,
+            "visual_diff": 41.65
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.0,
+            "visual_diff": 45.23
+          },
+          {
+            "t_prev": 32.0,
+            "t_curr": 34.0,
+            "visual_diff": 40.63
+          },
+          {
+            "t_prev": 34.0,
+            "t_curr": 36.0,
+            "visual_diff": 40.61
+          },
+          {
+            "t_prev": 36.0,
+            "t_curr": 38.0,
+            "visual_diff": 43.46
+          },
+          {
+            "t_prev": 38.0,
+            "t_curr": 40.0,
+            "visual_diff": 37.77
+          },
+          {
+            "t_prev": 40.0,
+            "t_curr": 42.0,
+            "visual_diff": 38.05
+          },
+          {
+            "t_prev": 42.0,
+            "t_curr": 44.0,
+            "visual_diff": 42.42
+          },
+          {
+            "t_prev": 44.0,
+            "t_curr": 46.0,
+            "visual_diff": 42.93
+          },
+          {
+            "t_prev": 46.0,
+            "t_curr": 48.0,
+            "visual_diff": 40.89
+          },
+          {
+            "t_prev": 48.0,
+            "t_curr": 50.0,
+            "visual_diff": 34.51
+          },
+          {
+            "t_prev": 50.0,
+            "t_curr": 52.0,
+            "visual_diff": 43.82
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 40.55,
+          "min_visual_diff": 26.87,
+          "max_visual_diff": 53.39,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "4.0->6.0s (42.12)",
+            "8.0->10.0s (38.44)",
+            "10.0->12.0s (40.71)",
+            "12.0->14.0s (44.71)",
+            "14.0->16.0s (53.39)",
+            "16.0->18.0s (38.2)",
+            "18.0->20.0s (37.12)",
+            "20.0->22.0s (40.6)",
+            "22.0->24.0s (50.34)",
+            "24.0->26.0s (43.36)",
+            "26.0->28.0s (43.42)",
+            "28.0->30.0s (41.65)",
+            "30.0->32.0s (45.23)",
+            "32.0->34.0s (40.63)",
+            "34.0->36.0s (40.61)",
+            "36.0->38.0s (43.46)",
+            "38.0->40.0s (37.77)",
+            "40.0->42.0s (38.05)",
+            "42.0->44.0s (42.42)",
+            "44.0->46.0s (42.93)",
+            "46.0->48.0s (40.89)",
+            "50.0->52.0s (43.82)"
+          ]
+        }
+      }
+    },
+    "239": {
+      "filename": "VID_20261115_134904_239.mp4",
+      "duration_sec": 12.583,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -23.23,
+            "peak_db": -9.76,
+            "low_freq_ratio_lt250hz": 0.2879,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -22.67,
+            "peak_db": -11.53,
+            "low_freq_ratio_lt250hz": 0.2966,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -21.98,
+            "peak_db": -8.78,
+            "low_freq_ratio_lt250hz": 0.2094,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -21.94,
+            "peak_db": -10.53,
+            "low_freq_ratio_lt250hz": 0.2388,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -21.85,
+            "peak_db": -9.5,
+            "low_freq_ratio_lt250hz": 0.2933,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -20.7,
+            "peak_db": -8.87,
+            "low_freq_ratio_lt250hz": 0.1487,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 12.54,
+            "rms_db": -20.58,
+            "peak_db": -8.77,
+            "low_freq_ratio_lt250hz": 0.1722,
+            "audio_class": "clean_ambient_or_speech"
+          }
+        ],
+        "summary": {
+          "window_count": 7,
+          "avg_rms_db": -21.85,
+          "peak_db": -8.77,
+          "avg_low_freq_ratio": 0.2353,
+          "heavy_wind_windows": 0,
+          "clean_audio_windows": 7
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 1.0,
+            "visual_diff": 40.61
+          },
+          {
+            "t_prev": 1.0,
+            "t_curr": 2.0,
+            "visual_diff": 40.14
+          },
+          {
+            "t_prev": 2.0,
+            "t_curr": 3.0,
+            "visual_diff": 41.23
+          },
+          {
+            "t_prev": 3.0,
+            "t_curr": 4.0,
+            "visual_diff": 41.95
+          },
+          {
+            "t_prev": 4.0,
+            "t_curr": 5.0,
+            "visual_diff": 41.31
+          },
+          {
+            "t_prev": 5.0,
+            "t_curr": 6.0,
+            "visual_diff": 37.05
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 7.0,
+            "visual_diff": 34.02
+          },
+          {
+            "t_prev": 7.0,
+            "t_curr": 8.0,
+            "visual_diff": 40.66
+          },
+          {
+            "t_prev": 8.0,
+            "t_curr": 9.0,
+            "visual_diff": 39.6
+          },
+          {
+            "t_prev": 9.0,
+            "t_curr": 10.0,
+            "visual_diff": 44.26
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 11.0,
+            "visual_diff": 39.97
+          },
+          {
+            "t_prev": 11.0,
+            "t_curr": 12.0,
+            "visual_diff": 47.55
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 40.7,
+          "min_visual_diff": 34.02,
+          "max_visual_diff": 47.55,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "0.0->1.0s (40.61)",
+            "1.0->2.0s (40.14)",
+            "2.0->3.0s (41.23)",
+            "3.0->4.0s (41.95)",
+            "4.0->5.0s (41.31)",
+            "5.0->6.0s (37.05)",
+            "7.0->8.0s (40.66)",
+            "8.0->9.0s (39.6)",
+            "9.0->10.0s (44.26)",
+            "10.0->11.0s (39.97)",
+            "11.0->12.0s (47.55)"
+          ]
+        }
+      }
+    },
+    "240": {
+      "filename": "VID_20261115_161048_240.mp4",
+      "duration_sec": 18.5,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -27.44,
+            "peak_db": -11.35,
+            "low_freq_ratio_lt250hz": 0.2479,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -28.38,
+            "peak_db": -18.29,
+            "low_freq_ratio_lt250hz": 0.85,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -27.81,
+            "peak_db": -18.19,
+            "low_freq_ratio_lt250hz": 0.8738,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -26.85,
+            "peak_db": -17.65,
+            "low_freq_ratio_lt250hz": 0.8957,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -27.44,
+            "peak_db": -13.39,
+            "low_freq_ratio_lt250hz": 0.8335,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -26.81,
+            "peak_db": -16.48,
+            "low_freq_ratio_lt250hz": 0.8451,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -26.02,
+            "peak_db": -16.79,
+            "low_freq_ratio_lt250hz": 0.8763,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -24.84,
+            "peak_db": -10.47,
+            "low_freq_ratio_lt250hz": 0.7582,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -25.89,
+            "peak_db": -11.27,
+            "low_freq_ratio_lt250hz": 0.8564,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 18.47,
+            "rms_db": -26.94,
+            "peak_db": -9.09,
+            "low_freq_ratio_lt250hz": 0.716,
+            "audio_class": "heavy_wind_noise"
+          }
+        ],
+        "summary": {
+          "window_count": 10,
+          "avg_rms_db": -26.84,
+          "peak_db": -9.09,
+          "avg_low_freq_ratio": 0.7753,
+          "heavy_wind_windows": 8,
+          "clean_audio_windows": 1
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 1.5,
+            "visual_diff": 30.1
+          },
+          {
+            "t_prev": 1.5,
+            "t_curr": 3.0,
+            "visual_diff": 31.37
+          },
+          {
+            "t_prev": 3.0,
+            "t_curr": 4.5,
+            "visual_diff": 39.76
+          },
+          {
+            "t_prev": 4.5,
+            "t_curr": 6.0,
+            "visual_diff": 39.09
+          },
+          {
+            "t_prev": 6.0,
+            "t_curr": 7.5,
+            "visual_diff": 39.65
+          },
+          {
+            "t_prev": 7.5,
+            "t_curr": 9.0,
+            "visual_diff": 37.7
+          },
+          {
+            "t_prev": 9.0,
+            "t_curr": 10.5,
+            "visual_diff": 43.52
+          },
+          {
+            "t_prev": 10.5,
+            "t_curr": 12.0,
+            "visual_diff": 40.45
+          },
+          {
+            "t_prev": 12.0,
+            "t_curr": 13.5,
+            "visual_diff": 32.77
+          },
+          {
+            "t_prev": 13.5,
+            "t_curr": 15.0,
+            "visual_diff": 37.01
+          },
+          {
+            "t_prev": 15.0,
+            "t_curr": 16.5,
+            "visual_diff": 46.33
+          },
+          {
+            "t_prev": 16.5,
+            "t_curr": 18.0,
+            "visual_diff": 48.0
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 38.81,
+          "min_visual_diff": 30.1,
+          "max_visual_diff": 48.0,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "3.0->4.5s (39.76)",
+            "4.5->6.0s (39.09)",
+            "6.0->7.5s (39.65)",
+            "7.5->9.0s (37.7)",
+            "9.0->10.5s (43.52)",
+            "10.5->12.0s (40.45)",
+            "13.5->15.0s (37.01)",
+            "15.0->16.5s (46.33)",
+            "16.5->18.0s (48.0)"
+          ]
+        }
+      }
+    },
+    "241": {
+      "filename": "VID_20261115_163831_241.mp4",
+      "duration_sec": 122.0,
+      "audio": {
+        "windows": [
+          {
+            "t_start": 0.0,
+            "t_end": 2.0,
+            "rms_db": -31.17,
+            "peak_db": -19.97,
+            "low_freq_ratio_lt250hz": 0.5446,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 2.0,
+            "t_end": 4.0,
+            "rms_db": -25.04,
+            "peak_db": -10.92,
+            "low_freq_ratio_lt250hz": 0.6427,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 4.0,
+            "t_end": 6.0,
+            "rms_db": -21.5,
+            "peak_db": -8.01,
+            "low_freq_ratio_lt250hz": 0.2869,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 6.0,
+            "t_end": 8.0,
+            "rms_db": -22.01,
+            "peak_db": -7.66,
+            "low_freq_ratio_lt250hz": 0.252,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 8.0,
+            "t_end": 10.0,
+            "rms_db": -21.3,
+            "peak_db": -8.63,
+            "low_freq_ratio_lt250hz": 0.278,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 10.0,
+            "t_end": 12.0,
+            "rms_db": -23.4,
+            "peak_db": -10.98,
+            "low_freq_ratio_lt250hz": 0.4561,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 12.0,
+            "t_end": 14.0,
+            "rms_db": -25.87,
+            "peak_db": -14.47,
+            "low_freq_ratio_lt250hz": 0.6998,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 14.0,
+            "t_end": 16.0,
+            "rms_db": -25.85,
+            "peak_db": -15.68,
+            "low_freq_ratio_lt250hz": 0.7523,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 16.0,
+            "t_end": 18.0,
+            "rms_db": -25.25,
+            "peak_db": -14.4,
+            "low_freq_ratio_lt250hz": 0.8573,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 18.0,
+            "t_end": 20.0,
+            "rms_db": -24.99,
+            "peak_db": -7.94,
+            "low_freq_ratio_lt250hz": 0.6218,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 20.0,
+            "t_end": 22.0,
+            "rms_db": -23.75,
+            "peak_db": -12.64,
+            "low_freq_ratio_lt250hz": 0.7525,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 22.0,
+            "t_end": 24.0,
+            "rms_db": -24.85,
+            "peak_db": -12.15,
+            "low_freq_ratio_lt250hz": 0.6994,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 24.0,
+            "t_end": 26.0,
+            "rms_db": -23.44,
+            "peak_db": -11.4,
+            "low_freq_ratio_lt250hz": 0.6488,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 26.0,
+            "t_end": 28.0,
+            "rms_db": -25.6,
+            "peak_db": -14.36,
+            "low_freq_ratio_lt250hz": 0.7644,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 28.0,
+            "t_end": 30.0,
+            "rms_db": -24.57,
+            "peak_db": -12.18,
+            "low_freq_ratio_lt250hz": 0.5858,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 30.0,
+            "t_end": 32.0,
+            "rms_db": -24.23,
+            "peak_db": -11.11,
+            "low_freq_ratio_lt250hz": 0.6016,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 32.0,
+            "t_end": 34.0,
+            "rms_db": -24.86,
+            "peak_db": -9.3,
+            "low_freq_ratio_lt250hz": 0.5221,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 34.0,
+            "t_end": 36.0,
+            "rms_db": -27.42,
+            "peak_db": -14.09,
+            "low_freq_ratio_lt250hz": 0.4935,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 36.0,
+            "t_end": 38.0,
+            "rms_db": -27.31,
+            "peak_db": -13.44,
+            "low_freq_ratio_lt250hz": 0.6757,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 38.0,
+            "t_end": 40.0,
+            "rms_db": -28.26,
+            "peak_db": -16.71,
+            "low_freq_ratio_lt250hz": 0.4502,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 40.0,
+            "t_end": 42.0,
+            "rms_db": -27.08,
+            "peak_db": -15.41,
+            "low_freq_ratio_lt250hz": 0.5151,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 42.0,
+            "t_end": 44.0,
+            "rms_db": -25.33,
+            "peak_db": -13.36,
+            "low_freq_ratio_lt250hz": 0.5283,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 44.0,
+            "t_end": 46.0,
+            "rms_db": -23.26,
+            "peak_db": -11.91,
+            "low_freq_ratio_lt250hz": 0.5799,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 46.0,
+            "t_end": 48.0,
+            "rms_db": -23.62,
+            "peak_db": -12.46,
+            "low_freq_ratio_lt250hz": 0.7823,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 48.0,
+            "t_end": 50.0,
+            "rms_db": -24.49,
+            "peak_db": -12.17,
+            "low_freq_ratio_lt250hz": 0.5065,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 50.0,
+            "t_end": 52.0,
+            "rms_db": -24.8,
+            "peak_db": -13.98,
+            "low_freq_ratio_lt250hz": 0.588,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 52.0,
+            "t_end": 54.0,
+            "rms_db": -24.31,
+            "peak_db": -12.13,
+            "low_freq_ratio_lt250hz": 0.4612,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 54.0,
+            "t_end": 56.0,
+            "rms_db": -24.08,
+            "peak_db": -11.88,
+            "low_freq_ratio_lt250hz": 0.624,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 56.0,
+            "t_end": 58.0,
+            "rms_db": -23.64,
+            "peak_db": -8.8,
+            "low_freq_ratio_lt250hz": 0.6414,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 58.0,
+            "t_end": 60.0,
+            "rms_db": -24.14,
+            "peak_db": -12.9,
+            "low_freq_ratio_lt250hz": 0.6656,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 60.0,
+            "t_end": 62.0,
+            "rms_db": -24.39,
+            "peak_db": -12.77,
+            "low_freq_ratio_lt250hz": 0.5082,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 62.0,
+            "t_end": 64.0,
+            "rms_db": -24.47,
+            "peak_db": -13.96,
+            "low_freq_ratio_lt250hz": 0.6923,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 64.0,
+            "t_end": 66.0,
+            "rms_db": -26.19,
+            "peak_db": -12.63,
+            "low_freq_ratio_lt250hz": 0.5123,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 66.0,
+            "t_end": 68.0,
+            "rms_db": -26.53,
+            "peak_db": -13.86,
+            "low_freq_ratio_lt250hz": 0.5588,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 68.0,
+            "t_end": 70.0,
+            "rms_db": -25.66,
+            "peak_db": -11.18,
+            "low_freq_ratio_lt250hz": 0.6178,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 70.0,
+            "t_end": 72.0,
+            "rms_db": -25.47,
+            "peak_db": -12.93,
+            "low_freq_ratio_lt250hz": 0.6118,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 72.0,
+            "t_end": 74.0,
+            "rms_db": -23.5,
+            "peak_db": -12.65,
+            "low_freq_ratio_lt250hz": 0.5525,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 74.0,
+            "t_end": 76.0,
+            "rms_db": -22.72,
+            "peak_db": -10.29,
+            "low_freq_ratio_lt250hz": 0.4874,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 76.0,
+            "t_end": 78.0,
+            "rms_db": -22.85,
+            "peak_db": -10.58,
+            "low_freq_ratio_lt250hz": 0.5113,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 78.0,
+            "t_end": 80.0,
+            "rms_db": -24.25,
+            "peak_db": -11.99,
+            "low_freq_ratio_lt250hz": 0.5103,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 80.0,
+            "t_end": 82.0,
+            "rms_db": -27.71,
+            "peak_db": -15.39,
+            "low_freq_ratio_lt250hz": 0.7092,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 82.0,
+            "t_end": 84.0,
+            "rms_db": -27.31,
+            "peak_db": -14.35,
+            "low_freq_ratio_lt250hz": 0.6412,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 84.0,
+            "t_end": 86.0,
+            "rms_db": -24.22,
+            "peak_db": -11.89,
+            "low_freq_ratio_lt250hz": 0.646,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 86.0,
+            "t_end": 88.0,
+            "rms_db": -23.0,
+            "peak_db": -10.86,
+            "low_freq_ratio_lt250hz": 0.6377,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 88.0,
+            "t_end": 90.0,
+            "rms_db": -24.13,
+            "peak_db": -10.69,
+            "low_freq_ratio_lt250hz": 0.7341,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 90.0,
+            "t_end": 92.0,
+            "rms_db": -24.3,
+            "peak_db": -12.83,
+            "low_freq_ratio_lt250hz": 0.714,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 92.0,
+            "t_end": 94.0,
+            "rms_db": -23.89,
+            "peak_db": -11.17,
+            "low_freq_ratio_lt250hz": 0.4695,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 94.0,
+            "t_end": 96.0,
+            "rms_db": -24.06,
+            "peak_db": -12.8,
+            "low_freq_ratio_lt250hz": 0.698,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 96.0,
+            "t_end": 98.0,
+            "rms_db": -24.11,
+            "peak_db": -11.24,
+            "low_freq_ratio_lt250hz": 0.5956,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 98.0,
+            "t_end": 100.0,
+            "rms_db": -22.37,
+            "peak_db": -4.77,
+            "low_freq_ratio_lt250hz": 0.3042,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 100.0,
+            "t_end": 102.0,
+            "rms_db": -24.73,
+            "peak_db": -12.09,
+            "low_freq_ratio_lt250hz": 0.5893,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 102.0,
+            "t_end": 104.0,
+            "rms_db": -24.66,
+            "peak_db": -12.88,
+            "low_freq_ratio_lt250hz": 0.6734,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 104.0,
+            "t_end": 106.0,
+            "rms_db": -24.93,
+            "peak_db": -9.56,
+            "low_freq_ratio_lt250hz": 0.4549,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 106.0,
+            "t_end": 108.0,
+            "rms_db": -24.45,
+            "peak_db": -12.12,
+            "low_freq_ratio_lt250hz": 0.6074,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 108.0,
+            "t_end": 110.0,
+            "rms_db": -19.99,
+            "peak_db": -8.57,
+            "low_freq_ratio_lt250hz": 0.1143,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 110.0,
+            "t_end": 112.0,
+            "rms_db": -24.58,
+            "peak_db": -10.32,
+            "low_freq_ratio_lt250hz": 0.694,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 112.0,
+            "t_end": 114.0,
+            "rms_db": -25.61,
+            "peak_db": -12.95,
+            "low_freq_ratio_lt250hz": 0.7072,
+            "audio_class": "heavy_wind_noise"
+          },
+          {
+            "t_start": 114.0,
+            "t_end": 116.0,
+            "rms_db": -26.37,
+            "peak_db": -3.22,
+            "low_freq_ratio_lt250hz": 0.3426,
+            "audio_class": "clean_ambient_or_speech"
+          },
+          {
+            "t_start": 116.0,
+            "t_end": 118.0,
+            "rms_db": -28.67,
+            "peak_db": -14.43,
+            "low_freq_ratio_lt250hz": 0.4967,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 118.0,
+            "t_end": 120.0,
+            "rms_db": -27.52,
+            "peak_db": -15.14,
+            "low_freq_ratio_lt250hz": 0.444,
+            "audio_class": "moderate_ambient"
+          },
+          {
+            "t_start": 120.0,
+            "t_end": 121.96,
+            "rms_db": -27.73,
+            "peak_db": -9.46,
+            "low_freq_ratio_lt250hz": 0.401,
+            "audio_class": "moderate_ambient"
+          }
+        ],
+        "summary": {
+          "window_count": 61,
+          "avg_rms_db": -24.85,
+          "peak_db": -3.22,
+          "avg_low_freq_ratio": 0.5691,
+          "heavy_wind_windows": 29,
+          "clean_audio_windows": 6
+        }
+      },
+      "visual_motion": {
+        "intervals": [
+          {
+            "t_prev": 0.0,
+            "t_curr": 2.5,
+            "visual_diff": 34.02
+          },
+          {
+            "t_prev": 2.5,
+            "t_curr": 5.0,
+            "visual_diff": 31.19
+          },
+          {
+            "t_prev": 5.0,
+            "t_curr": 7.5,
+            "visual_diff": 26.12
+          },
+          {
+            "t_prev": 7.5,
+            "t_curr": 10.0,
+            "visual_diff": 28.35
+          },
+          {
+            "t_prev": 10.0,
+            "t_curr": 12.5,
+            "visual_diff": 31.4
+          },
+          {
+            "t_prev": 12.5,
+            "t_curr": 15.0,
+            "visual_diff": 39.54
+          },
+          {
+            "t_prev": 15.0,
+            "t_curr": 17.5,
+            "visual_diff": 40.07
+          },
+          {
+            "t_prev": 17.5,
+            "t_curr": 20.0,
+            "visual_diff": 30.81
+          },
+          {
+            "t_prev": 20.0,
+            "t_curr": 22.5,
+            "visual_diff": 30.82
+          },
+          {
+            "t_prev": 22.5,
+            "t_curr": 25.0,
+            "visual_diff": 31.06
+          },
+          {
+            "t_prev": 25.0,
+            "t_curr": 27.5,
+            "visual_diff": 35.78
+          },
+          {
+            "t_prev": 27.5,
+            "t_curr": 30.0,
+            "visual_diff": 49.07
+          },
+          {
+            "t_prev": 30.0,
+            "t_curr": 32.5,
+            "visual_diff": 45.25
+          },
+          {
+            "t_prev": 32.5,
+            "t_curr": 35.0,
+            "visual_diff": 46.15
+          },
+          {
+            "t_prev": 35.0,
+            "t_curr": 37.5,
+            "visual_diff": 34.06
+          },
+          {
+            "t_prev": 37.5,
+            "t_curr": 40.0,
+            "visual_diff": 43.3
+          },
+          {
+            "t_prev": 40.0,
+            "t_curr": 42.5,
+            "visual_diff": 45.94
+          },
+          {
+            "t_prev": 42.5,
+            "t_curr": 45.0,
+            "visual_diff": 38.24
+          },
+          {
+            "t_prev": 45.0,
+            "t_curr": 47.5,
+            "visual_diff": 45.68
+          },
+          {
+            "t_prev": 47.5,
+            "t_curr": 50.0,
+            "visual_diff": 39.24
+          },
+          {
+            "t_prev": 50.0,
+            "t_curr": 52.5,
+            "visual_diff": 39.85
+          },
+          {
+            "t_prev": 52.5,
+            "t_curr": 55.0,
+            "visual_diff": 33.61
+          },
+          {
+            "t_prev": 55.0,
+            "t_curr": 57.5,
+            "visual_diff": 38.46
+          },
+          {
+            "t_prev": 57.5,
+            "t_curr": 60.0,
+            "visual_diff": 34.57
+          },
+          {
+            "t_prev": 60.0,
+            "t_curr": 62.5,
+            "visual_diff": 36.12
+          },
+          {
+            "t_prev": 62.5,
+            "t_curr": 65.0,
+            "visual_diff": 46.46
+          },
+          {
+            "t_prev": 65.0,
+            "t_curr": 67.5,
+            "visual_diff": 39.2
+          },
+          {
+            "t_prev": 67.5,
+            "t_curr": 70.0,
+            "visual_diff": 49.75
+          },
+          {
+            "t_prev": 70.0,
+            "t_curr": 72.5,
+            "visual_diff": 34.03
+          },
+          {
+            "t_prev": 72.5,
+            "t_curr": 75.0,
+            "visual_diff": 43.74
+          },
+          {
+            "t_prev": 75.0,
+            "t_curr": 77.5,
+            "visual_diff": 43.79
+          },
+          {
+            "t_prev": 77.5,
+            "t_curr": 80.0,
+            "visual_diff": 40.31
+          },
+          {
+            "t_prev": 80.0,
+            "t_curr": 82.5,
+            "visual_diff": 39.5
+          },
+          {
+            "t_prev": 82.5,
+            "t_curr": 85.0,
+            "visual_diff": 43.37
+          },
+          {
+            "t_prev": 85.0,
+            "t_curr": 87.5,
+            "visual_diff": 35.99
+          },
+          {
+            "t_prev": 87.5,
+            "t_curr": 90.0,
+            "visual_diff": 30.76
+          },
+          {
+            "t_prev": 90.0,
+            "t_curr": 92.5,
+            "visual_diff": 36.05
+          },
+          {
+            "t_prev": 92.5,
+            "t_curr": 95.0,
+            "visual_diff": 38.91
+          },
+          {
+            "t_prev": 95.0,
+            "t_curr": 97.5,
+            "visual_diff": 42.69
+          },
+          {
+            "t_prev": 97.5,
+            "t_curr": 100.0,
+            "visual_diff": 40.03
+          },
+          {
+            "t_prev": 100.0,
+            "t_curr": 102.5,
+            "visual_diff": 38.21
+          },
+          {
+            "t_prev": 102.5,
+            "t_curr": 105.0,
+            "visual_diff": 35.96
+          },
+          {
+            "t_prev": 105.0,
+            "t_curr": 107.5,
+            "visual_diff": 36.9
+          },
+          {
+            "t_prev": 107.5,
+            "t_curr": 110.0,
+            "visual_diff": 33.93
+          },
+          {
+            "t_prev": 110.0,
+            "t_curr": 112.5,
+            "visual_diff": 42.28
+          },
+          {
+            "t_prev": 112.5,
+            "t_curr": 115.0,
+            "visual_diff": 50.29
+          },
+          {
+            "t_prev": 115.0,
+            "t_curr": 117.5,
+            "visual_diff": 66.33
+          },
+          {
+            "t_prev": 117.5,
+            "t_curr": 120.0,
+            "visual_diff": 43.4
+          }
+        ],
+        "summary": {
+          "mean_visual_diff": 39.18,
+          "min_visual_diff": 26.12,
+          "max_visual_diff": 66.33,
+          "low_motion_intervals_lt12": [],
+          "high_motion_intervals_ge35": [
+            "12.5->15.0s (39.54)",
+            "15.0->17.5s (40.07)",
+            "25.0->27.5s (35.78)",
+            "27.5->30.0s (49.07)",
+            "30.0->32.5s (45.25)",
+            "32.5->35.0s (46.15)",
+            "37.5->40.0s (43.3)",
+            "40.0->42.5s (45.94)",
+            "42.5->45.0s (38.24)",
+            "45.0->47.5s (45.68)",
+            "47.5->50.0s (39.24)",
+            "50.0->52.5s (39.85)",
+            "55.0->57.5s (38.46)",
+            "60.0->62.5s (36.12)",
+            "62.5->65.0s (46.46)",
+            "65.0->67.5s (39.2)",
+            "67.5->70.0s (49.75)",
+            "72.5->75.0s (43.74)",
+            "75.0->77.5s (43.79)",
+            "77.5->80.0s (40.31)",
+            "80.0->82.5s (39.5)",
+            "82.5->85.0s (43.37)",
+            "85.0->87.5s (35.99)",
+            "90.0->92.5s (36.05)",
+            "92.5->95.0s (38.91)",
+            "95.0->97.5s (42.69)",
+            "97.5->100.0s (40.03)",
+            "100.0->102.5s (38.21)",
+            "102.5->105.0s (35.96)",
+            "105.0->107.5s (36.9)",
+            "110.0->112.5s (42.28)",
+            "112.5->115.0s (50.29)",
+            "115.0->117.5s (66.33)",
+            "117.5->120.0s (43.4)"
+          ]
+        }
+      }
+    }
+  }
+}

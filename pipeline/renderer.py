@@ -1,0 +1,1016 @@
+"""核心 HDR 调色、全原速切片拼接、可选片头、调色后叠加透明 HUD、风噪抑制混音与两遍 EBU R128 响度渲染引擎。"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+
+from PIL import Image, ImageDraw, ImageFont
+
+from pipeline.config import (
+    BGM_DIR,
+    FFMPEG_BIN,
+    FFPROBE_BIN,
+    assert_not_raw_write,
+    detect_environment,
+    emit_progress,
+    load_audio_profiles,
+    load_color_presets,
+    load_hud_config,
+    load_json,
+    next_version_path,
+    now_iso,
+    safe_rel_path,
+)
+from pipeline.episode_store import (
+    append_production_log,
+    get_episode_dir,
+    get_episode_state,
+    load_shotlist,
+    save_episode_state,
+)
+from pipeline.hud_renderer import render_hud_overlay_video
+from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
+
+FORBIDDEN_FILTERS = ("tmix", "tblend", "minterpolate", "zoompan", "boxblur", "gblur", "avgblur")
+
+
+def build_hdr_vf(
+    preset: dict[str, Any],
+    src_w: int,
+    src_h: int,
+    out_w: int,
+    out_h: int,
+    fps: int,
+) -> str:
+    """构造通透高动态 HDR 滤镜链：精确 16:9 裁切 -> 全范围 bt709 规范 -> curves/eq/vibrance/clarity/cas -> fps。
+
+    红线保障：严禁包含任何 tmix / 模糊 / 插帧滤镜。
+    """
+    filters: list[str] = []
+
+    # 1. 精确 16:9 居中裁切（如 2688x1520 -> 2688x1512）
+    if src_w > 0 and src_h > 0:
+        if src_w == 2688 and src_h == 1520:
+            filters.append("crop=2688:1512:0:4")
+        else:
+            src_aspect = src_w / float(src_h)
+            target_aspect = 16.0 / 9.0
+            if abs(src_aspect - target_aspect) > 0.0015:
+                if src_aspect < target_aspect:
+                    cw = src_w - (src_w % 2)
+                    ch = int(round(cw * 9.0 / 16.0))
+                    ch -= ch % 2
+                    y = max(0, (src_h - ch) // 2)
+                    filters.append(f"crop={cw}:{ch}:0:{y}")
+                else:
+                    ch = src_h - (src_h % 2)
+                    cw = int(round(ch * 16.0 / 9.0))
+                    cw -= cw % 2
+                    x = max(0, (src_w - cw) // 2)
+                    filters.append(f"crop={cw}:{ch}:{x}:0")
+
+    # 2. 缩放 + 全范围 yuvj420p -> tv range bt709 + SAR 1:1
+    filters.append(
+        f"scale={out_w}:{out_h}:flags=lanczos:"
+        "in_range=full:out_range=tv:in_color_matrix=bt709:out_color_matrix=bt709"
+    )
+    filters.append("setsar=1:1")
+    filters.append("format=yuv420p")
+
+    # 3. 通透 HDR 曲线、对比饱和、选择性增艳、可选暖金平衡、Clarity 微反差、CAS 自适应锐化
+    curves = str(preset.get("curves") or "").strip()
+    if curves:
+        filters.append(f"curves={curves}")
+
+    eq_c = float(preset.get("eq_contrast", 1.03))
+    eq_s = float(preset.get("eq_saturation", 1.04))
+    eq_b = float(preset.get("eq_brightness", 0.01))
+    filters.append(f"eq=contrast={eq_c:.3f}:saturation={eq_s:.3f}:brightness={eq_b:.3f}")
+
+    vib = float(preset.get("vibrance", 0.18))
+    vbal = str(preset.get("vibrance_balance") or "rbal=1.0:gbal=1.02:bbal=1.04").strip()
+    if abs(vib) > 1e-4:
+        filters.append(f"vibrance=intensity={vib:.3f}:{vbal}")
+
+    cbal = str(preset.get("colorbalance") or "").strip()
+    if cbal:
+        filters.append(f"colorbalance={cbal}")
+
+    unsharp = str(preset.get("clarity_unsharp") or "").strip()
+    if unsharp:
+        filters.append(f"unsharp={unsharp}")
+
+    cas = float(preset.get("cas_strength", 0.22))
+    if cas > 0:
+        filters.append(f"cas=strength={cas:.3f}")
+
+    filters.append(f"fps={int(fps)}")
+    vf = ",".join(filters)
+
+    # 红线自检：确保绝不混入禁用滤镜
+    lower_vf = vf.lower()
+    for bad in FORBIDDEN_FILTERS:
+        if re.search(rf"\b{re.escape(bad)}\b", lower_vf):
+            raise ValueError(f"红线拦截：滤镜链禁止包含 {bad}：{vf}")
+
+    return vf
+
+
+def _run_ffmpeg(cmd: list[str], err_prefix: str = "FFmpeg 执行失败") -> str:
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stderr or "").splitlines()[-15:])
+        raise RuntimeError(f"{err_prefix}（rc={proc.returncode}）：\n{tail}")
+    return proc.stderr or ""
+
+
+def _probe_dims_and_audio(path: Path) -> tuple[int, int, bool]:
+    cmd = [
+        FFPROBE_BIN,
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_streams",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        return 1920, 1080, True
+    data = json.loads(proc.stdout)
+    streams = data.get("streams", [])
+    vs = next((s for s in streams if s.get("codec_type") == "video"), {})
+    has_a = any(s.get("codec_type") == "audio" for s in streams)
+    return int(vs.get("width") or 1920), int(vs.get("height") or 1080), has_a
+
+
+def _parse_resolution(res_str: str | None, fallback: tuple[int, int]) -> tuple[int, int]:
+    if not res_str:
+        return fallback
+    m = re.match(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$", str(res_str))
+    if not m:
+        return fallback
+    return int(m.group(1)), int(m.group(2))
+
+
+def _pick_preset_for_shot(
+    shot: dict[str, Any],
+    presets_map: dict[str, Any],
+    default_daylight: str,
+    default_golden: str,
+) -> tuple[str, dict[str, Any]]:
+    explicit = shot.get("color_preset")
+    if explicit and explicit in presets_map:
+        return explicit, presets_map[explicit]
+
+    text = f"{shot.get('act', '')} {shot.get('notes', '')} {shot.get('audio_group', '')}"
+    if any(k in text for k in ("Act4", "落日", "黄昏", "夕阳", "暮色", "sunset", "golden")):
+        if default_golden in presets_map:
+            return default_golden, presets_map[default_golden]
+
+    if default_daylight in presets_map:
+        return default_daylight, presets_map[default_daylight]
+
+    first_key = next(iter(presets_map.keys()))
+    return first_key, presets_map[first_key]
+
+
+def _render_title_card_png(
+    title: str,
+    subtitle: str,
+    width: int,
+    height: int,
+    out_png: Path,
+    raw_dirs: list[Path] | None = None,
+) -> Path:
+    assert_not_raw_write(out_png, raw_dirs=raw_dirs)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    hud_cfg = load_hud_config()
+    fonts_cfg = hud_cfg.get("fonts", {})
+
+    def _font(sz: int, is_cjk: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+        cands = (
+            [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc", fonts_cfg.get("fallback")]
+            if is_cjk
+            else [fonts_cfg.get("primary"), fonts_cfg.get("fallback"), fonts_cfg.get("cjk")]
+        )
+        for p in cands:
+            if p and Path(p).is_file():
+                try:
+                    return ImageFont.truetype(p, size=sz)
+                except OSError:
+                    continue
+        return ImageFont.load_default()
+
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    f_title = _font(max(26, int(round(height * 0.056))))
+    f_sub = _font(max(14, int(round(height * 0.022))))
+
+    tb = draw.textbbox((0, 0), title, font=f_title)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    tx = (width - tw) // 2
+    ty = int(round(height * 0.40)) - th // 2
+
+    # 极简半透明暗晕，无僵硬边框
+    draw.text((tx + 2, ty + 2), title, font=f_title, fill=(0, 0, 0, 145))
+    draw.text((tx, ty), title, font=f_title, fill=(255, 255, 255, 245))
+
+    # 极细橙色分割线
+    line_w = min(width // 4, max(80, tw // 3))
+    ly = ty + th + int(round(height * 0.022))
+    draw.rectangle(
+        [((width - line_w) // 2, ly), ((width + line_w) // 2, ly + max(2, height // 360))],
+        fill=(249, 115, 22, 235),
+    )
+
+    if subtitle.strip():
+        sb = draw.textbbox((0, 0), subtitle.strip(), font=f_sub)
+        sw = sb[2] - sb[0]
+        sx = (width - sw) // 2
+        sy = ly + int(round(height * 0.024))
+        draw.text((sx + 1, sy + 1), subtitle.strip(), font=f_sub, fill=(0, 0, 0, 135))
+        draw.text((sx, sy), subtitle.strip(), font=f_sub, fill=(226, 232, 240, 225))
+
+    img.save(out_png, format="PNG")
+    return out_png
+
+
+def _build_bgm_duck_volume_expr(
+    shots: list[dict[str, Any]],
+    audio_groups: dict[str, Any],
+    base_db: float,
+) -> str:
+    """构造分段平滑包络的 FFmpeg volume 表达式（dB -> 线性增益），在 bgm_duck_db < 0 的镜头段压低 BGM。"""
+    base_lin = 10.0 ** (base_db / 20.0)
+    duck_windows: list[tuple[float, float, float]] = []
+    for s in shots:
+        ag_name = str(s.get("audio_group") or "wind")
+        ag = audio_groups.get(ag_name) or {}
+        duck_db = float(ag.get("bgm_duck_db", 0.0) or 0.0)
+        if duck_db < -0.1:
+            t_in = float(s.get("timeline_in_sec", 0.0))
+            t_out = float(s.get("timeline_out_sec", t_in + float(s.get("out_dur_sec", 0.0))))
+            duck_lin = 10.0 ** (duck_db / 20.0)
+            duck_windows.append((t_in, t_out, duck_lin))
+
+    if not duck_windows:
+        return f"{base_lin:.6f}"
+
+    # 每个 duck 区间在入点 0.25s 平滑压低、出点 0.35s 平滑恢复
+    factors: list[str] = []
+    for t0, t1, d_lin in duck_windows:
+        ramp_in = min(0.25, max(0.05, (t1 - t0) * 0.15))
+        ramp_out = min(0.35, max(0.05, (t1 - t0) * 0.2))
+        t_hold_start = t0 + ramp_in
+        t_hold_end = max(t_hold_start, t1 - ramp_out)
+        delta = 1.0 - d_lin
+        expr = (
+            f"if(lt(t,{t0:.3f}),1,"
+            f"if(lt(t,{t_hold_start:.3f}),1-{delta:.5f}*(t-{t0:.3f})/{ramp_in:.3f},"
+            f"if(lt(t,{t_hold_end:.3f}),{d_lin:.5f},"
+            f"if(lt(t,{t1:.3f}),{d_lin:.5f}+{delta:.5f}*(t-{t_hold_end:.3f})/{ramp_out:.3f},1))))"
+        )
+        factors.append(f"({expr})")
+
+    return f"{base_lin:.6f}*{'*'.join(factors)}"
+
+
+def _two_pass_loudnorm(
+    mix_raw_wav: Path,
+    out_m4a: Path,
+    target_lufs: float,
+    target_tp: float,
+    target_lra: float,
+    raw_dirs: list[Path] | None = None,
+) -> dict[str, Any]:
+    assert_not_raw_write(out_m4a, raw_dirs=raw_dirs)
+    pass1_cmd = [
+        FFMPEG_BIN,
+        "-hide_banner",
+        "-i",
+        str(mix_raw_wav),
+        "-af",
+        f"loudnorm=I={target_lufs:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:print_format=json",
+        "-f",
+        "null",
+        "-",
+    ]
+    stderr_p1 = _run_ffmpeg(pass1_cmd, "EBU R128 Pass 1 响度测量失败")
+    m = re.search(r"\{\s*\"input_i\"[\s\S]*?\}", stderr_p1)
+    if not m:
+        raise RuntimeError("未能解析 loudnorm Pass 1 JSON 测量结果")
+    measured = json.loads(m.group(0))
+
+    pass2_af = (
+        f"loudnorm=I={target_lufs:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:"
+        f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
+        f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
+        f"offset={measured['target_offset']}:linear=true:print_format=summary"
+    )
+    pass2_cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(mix_raw_wav),
+        "-af",
+        pass2_af,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "320k",
+        str(out_m4a),
+    ]
+    _run_ffmpeg(pass2_cmd, "EBU R128 Pass 2 线性响度归一失败")
+    return measured
+
+
+def _build_timeline_hud_samples(
+    shots: list[dict[str, Any]],
+    total_dur: float,
+    points: list[dict[str, Any]],
+    clip_lookup: dict[str, dict[str, Any]],
+    offset_sec: float,
+    hud_fps: int = 4,
+) -> list[dict[str, Any]]:
+    tel_start_epoch = points[0].get("epoch_sec") if points else None
+    tel_dur = max(1.0, float(points[-1]["t_rel_sec"])) if points else 1.0
+    n_steps = max(1, int(math.ceil(total_dur * hud_fps)))
+    samples_out: list[dict[str, Any]] = []
+
+    for step in range(n_steps):
+        t_tl = step / float(hud_fps)
+        # 查找当前时间线所属镜头（叠化重叠段优先取后一个新入画镜头）
+        active_shot: dict[str, Any] | None = None
+        for s in shots:
+            tin = float(s.get("timeline_in_sec", 0.0))
+            tout = float(s.get("timeline_out_sec", tin + float(s.get("out_dur_sec", 0.0))))
+            if tin <= t_tl < tout:
+                active_shot = s
+        if active_shot is None and shots:
+            active_shot = shots[-1]
+
+        if active_shot is None or active_shot.get("hud_enabled", True) is False:
+            samples_out.append({"t_timeline_sec": round(t_tl, 3), "hud_enabled": False})
+            continue
+
+        tin = float(active_shot.get("timeline_in_sec", 0.0))
+        local_t = max(0.0, t_tl - tin)
+        video_t = float(active_shot.get("start_sec", 0.0)) + local_t
+
+        cinfo = (
+            clip_lookup.get(str(active_shot.get("filename", "")))
+            or clip_lookup.get(str(active_shot.get("clip_id", "")))
+            or {}
+        )
+        c_epoch = _parse_iso_epoch(cinfo.get("creation_time"))
+        if c_epoch is not None and tel_start_epoch is not None:
+            tel_t = (c_epoch - float(tel_start_epoch)) + video_t + float(offset_sec)
+        else:
+            tel_t = video_t + float(offset_sec)
+
+        sample = lookup_telemetry_at(points, tel_t)
+        pr = max(0.0, min(1.0, tel_t / tel_dur))
+        samples_out.append(
+            {
+                "t_timeline_sec": round(t_tl, 3),
+                "hud_enabled": True,
+                "sample": sample,
+                "progress_ratio": pr,
+            }
+        )
+
+    return samples_out
+
+
+def render_episode(
+    episode_name: str,
+    mode: str = "preview",
+    shotlist: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+    progress_cb: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
+    """渲染递增版本的 720p 预览版（preview-vN.mp4）或高码率终版（final-vN.mp4）。"""
+    if mode not in ("preview", "final"):
+        raise ValueError(f"mode 仅支持 'preview' 或 'final'，收到：{mode!r}")
+
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    opts = dict(options or {})
+    state = get_episode_state(episode_name)
+    raw_dir_path = Path(state.get("raw_dir") or (ep_dir / "00_raw" / "video"))
+    raw_dirs = [raw_dir_path]
+
+    if shotlist is None:
+        shotlist, _ = load_shotlist(episode_name)
+    if not isinstance(shotlist, dict) or not shotlist.get("shots"):
+        raise ValueError("未找到有效分镜单（shots 为空），请先完成 Phase 1 分镜单编排")
+
+    shots: list[dict[str, Any]] = shotlist["shots"]
+    fps = int(shotlist.get("target_fps", 24) or 24)
+    if mode == "preview":
+        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_preview"), (1280, 720))
+        target_bitrate = str(opts.get("bitrate") or "8M")
+        seg_bitrate = "18M"
+    else:
+        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_final"), (2560, 1440))
+        target_bitrate = str(opts.get("bitrate") or "30M")
+        seg_bitrate = "45M"
+
+    # 版本递增输出路径（严禁覆盖历史成片）
+    export_dir = ep_dir / "03_export"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = next_version_path(export_dir, mode, ".mp4")
+    stem_tag = out_mp4.stem.replace("-", "_")
+    seg_dir = ep_dir / "02_work" / f"segments_{stem_tag}"
+    assert_not_raw_write(seg_dir, raw_dirs=raw_dirs)
+    seg_dir.mkdir(parents=True, exist_ok=True)
+
+    # 加载预设
+    color_data = load_color_presets()
+    presets_map = color_data.get("presets", {})
+    default_daylight = str(opts.get("color_preset") or color_data.get("default_preset") or "safa_hdr_daylight")
+    default_golden = str(opts.get("golden_preset") or "safa_hdr_golden_hour")
+    audio_cfg = load_audio_profiles()
+    audio_master = audio_cfg.get("master", {})
+    audio_groups = audio_cfg.get("groups", {})
+
+    # 确定 HUD 开关与硬红线同步核验
+    use_hud = bool(opts.get("use_hud") if opts.get("use_hud") is not None else shotlist.get("use_hud", state.get("use_hud", False)))
+    hud_offset_sec: float | None = None
+    telemetry_points: list[dict[str, Any]] = []
+    if use_hud:
+        sync_info = load_json(ep_dir / "01_analysis" / "hud_sync_verified.json", default=None)
+        if not isinstance(sync_info, dict) or not sync_info.get("verified") or len(sync_info.get("events", [])) < 2:
+            raise ValueError(
+                "红线拦截：启用 HUD 叠层前必须先通过 >=2 个视觉物理事件点完成时间同步核验（hud_sync_verified.json）"
+            )
+        hud_offset_sec = float(
+            opts["verified_offset_sec"]
+            if opts.get("verified_offset_sec") is not None
+            else sync_info["offset_sec"]
+        )
+        pts_cache = load_json(ep_dir / "01_analysis" / "telemetry_points.json", default=None)
+        if isinstance(pts_cache, dict) and pts_cache.get("points"):
+            telemetry_points = pts_cache["points"]
+        elif state.get("telemetry_file") and Path(state["telemetry_file"]).is_file():
+            telemetry_points = parse_telemetry_file(state["telemetry_file"])["points"]
+        else:
+            raise FileNotFoundError("启用 HUD 但未找到遥测轨迹点文件")
+
+    # 编码器探测（优先 h264_videotoolbox）
+    env = detect_environment()
+    hw_encoders = env.get("ffmpeg", {}).get("hw_encoders", [])
+    requested_enc = str(opts.get("encoder") or "h264_videotoolbox")
+    use_vt = requested_enc in hw_encoders
+    vcodec = requested_enc if use_vt else "libx264"
+
+    # 素材查找表
+    media_inv = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
+    clip_lookup: dict[str, dict[str, Any]] = {}
+    if isinstance(media_inv, dict):
+        for c in media_inv.get("clips", []):
+            clip_lookup[str(c.get("filename", ""))] = c
+            clip_lookup[str(c.get("id", ""))] = c
+
+    # Step 1: 逐镜头精确 1.0x 原速切片 + HDR 调色 + 环境音风噪低切/增益
+    seg_files: list[Path] = []
+    seg_durs: list[float] = []
+    seg_transitions: list[str] = []
+    timeline_cursor = 0.0
+    normalized_shots: list[dict[str, Any]] = []
+
+    for idx, raw_shot in enumerate(shots):
+        shot = dict(raw_shot)
+        # 硬红线：任何时刻强制 1.0x 原速、禁止后期假 ND
+        shot["speed"] = 1.0
+        shot["digital_nd"] = False
+
+        emit_progress(
+            progress_cb,
+            0.05 + 0.45 * (idx / max(1, len(shots))),
+            f"切片与 HDR 调色 {idx + 1}/{len(shots)}: {shot.get('shot_id', f'C{idx+1:02d}')}",
+        )
+
+        cinfo = (
+            clip_lookup.get(str(shot.get("filename", "")))
+            or clip_lookup.get(str(shot.get("clip_id", "")))
+            or {}
+        )
+        src_path = Path(cinfo["abs_path"]) if cinfo.get("abs_path") else (raw_dir_path / str(shot.get("filename", "")))
+        if not src_path.is_file():
+            raise FileNotFoundError(f"镜头 {shot.get('shot_id')} 源视频不存在：{src_path}")
+
+        src_w = int(cinfo.get("width") or 0)
+        src_h = int(cinfo.get("height") or 0)
+        has_audio = bool(cinfo.get("acodec")) if cinfo else True
+        if src_w <= 0 or src_h <= 0:
+            src_w, src_h, has_audio = _probe_dims_and_audio(src_path)
+
+        start_sec = float(shot.get("start_sec", 0.0))
+        n_frames = int(shot.get("n_frames") or max(fps, round(max(1.0, float(shot.get("end_sec", start_sec + 4.0)) - start_sec) * fps)))
+        dur_sec = n_frames / float(fps)
+
+        _, preset_dict = _pick_preset_for_shot(shot, presets_map, default_daylight, default_golden)
+        vf = build_hdr_vf(preset_dict, src_w, src_h, out_w, out_h, fps)
+
+        trans_in = str(shot.get("transition_in") or ("fade_in_black_0.5s" if idx == 0 else "beat_cut"))
+        if idx == 0 and "fade_in" in trans_in:
+            m_fi = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
+            fi_d = float(m_fi.group(1)) if m_fi else 0.5
+            vf += f",fade=t=in:st=0:d={fi_d:.3f}"
+        if idx == len(shots) - 1:
+            vf += f",fade=t=out:st={max(0.0, dur_sec - 0.6):.3f}:d=0.600"
+
+        ag_name = str(shot.get("audio_group") or "wind")
+        ag = audio_groups.get(ag_name) or audio_groups.get("wind") or {
+            "highpass_hz": 240,
+            "lowpass_hz": 12000,
+            "ambient_gain_db": -12.0,
+        }
+        hp = int(ag.get("highpass_hz", 240))
+        lp = int(ag.get("lowpass_hz", 12000))
+        amb_db = float(ag.get("ambient_gain_db", -12.0))
+
+        seg_path = seg_dir / f"seg_{idx + 1:02d}_{shot.get('shot_id', f'C{idx+1:02d}')}.mp4"
+        assert_not_raw_write(seg_path, raw_dirs=raw_dirs)
+
+        enc_args = (
+            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+            if use_vt
+            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+        )
+
+        if has_audio:
+            af = (
+                f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
+                f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
+                f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
+            )
+            cmd = [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{start_sec:.3f}",
+                "-i",
+                str(src_path),
+                "-frames:v",
+                str(n_frames),
+                "-vf",
+                vf,
+                "-af",
+                af,
+                "-video_track_timescale",
+                str(fps * 1000),
+                *enc_args,
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "256k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(seg_path),
+            ]
+        else:
+            cmd = [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{start_sec:.3f}",
+                "-i",
+                str(src_path),
+                "-f",
+                "lavfi",
+                "-t",
+                f"{dur_sec:.6f}",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-frames:v",
+                str(n_frames),
+                "-vf",
+                vf,
+                "-video_track_timescale",
+                str(fps * 1000),
+                *enc_args,
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "256k",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                str(seg_path),
+            ]
+
+        _run_ffmpeg(cmd, f"镜头 {shot.get('shot_id')} 切片调色失败")
+        seg_files.append(seg_path)
+        seg_durs.append(dur_sec)
+        seg_transitions.append(trans_in)
+
+        dissolve_d = 0.0
+        if idx > 0 and "dissolve" in trans_in:
+            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
+            dissolve_d = min(0.5, max(0.1, float(md.group(1)) if md else 0.25))
+        tin = max(0.0, timeline_cursor - dissolve_d)
+        tout = tin + dur_sec
+        shot["timeline_in_sec"] = round(tin, 4)
+        shot["timeline_out_sec"] = round(tout, 4)
+        shot["out_dur_sec"] = round(dur_sec, 6)
+        shot["n_frames"] = n_frames
+        normalized_shots.append(shot)
+        timeline_cursor = tout
+
+    total_dur = round(timeline_cursor, 4)
+
+    # Step 2: 拼接视频与环境音（支持硬切 + 短 dissolve xfade/acrossfade）
+    emit_progress(progress_cb, 56, "拼接视频时间线与环境音轨...")
+
+    video_assembled = seg_dir / "video_graded.mp4"
+    ambient_wav = seg_dir / "ambient_mix.wav"
+    assert_not_raw_write(video_assembled, raw_dirs=raw_dirs)
+
+    # 把连续硬切分组，再在 dissolve 边界做 xfade / acrossfade
+    groups: list[tuple[list[int], float]] = []  # ([seg_indices], dissolve_in_dur)
+    cur_group: list[int] = [0]
+    cur_dissolve = 0.0
+    for idx in range(1, len(seg_files)):
+        tr = seg_transitions[idx]
+        if "dissolve" in tr:
+            groups.append((cur_group, cur_dissolve))
+            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", tr)
+            cur_dissolve = min(0.5, max(0.1, float(md.group(1)) if md else 0.25))
+            cur_group = [idx]
+        else:
+            cur_group.append(idx)
+    groups.append((cur_group, cur_dissolve))
+
+    group_files: list[Path] = []
+    group_durs: list[float] = []
+    group_dissolves: list[float] = []
+
+    for g_idx, (indices, diss_in) in enumerate(groups):
+        gdur = sum(seg_durs[i] for i in indices)
+        group_durs.append(gdur)
+        group_dissolves.append(diss_in)
+        if len(indices) == 1:
+            group_files.append(seg_files[indices[0]])
+        else:
+            list_txt = seg_dir / f"concat_group_{g_idx}.txt"
+            list_txt.write_text(
+                "\n".join(f"file '{seg_files[i].resolve().as_posix()}'" for i in indices) + "\n",
+                encoding="utf-8",
+            )
+            g_mp4 = seg_dir / f"group_{g_idx}.mp4"
+            _run_ffmpeg(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(list_txt),
+                    "-c",
+                    "copy",
+                    str(g_mp4),
+                ],
+                f"硬切分组 {g_idx} 合并失败",
+            )
+            group_files.append(g_mp4)
+
+    if len(group_files) == 1:
+        video_assembled = group_files[0]
+        _run_ffmpeg(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(video_assembled),
+                "-vn",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(ambient_wav),
+            ],
+            "提取环境音轨失败",
+        )
+    else:
+        inputs: list[str] = []
+        for gf in group_files:
+            inputs.extend(["-i", str(gf)])
+        fc_parts: list[str] = []
+        for gi in range(len(group_files)):
+            fc_parts.append(f"[{gi}:v]settb=AVTB,fps={fps},format=yuv420p[v{gi}]")
+            fc_parts.append(f"[{gi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{gi}]")
+
+        v_prev = "v0"
+        a_prev = "a0"
+        acc_d = group_durs[0]
+        for gi in range(1, len(group_files)):
+            dd = group_dissolves[gi]
+            offset = max(0.0, acc_d - dd)
+            v_next = f"vx{gi}"
+            a_next = f"ax{gi}"
+            fc_parts.append(f"[{v_prev}][v{gi}]xfade=transition=fade:duration={dd:.3f}:offset={offset:.4f}[{v_next}]")
+            fc_parts.append(f"[{a_prev}][a{gi}]acrossfade=d={dd:.3f}:c1=tri:c2=tri[{a_next}]")
+            v_prev, a_prev = v_next, a_next
+            acc_d = offset + group_durs[gi]
+
+        enc_args = (
+            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+            if use_vt
+            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+        )
+        _run_ffmpeg(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                *inputs,
+                "-filter_complex",
+                ";".join(fc_parts),
+                "-map",
+                f"[{v_prev}]",
+                *enc_args,
+                "-pix_fmt",
+                "yuv420p",
+                "-an",
+                str(video_assembled),
+                "-map",
+                f"[{a_prev}]",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(ambient_wav),
+            ],
+            "时间线叠化拼接失败",
+        )
+
+    # Step 3 & Step 4: 调色完成后叠加可选片头标题 + 可选透明 HUD 视频层
+    composite_video = video_assembled
+    title_cfg = opts.get("title_card") if isinstance(opts.get("title_card"), dict) else {}
+    title_enabled = bool(title_cfg.get("enabled") and str(title_cfg.get("title", "")).strip())
+    title_png: Path | None = None
+    if title_enabled:
+        title_png = _render_title_card_png(
+            str(title_cfg.get("title", "")).strip(),
+            str(title_cfg.get("subtitle", "")).strip(),
+            out_w,
+            out_h,
+            seg_dir / "title_card.png",
+            raw_dirs=raw_dirs,
+        )
+
+    hud_mov: Path | None = None
+    if use_hud:
+        emit_progress(progress_cb, 66, "渲染 SAFA 极简透明 HUD 叠层（调色后叠加）...")
+        tl_samples = _build_timeline_hud_samples(
+            normalized_shots, total_dur, telemetry_points, clip_lookup, float(hud_offset_sec or 0.0), hud_fps=4
+        )
+        hud_mov = ep_dir / "02_work" / "hud_overlay" / f"hud_{stem_tag}.mov"
+        render_hud_overlay_video(
+            episode_name=episode_name,
+            telemetry_points=telemetry_points,
+            timeline_samples=tl_samples,
+            width=out_w,
+            height=out_h,
+            fps=fps,
+            out_mov=hud_mov,
+            hud_config=load_hud_config(),
+        )
+
+    # Step 5: 混音（环境音 + BGM + 分段 Ducking + 两遍 EBU R128 loudnorm）
+    emit_progress(progress_cb, 78, "执行环境音/BGM 混音与两遍 EBU R128 响度归一...")
+
+    bgm_meta = shotlist.get("bgm") or {}
+    bgm_file_path: Path | None = None
+    if bgm_meta.get("file"):
+        cand = Path(str(bgm_meta["file"]))
+        if cand.is_file():
+            bgm_file_path = cand
+        elif (BGM_DIR / cand.name).is_file():
+            bgm_file_path = BGM_DIR / cand.name
+
+    mix_raw_wav = seg_dir / "mix_raw.wav"
+    if bgm_file_path and bgm_file_path.is_file():
+        bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
+        bgm_base_db = float(audio_master.get("bgm_base_db", -2.5))
+        fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
+        fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
+        vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, bgm_base_db)
+
+        bgm_fc = (
+            f"[1:a]atrim=start={bgm_start:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"volume='{vol_expr}':eval=frame,"
+            f"afade=t=in:st=0:d={fade_in_s:.3f},"
+            f"afade=t=out:st={max(0.0, total_dur - fade_out_s):.3f}:d={fade_out_s:.3f}[bgm];"
+            f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[amb];"
+            f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"atrim=0:{total_dur:.4f}[mix]"
+        )
+        _run_ffmpeg(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(ambient_wav),
+                "-i",
+                str(bgm_file_path),
+                "-filter_complex",
+                bgm_fc,
+                "-map",
+                "[mix]",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(mix_raw_wav),
+            ],
+            "BGM 与环境音混音失败",
+        )
+    else:
+        mix_raw_wav = ambient_wav
+
+    mix_norm_m4a = seg_dir / "mix_norm.m4a"
+    loudnorm_measured = _two_pass_loudnorm(
+        mix_raw_wav,
+        mix_norm_m4a,
+        target_lufs=float(audio_master.get("target_lufs", -14.0)),
+        target_tp=float(audio_master.get("target_tp", -1.0)),
+        target_lra=float(audio_master.get("target_lra", 7.0)),
+        raw_dirs=raw_dirs,
+    )
+
+    # Step 6: 最终合成与高码率封装（先调色视频 -> 叠加标题 -> 叠加 HUD -> 合并归一音轨）
+    emit_progress(progress_cb, 90, f"封装输出 {out_mp4.name}...")
+
+    final_inputs: list[str] = ["-i", str(composite_video)]
+    overlay_fc: list[str] = []
+    cur_v = "0:v"
+    next_in_idx = 1
+
+    if title_png and title_png.is_file():
+        final_inputs.extend(["-loop", "1", "-t", f"{total_dur:.4f}", "-i", str(title_png)])
+        t_idx = next_in_idx
+        next_in_idx += 1
+        overlay_fc.append(
+            f"[{t_idx}:v]format=rgba,fade=t=in:st=0.6:d=0.5:alpha=1,fade=t=out:st=3.1:d=0.5:alpha=1[title_ov]"
+        )
+        overlay_fc.append(f"[{cur_v}][title_ov]overlay=shortest=1:format=auto[v_titled]")
+        cur_v = "v_titled"
+
+    if hud_mov and hud_mov.is_file():
+        final_inputs.extend(["-i", str(hud_mov)])
+        h_idx = next_in_idx
+        next_in_idx += 1
+        overlay_fc.append(f"[{cur_v}][{h_idx}:v]overlay=shortest=1:format=auto[v_hud]")
+        cur_v = "v_hud"
+
+    final_inputs.extend(["-i", str(mix_norm_m4a)])
+    a_idx = next_in_idx
+
+    final_enc_args = (
+        ["-c:v", vcodec, "-b:v", target_bitrate, "-profile:v", "high"]
+        if use_vt
+        else ["-c:v", "libx264", "-preset", "medium", "-b:v", target_bitrate, "-profile:v", "high"]
+    )
+
+    mux_cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        *final_inputs,
+    ]
+    if overlay_fc:
+        mux_cmd.extend(["-filter_complex", ";".join(overlay_fc), "-map", f"[{cur_v}]"])
+    else:
+        mux_cmd.extend(["-map", "0:v:0"])
+
+    mux_cmd.extend(
+        [
+            "-map",
+            f"{a_idx}:a:0",
+            *final_enc_args,
+            "-pix_fmt",
+            "yuv420p",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-colorspace",
+            "bt709",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            "-shortest",
+            str(out_mp4),
+        ]
+    )
+    assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+    _run_ffmpeg(mux_cmd, f"最终封装 {out_mp4.name} 失败")
+
+    size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
+
+    # 更新状态与制作日志（区分技术导出完成 vs 用户验收）
+    if mode == "preview":
+        gates = state.setdefault("gates", {})
+        g2 = gates.setdefault("gate_2_preview", {"status": "not_started", "updated_at": None, "comment": "", "version": ""})
+        g2["version"] = out_mp4.name
+        if g2.get("status") != "approved":
+            g2["status"] = "pending_review"
+            g2["updated_at"] = now_iso()
+    else:
+        state["final_status"] = "pending_user_acceptance"
+        state["latest_final"] = out_mp4.name
+    save_episode_state(episode_name, state)
+
+    log_heading = f"Phase {'4' if mode == 'preview' else '5'}：渲染输出 `{out_mp4.name}`"
+    log_body = (
+        f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`）\n"
+        f"- **画幅规格**：`{out_w}x{out_h}` @ `{fps}fps`，`{vcodec}` `{target_bitrate}`，`bt709`，`+faststart`\n"
+        f"- **镜头与时长**：`{len(normalized_shots)}` 镜全 `1.0x` 原速（零假 ND），总时长 `{total_dur:.2f}s`\n"
+        f"- **调色与 HUD**：日光预设 `{default_daylight}` / 落日预设 `{default_golden}`；"
+        f"HUD `{'已叠加（调色后，offset=' + str(hud_offset_sec) + 's）' if use_hud else '关闭'}`\n"
+        f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`，已线性归一至 `-14.0 LUFS`\n"
+        f"- **当前验收状态**：`{'待技术 QA 与用户闸门 2 审片' if mode == 'preview' else '待技术 QA 与用户终版验收'}`"
+    )
+    append_production_log(episode_name, log_heading, log_body)
+
+    emit_progress(progress_cb, 100, f"{out_mp4.name} 渲染完成")
+
+    return {
+        "filename": out_mp4.name,
+        "export_filename": out_mp4.name,
+        "abs_path": str(out_mp4.resolve()),
+        "rel_path": safe_rel_path(out_mp4),
+        "mode": mode,
+        "width": out_w,
+        "height": out_h,
+        "fps": fps,
+        "duration_sec": total_dur,
+        "size_mb": size_mb,
+        "encoder": vcodec,
+        "bitrate": target_bitrate,
+        "color_preset": default_daylight,
+        "golden_preset": default_golden,
+        "use_hud": use_hud,
+        "hud_offset_sec": hud_offset_sec,
+        "loudnorm_measured": loudnorm_measured,
+        "bgm": bgm_meta,
+    }

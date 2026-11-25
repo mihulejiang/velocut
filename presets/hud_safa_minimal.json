@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "name": "SAFA Minimal Telemetry HUD",
+  "style": "SAFA Brian 极简电影风：无边框透明排版、高可读阴影、底部安全区、公制单位",
+  "renderer_preference": ["builtin_pil", "gopro_overlay"],
+  "units": {
+    "speed": "km/h",
+    "altitude": "m",
+    "distance": "km",
+    "grade": "%",
+    "heart_rate": "bpm",
+    "power": "W",
+    "cadence": "rpm"
+  },
+  "layout": {
+    "safe_margin_x_ratio": 0.038,
+    "safe_margin_bottom_ratio": 0.048,
+    "bottom_scrim_height_ratio": 0.16,
+    "bottom_scrim_max_alpha": 105,
+    "speed_font_size_ratio": 0.068,
+    "metric_value_size_ratio": 0.025,
+    "metric_label_size_ratio": 0.013,
+    "map_size_ratio": 0.135,
+    "accent_color": [249, 115, 22, 245],
+    "text_primary": [255, 255, 255, 245],
+    "text_secondary": [210, 218, 228, 195],
+    "track_color": [255, 255, 255, 130],
+    "track_done_color": [249, 115, 22, 235]
+  },
+  "fields": {
+    "speed": true,
+    "grade": true,
+    "elevation": true,
+    "distance": true,
+    "route_map": true,
+    "heart_rate": "auto",
+    "power": "auto",
+    "cadence": "auto"
+  },
+  "fonts": {
+    "primary": "/System/Library/Fonts/Avenir Next Condensed.ttc",
+    "fallback": "/System/Library/Fonts/HelveticaNeue.ttc",
+    "mono": "/System/Library/Fonts/SFNSMono.ttf",
+    "cjk": "/System/Library/Fonts/STHeiti Medium.ttc"
+  },
+  "sync_policy": {
+    "require_min_events": 2,
+    "default_smooth_window_sec": 1.2,
+    "note": "全片叠层前必须通过 >=2 个视觉物理事件点（起步加速/刹停归零等）核实 offset_sec。"
+  }
+}
