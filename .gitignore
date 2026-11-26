@@ -32,6 +32,10 @@ episodes/*/03_export/covers/*.png
 episodes/*/01_analysis/contact_sheets/*.jpg
 episodes/*/01_analysis/nd_check/*.jpg
 episodes/*/01_analysis/telemetry_points.json
+episodes/*/01_analysis/subtitles_timeline.srt
+episodes/*/01_analysis/shotlist_backup_*.json
+episodes/*/01_analysis/voiceover_analysis.json
+episodes/*/01_analysis/multicam_sync.json
 
 # Runtime logs
 *.log

@@ -191,6 +191,7 @@ export interface EpisodeDetail {
   raw_dir?: string;
   telemetry_file?: string | null;
   use_hud?: boolean;
+  custom_hud_mov?: string | null;
   style_note?: string;
   gates: {
     gate_1_shotlist: GateRecord;
@@ -201,7 +202,10 @@ export interface EpisodeDetail {
     episode_config?: Record<string, any>;
     clips?: Array<Record<string, any>>;
   } | null;
-  activity_summary?: Record<string, any> | null;
+  activity_summary?: ({
+    per_clip_map?: Record<string, any>;
+    per_clip?: Array<Record<string, any>> | Record<string, any>;
+  } & Record<string, any>) | null;
   telemetry_summary?: Record<string, any> | null;
   hud_sync?: Record<string, any> | null;
   voiceover_analysis?: Record<string, any> | null;

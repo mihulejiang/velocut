@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.signal import butter, sosfiltfilt
 
+from pipeline import config as _config
 from pipeline.config import (
     FFMPEG_BIN,
     VENV_DIR,
@@ -196,6 +197,98 @@ def write_srt_file(cues: list[dict[str, Any]], out_srt: Path, raw_dirs: list[Pat
     return out_srt
 
 
+def build_timeline_srt(
+    episode_name: str,
+    shotlist: dict[str, Any],
+    intro_offset_sec: float = 0.0,
+) -> Path | None:
+    """将各源片的 whisper_cues 按分镜裁剪窗精确映射至渲染成片时间轴，输出 01_analysis/subtitles_timeline.srt。"""
+    ep_dir = get_episode_dir(episode_name)
+    vo_data = load_json(ep_dir / "01_analysis" / "voiceover_analysis.json", default=None)
+    if not isinstance(vo_data, dict):
+        return None
+    per_clip = vo_data.get("per_clip")
+    if not isinstance(per_clip, dict) or not per_clip:
+        return None
+
+    by_filename: dict[str, dict[str, Any]] = {}
+    for cid_key, entry in per_clip.items():
+        if isinstance(entry, dict) and entry.get("filename"):
+            by_filename[str(entry["filename"])] = entry
+
+    shots = shotlist.get("shots", []) if isinstance(shotlist, dict) else []
+    if not shots:
+        return None
+
+    mapped_cues: list[dict[str, Any]] = []
+    cursor = 0.0
+    intro_off = float(intro_offset_sec or 0.0)
+
+    for shot in shots:
+        if not isinstance(shot, dict):
+            continue
+        cid = str(shot.get("clip_id", "") or "")
+        fname = str(shot.get("filename", "") or "")
+        start_sec = float(shot.get("start_sec", 0.0) or 0.0)
+        end_raw = shot.get("end_sec")
+        out_dur_raw = shot.get("out_dur_sec")
+        if out_dur_raw is not None:
+            shot_dur = max(0.0, float(out_dur_raw))
+            end_sec = start_sec + shot_dur
+        elif end_raw is not None:
+            end_sec = float(end_raw)
+            shot_dur = max(0.0, end_sec - start_sec)
+        else:
+            shot_dur = 0.0
+            end_sec = start_sec
+
+        if shot.get("timeline_in_sec") is not None:
+            timeline_in = float(shot["timeline_in_sec"])
+        else:
+            timeline_in = cursor
+        cursor = timeline_in + shot_dur
+
+        if shot_dur <= 0.05:
+            continue
+
+        clip_vo = per_clip.get(cid) or by_filename.get(fname)
+        if not isinstance(clip_vo, dict):
+            continue
+        cues = clip_vo.get("whisper_cues") or []
+        if not isinstance(cues, list) or not cues:
+            continue
+
+        for cue in cues:
+            if not isinstance(cue, dict):
+                continue
+            txt = str(cue.get("text", "")).strip()
+            if not txt:
+                continue
+            cue_st = float(cue.get("start_sec", 0.0) or 0.0)
+            cue_en = float(cue.get("end_sec", 0.0) or 0.0)
+            if cue_en <= start_sec or cue_st >= end_sec:
+                continue
+            tl_st = intro_off + timeline_in + max(0.0, cue_st - start_sec)
+            tl_en = intro_off + timeline_in + min(shot_dur, cue_en - start_sec)
+            if tl_en - tl_st >= 0.08:
+                mapped_cues.append(
+                    {
+                        "start_sec": round(tl_st, 3),
+                        "end_sec": round(tl_en, 3),
+                        "text": txt,
+                    }
+                )
+
+    if not mapped_cues:
+        return None
+
+    mapped_cues.sort(key=lambda c: (float(c["start_sec"]), float(c["end_sec"])))
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+    out_srt = ep_dir / "01_analysis" / "subtitles_timeline.srt"
+    return write_srt_file(mapped_cues, out_srt, raw_dirs=raw_dirs)
+
+
 def analyze_episode_voiceover(
     episode_name: str,
     run_whisper: bool = False,
@@ -353,13 +446,32 @@ def render_srt_overlay_video(
     fps: int,
     out_mov: Path,
     raw_dirs: list[Path] | None = None,
+    intro_offset_sec: float = 0.0,
+    episode_name: str | None = None,
 ) -> Path | None:
     """零 libass 依赖：将 .srt 渲染为带 Alpha 通道的极简电影字幕叠层视频（4Hz PIL -> qtrle/png）。"""
     cues = parse_srt_file(srt_path)
     if not cues:
         return None
+    shift = float(intro_offset_sec or 0.0)
+    if abs(shift) > 1e-6:
+        cues = [
+            {
+                **c,
+                "start_sec": max(0.0, float(c["start_sec"]) + shift),
+                "end_sec": max(0.0, float(c["end_sec"]) + shift),
+            }
+            for c in cues
+            if float(c["end_sec"]) + shift > 0.0
+        ]
+        if not cues:
+            return None
     assert_not_raw_write(out_mov, raw_dirs=raw_dirs)
     out_mov.parent.mkdir(parents=True, exist_ok=True)
+
+    is_cancel_fn = getattr(_config, "is_cancelled", None)
+    reg_fn = getattr(_config, "register_subprocess", None)
+    unreg_fn = getattr(_config, "unregister_subprocess", None)
 
     sub_fps = 4
     n_steps = max(1, int(math.ceil(max(0.5, total_dur) * sub_fps)))
@@ -370,6 +482,8 @@ def render_srt_overlay_video(
         cue_cache[idx] = _render_subtitle_cue_bytes(c["text"], width, height, font)
 
     def _pipe(codec_args: list[str]) -> tuple[int, str]:
+        if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            raise RuntimeError("任务已被用户中止")
         cmd = [
             FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -379,9 +493,17 @@ def render_srt_overlay_video(
             str(out_mov),
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if episode_name and callable(reg_fn):
+            reg_fn(episode_name, proc)
         assert proc.stdin is not None
         try:
             for step in range(n_steps):
+                if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    raise RuntimeError("任务已被用户中止")
                 t = step / float(sub_fps)
                 hit_idx = -1
                 for idx, c in enumerate(cues):
@@ -396,7 +518,11 @@ def render_srt_overlay_video(
                 except OSError:
                     pass
                 proc.stdin = None
+            if episode_name and callable(unreg_fn):
+                unreg_fn(episode_name, proc)
         _, err_b = proc.communicate()
+        if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            raise RuntimeError("任务已被用户中止")
         return proc.returncode, err_b.decode("utf-8", errors="ignore")
 
     rc, err = _pipe(["-c:v", "qtrle", "-pix_fmt", "argb"])

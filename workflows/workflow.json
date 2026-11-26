@@ -1,7 +1,7 @@
 {
   "name": "cycling-vlog-multi-agent",
-  "version": "1.0.0",
-  "description": "Insta360 GO Ultra 横屏骑行 Vlog 多智能体端到端剪辑工作流（SAFA 风格 HDR + 极简 HUD + 双审批闸门）",
+  "version": "2.0.0",
+  "description": "VeloCut v2 Insta360 GO Ultra 骑行 Vlog 多智能体端到端剪辑工作流（6 大骑行模式 + 5 套内置 HUD / 外部透明 HUD .mov + 增量分段缓存 + 9:16 竖屏派生 + 双审批闸门）",
   "entry": "cycling_vlog_workflow.py",
   "args": {
     "type": "object",
@@ -19,21 +19,62 @@
         "type": "string",
         "description": "可选：.fit 或 .gpx 骑行码表轨迹文件路径"
       },
+      "video_mode": {
+        "type": "string",
+        "enum": [
+          "safa_cinema",
+          "kom_descent",
+          "voiceover_guide",
+          "vertical_sprint",
+          "group_multicam",
+          "touring_story"
+        ],
+        "default": "safa_cinema",
+        "description": "6 大骑行视频模式预设（presets/video_modes.json）"
+      },
       "use_hud": {
         "type": "boolean",
         "default": false,
-        "description": "是否叠加 SAFA 极简骑行 HUD 仪表盘"
+        "description": "是否叠加骑行 HUD 仪表盘（开启前必须完成 >=2 个视觉事件点时间同步核验，除非导入已对齐的外部透明 HUD .mov）"
+      },
+      "hud_style": {
+        "type": "string",
+        "enum": [
+          "safa_minimal",
+          "velon_peloton",
+          "norcal_crit",
+          "alpine_arc",
+          "vertical_pill"
+        ],
+        "default": "safa_minimal",
+        "description": "5 套内置电影/赛事级 HUD 皮肤样式"
+      },
+      "custom_hud_mov": {
+        "type": "string",
+        "default": "",
+        "description": "可选：外部预渲染带 Alpha 通道透明 HUD 视频路径（.mov），调色后直接叠加"
+      },
+      "vertical_layout": {
+        "type": "string",
+        "enum": ["cinema_blur", "crop_fill"],
+        "default": "cinema_blur",
+        "description": "9:16 竖屏派生构图版式：cinema_blur（居中 16:9 + 上下柔焦衬底）或 crop_fill（满屏中心竖裁）"
       },
       "stage": {
         "type": "string",
-        "enum": ["stage1_analyze_and_draft", "stage2_preview_and_qa", "stage3_final_and_publish"],
+        "enum": [
+          "stage1_analyze_and_draft",
+          "stage2_preview_and_qa",
+          "stage3_final_and_publish",
+          "vertical_highlight"
+        ],
         "default": "stage1_analyze_and_draft",
-        "description": "分阶段执行以严格遵守闸门 1（分镜审批）与闸门 2（预览验收）"
+        "description": "分阶段执行以严格遵守闸门 1（分镜审批）、闸门 2（预览验收）与 9:16 竖屏高光派生"
       },
       "target_duration_sec": {
         "type": "number",
         "default": 90,
-        "description": "目标成片时长（秒），默认 90s 紧凑高光节奏"
+        "description": "目标成片时长（秒），默认 90s（各模式与竖屏派生可按需覆盖）"
       },
       "bgm_filename": {
         "type": "string",
@@ -42,7 +83,32 @@
       "color_preset": {
         "type": "string",
         "default": "safa_hdr_daylight",
-        "description": "HDR 调色主预设（Presets/color_grades.json）"
+        "description": "HDR 调色主预设（presets/color_grades.json）"
+      },
+      "disable_bgm": {
+        "type": "boolean",
+        "default": false,
+        "description": "是否禁用 BGM，保留纯环境原声（适合山路放坡/棘轮沉浸原声剪辑）"
+      },
+      "enable_route_intro": {
+        "type": "boolean",
+        "default": false,
+        "description": "是否开启 4s 动态 GPS 轨迹生长开场动画（touring_story 模式默认开启）"
+      },
+      "enable_summary_outro": {
+        "type": "boolean",
+        "default": false,
+        "description": "是否开启 3.2s 片尾骑行数据总结账单卡（touring_story / voiceover_guide 模式默认开启）"
+      },
+      "burn_subtitles": {
+        "type": "boolean",
+        "default": false,
+        "description": "是否将时间线对齐的 SRT 字幕以透明电影样式压制到成片（voiceover_guide 模式默认开启）"
+      },
+      "lock_climax_to_drop": {
+        "type": "boolean",
+        "default": true,
+        "description": "是否将高潮动作镜头的入点精确对齐锁定至 BGM 主 Drop 第一拍"
       }
     }
   }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -426,8 +427,13 @@ def _score_climax_shot(shot: dict[str, Any], idx: int, total_shots: int) -> floa
     return score
 
 
-def _quantize_pass(shots: list[dict[str, Any]], fps: int, grid: float) -> tuple[float, int]:
-    """将镜头序列按整帧量化到强拍网格，就地更新 timeline_in/out/n_frames/nearest_beat_err_ms。"""
+def _quantize_pass(
+    shots: list[dict[str, Any]],
+    fps: int,
+    grid: float,
+    clip_max_dur: dict[str, float] | None = None,
+) -> tuple[float, int]:
+    """将镜头序列按整帧量化到强拍网格，就地更新 timeline_in/out/n_frames/nearest_beat_err_ms，并防超原片 EOF。"""
     prev_out = 0.0
     total_frames = 0
     for idx, shot in enumerate(shots):
@@ -470,6 +476,36 @@ def _quantize_pass(shots: list[dict[str, Any]], fps: int, grid: float) -> tuple[
             timeline_out = timeline_in + out_dur_sec
             nearest_grid = round(timeline_out / grid) * grid
             err_ms = (timeline_out - nearest_grid) * 1000.0
+
+        # 防止量化后出点超出源片 EOF：优先沿强拍网格向下回退，确保永不超界
+        if clip_max_dur:
+            max_clip_d = clip_max_dur.get(str(shot.get("filename", "")))
+            if max_clip_d and max_clip_d > 0 and (start_sec + out_dur_sec > max_clip_d - 0.05):
+                max_frames = max(fps, int(math.floor((max_clip_d - 0.05 - start_sec) * fps)))
+                clamped_nf: int | None = None
+                step_idx = int(math.floor((timeline_in + max_frames / float(fps)) / grid))
+                while step_idx >= 1:
+                    cand_target = step_idx * grid
+                    raw_cand_nf = int(round((cand_target - timeline_in) * fps))
+                    if raw_cand_nf < fps:
+                        break
+                    cand_choices = [
+                        f for f in (raw_cand_nf - 1, raw_cand_nf, raw_cand_nf + 1) if fps <= f <= max_frames
+                    ]
+                    if cand_choices:
+                        best_cand = min(
+                            cand_choices,
+                            key=lambda f: abs((timeline_in + f / float(fps)) - cand_target),
+                        )
+                        if start_sec + best_cand / float(fps) <= max_clip_d - 0.05 + 1e-6:
+                            clamped_nf = best_cand
+                            break
+                    step_idx -= 1
+                n_frames = clamped_nf if clamped_nf is not None else max_frames
+                out_dur_sec = n_frames / float(fps)
+                timeline_out = timeline_in + out_dur_sec
+                nearest_grid = round(timeline_out / grid) * grid
+                err_ms = (timeline_out - nearest_grid) * 1000.0
 
         shot["start_sec"] = round(start_sec, 3)
         shot["end_sec"] = round(start_sec + out_dur_sec, 3)
@@ -531,16 +567,16 @@ def align_shotlist_to_beats(
             bgm_meta["bpm"] = float(beats["bpm"])
         bgm_meta["strong_beat_interval_sec"] = round(grid, 4)
 
-    shots = aligned.get("shots", []) or []
-    total_sec, total_frames = _quantize_pass(shots, fps, grid)
-
-    # 源片可用时长边界表（防止微调前序镜头时超过原片结尾）
+    # 源片可用时长边界表（防止量化或微调前序镜头时超过原片结尾）
     clip_max_dur: dict[str, float] = {}
     if isinstance(media_inventory, dict):
         for c in media_inventory.get("clips", []):
             d_val = float(c.get("duration_sec", 0.0) or 0.0)
             if d_val > 0:
                 clip_max_dur[str(c.get("filename", ""))] = d_val
+
+    shots = aligned.get("shots", []) or []
+    total_sec, total_frames = _quantize_pass(shots, fps, grid, clip_max_dur=clip_max_dur)
 
     drop_lock_report: dict[str, Any] = {
         "enabled": bool(lock_climax_to_drop),
@@ -639,7 +675,7 @@ def align_shotlist_to_beats(
                     if used != 0:
                         adjusted.append({"shot_id": shots[j].get("shot_id"), "delta_beats": used, "delta_sec": round(used * grid, 2)})
 
-                total_sec, total_frames = _quantize_pass(shots, fps, grid)
+                total_sec, total_frames = _quantize_pass(shots, fps, grid, clip_max_dur=clip_max_dur)
                 new_in = float(shots[target_idx]["timeline_in_sec"])
                 err_to_drop_ms = round((new_in - target_drop["tl_sec"]) * 1000.0, 1)
                 # 标记命中的高潮镜

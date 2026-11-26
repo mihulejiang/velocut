@@ -204,7 +204,7 @@ def run_video_qa(
     if not lufs_ok:
         warnings.append(f"综合响度超出推荐范围：{integrated_lufs} LUFS（目标 -14.0 ± 2.0 LUFS）")
 
-    tp_ok = true_peak_dbfs is not None and true_peak_dbfs <= -0.9
+    tp_ok = true_peak_dbfs is not None and true_peak_dbfs <= -1.0
     if not tp_ok:
         warnings.append(f"真峰值偏高：{true_peak_dbfs} dBFS（目标 <= -1.0 dBTP）")
 
@@ -461,6 +461,40 @@ def generate_publish_kit(
     return kit_data
 
 
+def _probe_audio_sample_rate(audio_path: Path, default: int = 48000) -> int:
+    """使用 ffprobe 检测音频流实际采样率，失败时回退至 default。"""
+    if not audio_path.is_file():
+        return default
+    try:
+        proc = subprocess.run(
+            [
+                FFPROBE_BIN,
+                "-v",
+                "quiet",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(audio_path),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        if proc.returncode == 0 and lines:
+            sr = int(float(lines[0]))
+            if sr > 0:
+                return sr
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return default
+
+
 def export_fcpxml(
     episode_name: str,
     shotlist: dict[str, Any] | None = None,
@@ -512,11 +546,13 @@ def export_fcpxml(
     bgm_asset: dict[str, Any] | None = None
     if bgm_meta.get("file"):
         bgm_p = Path(str(bgm_meta["file"]))
+        bgm_sr = _probe_audio_sample_rate(bgm_p, default=48000)
         bgm_asset = {
             "id": f"r{asset_id_counter}",
             "name": str(bgm_meta.get("track") or bgm_p.name),
             "src": "file://" + quote(str(bgm_p.resolve())),
             "dur_frames": max(fps * 120, int(round(float(shotlist.get("actual_total_sec", 120.0)) * fps))),
+            "audio_rate": bgm_sr,
         }
         asset_id_counter += 1
 
@@ -583,9 +619,28 @@ def export_fcpxml(
     if bgm_asset is not None:
         res_lines.append(
             f'    <asset id="{bgm_asset["id"]}" name="{xml_escape(bgm_asset["name"])}" start="0s" '
-            f'duration="{bgm_asset["dur_frames"]}/{fps}s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="44100">'
+            f'duration="{bgm_asset["dur_frames"]}/{fps}s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="{bgm_asset["audio_rate"]}">'
             f'<media-rep kind="original-media" src="{xml_escape(bgm_asset["src"])}"/></asset>'
         )
+
+    companion_notes: list[str] = []
+    analysis_dir = ep_dir / "01_analysis"
+    for srt_name in ("subtitles_timeline.srt", "subtitles.srt"):
+        srt_p = analysis_dir / srt_name
+        if srt_p.is_file():
+            companion_notes.append(f"Subtitle: {safe_rel_path(srt_p)}")
+    route_intro_dir = ep_dir / "02_work" / "route_intro"
+    if route_intro_dir.is_dir():
+        for ri_cand in sorted(route_intro_dir.glob("*.mp4")):
+            if not ri_cand.name.startswith("."):
+                companion_notes.append(f"Intro/Outro: {safe_rel_path(ri_cand)}")
+    seq_note_lines = (
+        [
+            f"          <note>{xml_escape('Companion assets (subtitles / intro / outro — import alongside timeline): ' + ' | '.join(companion_notes))}</note>"
+        ]
+        if companion_notes
+        else []
+    )
 
     xml_content = "\n".join(
         [
@@ -599,6 +654,7 @@ def export_fcpxml(
             f'    <event name="{xml_escape(episode_name)}">',
             f'      <project name="{xml_escape(episode_name)}_Timeline">',
             f'        <sequence format="r1" duration="{total_frames}/{fps}s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">',
+            *seq_note_lines,
             "          <spine>",
             *spine_lines,
             "          </spine>",

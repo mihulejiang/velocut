@@ -50,6 +50,7 @@ export function TimelineStudio({
   const [selectedShotIdx, setSelectedShotIdx] = useState<number>(0);
   const [gateComment, setGateComment] = useState('');
   const [genPubBusy, setGenPubBusy] = useState(false);
+  const [metaVertical, setMetaVertical] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -59,6 +60,10 @@ export function TimelineStudio({
   }, [exports, selectedFile]);
 
   const activeExport: ExportRecord | undefined = exports.find((e) => e.filename === selectedFile) || exports[exports.length - 1];
+
+  useEffect(() => {
+    setMetaVertical(false);
+  }, [activeExport?.rel_path]);
   const shots: ShotItem[] = episode?.shotlist?.shots || [];
 
   const computedShots = useMemo(() => {
@@ -113,12 +118,18 @@ export function TimelineStudio({
   const currentShot = computedShots.find((s) => curTime >= s._in && curTime < s._out) || computedShots[selectedShotIdx];
   const qa = activeExport?.qa_report;
   const qaFrames = activeExport?.qa_frames || qa?.qa_frames || [];
+  const isVertical = Boolean(
+    activeExport?.kind === 'vertical' ||
+      activeExport?.filename?.startsWith('vertical-') ||
+      (qa?.video?.height && qa?.video?.width && qa.video.height > qa.video.width) ||
+      metaVertical
+  );
 
   const publishText = useMemo(() => {
     const kit = episode?.publish_kit;
     if (!kit) return '';
     if (kit.copy_text || kit.markdown) return kit.copy_text || kit.markdown;
-    const lines = [`【${episode?.name}】SAFA 风格骑行 Vlog`, ''];
+    const lines = [`【${episode?.name}】VeloCut · ${episode?.video_mode_meta?.name || '骑行 Vlog'}`, ''];
     if (Array.isArray(kit.chapters)) {
       lines.push('章节时间戳：');
       for (const c of kit.chapters) lines.push(`${c.timestamp} ${c.title}`);
@@ -168,7 +179,7 @@ export function TimelineStudio({
               <a
                 href={mediaUrl(activeExport.rel_path)}
                 download={activeExport.filename}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-zinc-300 hover:bg-white/10 transition"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-zinc-300 hover:bg-white/10 transition whitespace-nowrap"
               >
                 <Download className="size-3.5" />
                 下载成片
@@ -176,7 +187,7 @@ export function TimelineStudio({
             )}
           </div>
 
-          {/* 16:9 Monitor Viewport */}
+          {/* Cinema Monitor Viewport (16:9 / 9:16 Adaptive) */}
           <div className="relative flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-white/[0.08] bg-black overflow-hidden shadow-2xl">
             {activeExport ? (
               <video
@@ -184,16 +195,20 @@ export function TimelineStudio({
                 key={activeExport.rel_path}
                 src={mediaUrl(activeExport.rel_path)}
                 controls
-                width={1280}
-                height={720}
+                width={isVertical ? 720 : 1280}
+                height={isVertical ? 1280 : 720}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 onTimeUpdate={(e) => setCurTime((e.target as HTMLVideoElement).currentTime)}
                 onLoadedMetadata={(e) => {
-                  const d = (e.target as HTMLVideoElement).duration;
-                  if (Number.isFinite(d) && d > 0) setDuration(d);
+                  const vid = e.target as HTMLVideoElement;
+                  if (Number.isFinite(vid.duration) && vid.duration > 0) setDuration(vid.duration);
+                  if (vid.videoHeight > vid.videoWidth) setMetaVertical(true);
                 }}
-                className="max-h-full max-w-full aspect-video object-contain"
+                className={cn(
+                  'object-contain',
+                  isVertical ? 'aspect-[9/16] max-h-full w-auto' : 'max-h-full max-w-full aspect-video'
+                )}
               />
             ) : (
               <div className="text-sm text-zinc-500">当前期次尚未导出成片，请在画布中执行 Stage 2 预览渲染</div>
@@ -487,7 +502,7 @@ export function TimelineStudio({
           {[0, 0.2, 0.4, 0.6, 0.8, 1].map((p) => (
             <span
               key={p}
-              style={{ left: `${p * 96 + 1}%` }}
+              style={p === 1 ? { right: '6px' } : { left: `${p * 96 + 1}%` }}
               className="absolute top-0.5 tabular-nums text-[10px] text-[var(--text-muted)]"
             >
               {fmtTime(p * totalTimeline)}

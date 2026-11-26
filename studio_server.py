@@ -130,6 +130,128 @@ def _resolve_safe_path(base_dir: Path, rel_parts: str) -> Optional[Path]:
     return candidate
 
 
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+_ALLOWED_MEDIA_PREFIXES = ("episodes/", "assets/bgm/", "presets/")
+_ALLOWED_MEDIA_EXTENSIONS = frozenset(
+    {
+        ".mp4",
+        ".mov",
+        ".webm",
+        ".mp3",
+        ".wav",
+        ".m4a",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+        ".svg",
+        ".fcpxml",
+        ".srt",
+        ".md",
+        ".json",
+        ".gpx",
+        ".fit",
+    }
+)
+_BLOCKED_MEDIA_FILENAMES = frozenset({"episode_state.json"})
+
+
+def _extract_host_name(host_value: str) -> Optional[str]:
+    raw = (host_value or "").strip()
+    if not raw or any(ch in raw for ch in ("/", "\\", "@", " ", "\t", "?", "#")):
+        return None
+    try:
+        parsed = urllib.parse.urlparse(f"http://{raw}")
+        return (parsed.hostname or "").lower() or None
+    except ValueError:
+        return None
+
+
+def _resolve_allowed_workspace_media(rel_parts: str) -> Optional[Path]:
+    """严格白名单校验 /media/workspace/ 静态媒体访问：限制前缀、禁止隐藏段与敏感文件、校验扩展名。"""
+    decoded = urllib.parse.unquote(rel_parts).lstrip("/")
+    if not decoded or "\x00" in decoded:
+        return None
+    raw_segments = [seg for seg in decoded.replace("\\", "/").split("/") if seg]
+    if any(seg.startswith(".") for seg in raw_segments):
+        return None
+
+    candidate = _resolve_safe_path(WORKSPACE_ROOT, decoded)
+    if candidate is None:
+        return None
+
+    ws_root = WORKSPACE_ROOT.resolve()
+    try:
+        rel_path = candidate.relative_to(ws_root)
+    except ValueError:
+        return None
+
+    rel_posix = rel_path.as_posix()
+    if not rel_posix.startswith(_ALLOWED_MEDIA_PREFIXES):
+        return None
+    if any(part.startswith(".") for part in rel_path.parts):
+        return None
+    if candidate.name.lower() in _BLOCKED_MEDIA_FILENAMES:
+        return None
+    if candidate.suffix.lower() not in _ALLOWED_MEDIA_EXTENSIONS:
+        return None
+    return candidate
+
+
+def _validate_telemetry_file(path_val: Any) -> Optional[str]:
+    if path_val is None:
+        return None
+    cleaned = str(path_val).strip()
+    if not cleaned:
+        return None
+    if "\x00" in cleaned:
+        raise ValueError("telemetry_file 包含非法字符")
+    if Path(cleaned).suffix.lower() not in (".fit", ".gpx"):
+        raise ValueError(f"telemetry_file 必须以 .fit 或 .gpx 结尾：{cleaned}")
+    return cleaned
+
+
+def _validate_bg_frame_path(ep_name: str, path_val: Any) -> Optional[str]:
+    if path_val is None:
+        return None
+    cleaned = str(path_val).strip()
+    if not cleaned:
+        return None
+    if "\x00" in cleaned:
+        raise ValueError("bg_frame_path 包含非法字符")
+    raw_p = Path(cleaned)
+    cand = raw_p.resolve() if raw_p.is_absolute() else (WORKSPACE_ROOT / raw_p).resolve()
+    if cand.suffix.lower() not in (".jpg", ".jpeg", ".png"):
+        raise ValueError(f"bg_frame_path 必须为图片文件（.jpg/.jpeg/.png）：{cleaned}")
+
+    ep_state = episode_store.get_episode_state(ep_name)
+    allowed_roots = [WORKSPACE_ROOT.resolve()]
+    raw_dir_str = str(ep_state.get("raw_dir") or "").strip()
+    if raw_dir_str:
+        allowed_roots.append(Path(raw_dir_str).resolve())
+
+    for root in allowed_roots:
+        try:
+            cand.relative_to(root)
+            return str(cand)
+        except ValueError:
+            continue
+    raise ValueError("bg_frame_path 必须位于工作区或当前期次 raw_dir 内")
+
+
+def _validate_custom_hud_mov(path_val: Any) -> Optional[str]:
+    if path_val is None:
+        return None
+    cleaned = str(path_val).strip()
+    if not cleaned:
+        return ""
+    if "\x00" in cleaned:
+        raise ValueError("custom_hud_mov 包含非法字符")
+    if Path(cleaned).suffix.lower() not in (".mov", ".webm", ".mp4"):
+        raise ValueError(f"custom_hud_mov 必须为视频文件（.mov/.webm/.mp4）：{cleaned}")
+    return cleaned
+
+
 class StudioRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -137,6 +259,27 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         # 保持控制台简洁，仅记录关键错误或 API 请求
         if args and str(args[1]).startswith(("4", "5")):
             super().log_message(format, *args)
+
+    def _is_allowed_origin(self, check_origin: Optional[bool] = None) -> bool:
+        """校验本地 Host 并在写请求（POST/PUT）存在 Origin 时校验其主机名仍为 localhost，防 CSRF/DNS 重绑定。"""
+        host_name = _extract_host_name(self.headers.get("Host", ""))
+        if host_name not in _LOCAL_HOSTS:
+            return False
+        if check_origin is None:
+            check_origin = self.command in ("POST", "PUT", "DELETE", "PATCH")
+        if check_origin:
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                try:
+                    parsed_origin = urllib.parse.urlparse(origin)
+                except ValueError:
+                    return False
+                if parsed_origin.scheme not in ("http", "https"):
+                    return False
+                origin_host = (parsed_origin.hostname or "").lower()
+                if origin_host not in _LOCAL_HOSTS:
+                    return False
+        return True
 
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -245,6 +388,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             ORCHESTRATOR.bus.unsubscribe(q)
 
     def do_GET(self) -> None:
+        if not self._is_allowed_origin(check_origin=False):
+            self._send_json({"error": "Forbidden host"}, HTTPStatus.FORBIDDEN)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -279,7 +426,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/media/workspace/"):
                 rel = path[len("/media/workspace/") :]
-                target = _resolve_safe_path(WORKSPACE_ROOT, rel)
+                target = _resolve_allowed_workspace_media(rel)
                 if not target:
                     self._send_json({"error": "Forbidden path"}, HTTPStatus.FORBIDDEN)
                     return
@@ -397,6 +544,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_POST(self) -> None:
+        if not self._is_allowed_origin(check_origin=True):
+            self._send_json({"error": "Forbidden origin or host"}, HTTPStatus.FORBIDDEN)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -405,10 +556,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/episodes":
                 raw_use_hud = body.get("use_hud", None)
+                validated_tel = _validate_telemetry_file(body.get("telemetry_file"))
                 ep = episode_store.create_episode(
                     name=str(body.get("name", "")).strip(),
                     raw_dir=str(body.get("raw_dir", "")).strip(),
-                    telemetry_file=(str(body.get("telemetry_file", "")).strip() or None),
+                    telemetry_file=validated_tel,
                     use_hud=(bool(raw_use_hud) if raw_use_hud is not None else None),
                     style_note=str(body.get("style_note", "")).strip(),
                     video_mode=str(body.get("video_mode", "safa_cinema")).strip() or "safa_cinema",
@@ -420,8 +572,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 filename = str(body.get("filename", "")).strip()
                 if not filename:
                     raise ValueError("缺少 filename")
-                bgm_path = (config.BGM_DIR / filename).resolve()
-                if not bgm_path.exists():
+                bgm_path = _resolve_safe_path(config.BGM_DIR, filename)
+                if not bgm_path or not bgm_path.exists():
                     raise FileNotFoundError(f"BGM 不存在: {filename}")
                 ep_name = body.get("episode_name")
                 ep_dir = episode_store.get_episode_dir(ep_name) if ep_name else None
@@ -444,7 +596,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         bgm_filename = Path(sl.get("bgm", {}).get("file", "")).name
                     if not bgm_filename:
                         raise ValueError("请指定 BGM 曲目")
-                    bgm_path = config.BGM_DIR / bgm_filename
+                    bgm_path = _resolve_safe_path(config.BGM_DIR, bgm_filename)
+                    if not bgm_path:
+                        raise ValueError(f"非法 BGM 路径: {bgm_filename}")
                     ep_dir = episode_store.get_episode_dir(ep_name)
                     target_dur = float(body.get("target_duration_sec", sl.get("actual_total_sec") or 92.0))
                     lock_drop = bool(body.get("lock_climax_to_drop", True))
@@ -462,7 +616,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(
                         {
                             "ok": True,
-                            "shotlist": aligned,
+                            "shotlist": saved["shotlist"],
                             "beats": beats,
                             "drop_lock_report": aligned.get("drop_lock_report"),
                             "saved": saved,
@@ -471,10 +625,13 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/export/vertical":
+                    opts = dict(body or {})
+                    if opts.get("custom_hud_mov"):
+                        opts["custom_hud_mov"] = _validate_custom_hud_mov(opts["custom_hud_mov"])
                     res = ORCHESTRATOR.start_run(
                         ep_name,
                         mode="vertical",
-                        options=body or {},
+                        options=opts,
                     )
                     self._send_json(res, HTTPStatus.ACCEPTED)
                     return
@@ -494,10 +651,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/telemetry/analyze":
-                    tele_file = str(body.get("telemetry_file", "")).strip()
+                    tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     if not tele_file:
                         detail = episode_store.get_episode_detail(ep_name)
-                        tele_file = detail.get("telemetry_file") or str(config.PRESETS_DIR / "sample_telemetry.gpx")
+                        tele_file = _validate_telemetry_file(detail.get("telemetry_file")) or str(
+                            config.PRESETS_DIR / "sample_telemetry.gpx"
+                        )
                     summary = telemetry.analyze_episode_telemetry(ep_name, tele_file)
                     if isinstance(summary, dict):
                         st_s = summary.get("summary") or summary
@@ -518,9 +677,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/hud/preview":
-                    tele_file = body.get("telemetry_file")
+                    tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     sample_t = body.get("sample_t_sec")
-                    bg_frame = body.get("bg_frame_path")
+                    bg_frame = _validate_bg_frame_path(ep_name, body.get("bg_frame_path"))
                     hud_style = body.get("hud_style") or None
                     res = hud_renderer.render_hud_preview_png(
                         ep_name,
@@ -533,9 +692,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/hud/gallery":
-                    tele_file = body.get("telemetry_file")
+                    tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     sample_t = body.get("sample_t_sec")
-                    bg_frame = body.get("bg_frame_path")
+                    bg_frame = _validate_bg_frame_path(ep_name, body.get("bg_frame_path"))
                     res = hud_renderer.render_hud_theme_gallery(
                         ep_name,
                         telemetry_file=tele_file,
@@ -584,13 +743,24 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/agents/run":
+                    run_opts = dict(body.get("options") or {})
+                    if run_opts.get("telemetry_file"):
+                        run_opts["telemetry_file"] = _validate_telemetry_file(run_opts["telemetry_file"])
+                    if run_opts.get("custom_hud_mov"):
+                        run_opts["custom_hud_mov"] = _validate_custom_hud_mov(run_opts["custom_hud_mov"])
                     res = ORCHESTRATOR.start_run(
                         ep_name,
                         mode=str(body.get("mode", "auto_next_gate")),
                         agent_id=body.get("agent_id"),
-                        options=body.get("options") or {},
+                        options=run_opts,
                     )
                     self._send_json(res, HTTPStatus.ACCEPTED)
+                    return
+
+                if sub == "/agents/cancel":
+                    episode_store.get_episode_dir(ep_name)
+                    res = ORCHESTRATOR.cancel_run(ep_name)
+                    self._send_json({"ok": True, **(res if isinstance(res, dict) else {})})
                     return
 
                 if sub == "/publish-kit":
@@ -612,6 +782,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_json({"error": f"Unknown POST endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
         except FileNotFoundError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
@@ -622,6 +794,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_PUT(self) -> None:
+        if not self._is_allowed_origin(check_origin=True):
+            self._send_json({"error": "Forbidden origin or host"}, HTTPStatus.FORBIDDEN)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -648,8 +824,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if m_sl:
                 ep_name = urllib.parse.unquote(m_sl.group(1))
                 shotlist = body.get("shotlist", body)
-                saved = episode_store.save_shotlist(ep_name, shotlist)
-                self._send_json({"ok": True, "shotlist": shotlist, **saved})
+                reset_g1 = bool(body.get("reset_gate_1", False)) if isinstance(body, dict) else False
+                saved = episode_store.save_shotlist(ep_name, shotlist, reset_gate_1=reset_g1)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "shotlist_saved"})
+                self._send_json({"ok": True, **saved, "shotlist": saved["shotlist"]})
                 return
 
             m_mode = re.match(r"^/api/episodes/([^/]+)/mode$", path)
@@ -662,7 +840,36 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
                 return
 
+            m_settings = re.match(r"^/api/episodes/([^/]+)/settings$", path)
+            if m_settings:
+                ep_name = urllib.parse.unquote(m_settings.group(1))
+                kwargs: Dict[str, Any] = {}
+                if "use_hud" in body and body["use_hud"] is not None:
+                    kwargs["use_hud"] = bool(body["use_hud"])
+                if "telemetry_file" in body:
+                    raw_tel = body["telemetry_file"]
+                    if raw_tel is None or str(raw_tel).strip() == "":
+                        kwargs["telemetry_file"] = ""
+                    else:
+                        kwargs["telemetry_file"] = _validate_telemetry_file(raw_tel)
+                if "style_note" in body and body["style_note"] is not None:
+                    kwargs["style_note"] = str(body["style_note"])
+                if "custom_hud_mov" in body:
+                    raw_mov = body["custom_hud_mov"]
+                    if raw_mov is None or str(raw_mov).strip() == "":
+                        kwargs["custom_hud_mov"] = ""
+                    else:
+                        kwargs["custom_hud_mov"] = _validate_custom_hud_mov(raw_mov)
+                state = episode_store.update_episode_settings(ep_name, **kwargs)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "settings_updated"})
+                self._send_json({"ok": True, "state": state})
+                return
+
             self._send_json({"error": f"Unknown PUT endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+        except FileNotFoundError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         except Exception as exc:

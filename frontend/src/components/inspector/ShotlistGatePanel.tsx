@@ -1,0 +1,435 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, Plus, Save, ShieldCheck, Star, Trash2, Zap } from 'lucide-react';
+import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types';
+import { api, fmtTime } from '../../api';
+import { cn, StatusPill } from '../ui';
+
+const TRANSITIONS = [
+  ['beat_cut', '踩点硬切'],
+  ['dissolve_0.25s', '轻叠化 0.25s'],
+  ['fade_in_black_0.5s', '黑场淡入 0.5s'],
+];
+
+const AUDIO_GROUPS = [
+  ['wind', '高速破风'],
+  ['wind_sunset', '落日轻风'],
+  ['clean_233', '干净原声'],
+  ['clean_239', '呼吸凸显(-5dB)'],
+  ['finale_sunset', '收尾滑行'],
+  ['voiceover', '人声口播'],
+];
+
+export function ShotlistGatePanel({
+  episode,
+  bgmTracks,
+  onRefresh,
+  onToast,
+}: {
+  episode: EpisodeDetail;
+  bgmTracks: BgmTrack[];
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+}) {
+  const [draft, setDraft] = useState<ShotlistDoc | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [alignBgm, setAlignBgm] = useState('');
+  const [lockDrop, setLockDrop] = useState(true);
+  const [gate1Comment, setGate1Comment] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (episode.shotlist) {
+      setDraft(structuredClone(episode.shotlist));
+      setDirty(false);
+      const bound = episode.shotlist.bgm?.file?.split('/').pop() || '';
+      if (bound) setAlignBgm(bound);
+    } else {
+      setDraft(null);
+      setDirty(false);
+    }
+  }, [episode.name, episode.video_mode, episode.shotlist_filename, episode.shotlist?.shots?.length]);
+
+  const clips = episode.media_inventory?.clips || [];
+  const shots = draft?.shots || [];
+  const totalShotDur = shots.reduce((s, x) => s + Math.max(0, Number(x.end_sec) - Number(x.start_sec)), 0);
+  const hardCutRatio = shots.length
+    ? Math.round(
+        (shots.filter((s) => !s.transition_in || s.transition_in === 'beat_cut' || s.transition_in.startsWith('fade_in'))
+          .length /
+          shots.length) *
+          100
+      )
+    : 100;
+
+  const updateShot = (idx: number, patch: Partial<ShotItem>) => {
+    if (!draft) return;
+    const next = structuredClone(draft);
+    next.shots[idx] = { ...next.shots[idx], ...patch, speed: 1.0, digital_nd: false };
+    setDraft(next);
+    setDirty(true);
+  };
+
+  const moveShot = (idx: number, dir: -1 | 1) => {
+    if (!draft) return;
+    const to = idx + dir;
+    if (to < 0 || to >= draft.shots.length) return;
+    const next = structuredClone(draft);
+    const [item] = next.shots.splice(idx, 1);
+    next.shots.splice(to, 0, item);
+    setDraft(next);
+    setDirty(true);
+  };
+
+  const addShot = () => {
+    const base: ShotlistDoc = draft ? structuredClone(draft) : { episode_name: episode.name, target_fps: 24, shots: [] };
+    const n = base.shots.length + 1;
+    base.shots.push({
+      shot_id: `C${String(n).padStart(2, '0')}`,
+      act: 'Act1 晨光出发',
+      filename: clips[0]?.filename || 'clip.mp4',
+      start_sec: 0,
+      end_sec: 4.8,
+      speed: 1.0,
+      digital_nd: false,
+      hud_enabled: Boolean(episode.use_hud),
+      transition_in: 'beat_cut',
+      audio_group: 'wind',
+      notes: '新增镜头',
+    });
+    setDraft(base);
+    setDirty(true);
+  };
+
+  return (
+    <>
+      {/* Metrics Ribbon */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
+          <div className="text-[10px] text-[var(--text-muted)]">镜头 / 总时长</div>
+          <div className="tabular-nums text-xs font-semibold">
+            {shots.length} 镜 · {fmtTime(totalShotDur)}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
+          <div className="text-[10px] text-[var(--text-muted)]">硬切占比 (≥85%)</div>
+          <div className={cn('tabular-nums text-xs font-semibold', hardCutRatio >= 85 ? 'text-emerald-400' : 'text-amber-400')}>
+            {hardCutRatio}% {hardCutRatio >= 85 ? '✓' : '偏低'}
+          </div>
+        </div>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
+          <div className="text-[10px] text-[var(--text-muted)]">速度与 ND 红线</div>
+          <div className="text-xs font-semibold text-emerald-400">全 1.0x · 零假ND</div>
+        </div>
+      </div>
+
+      {/* Action Bar */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <select
+          value={alignBgm}
+          onChange={(e) => setAlignBgm(e.target.value)}
+          aria-label="选择强拍对齐 BGM"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-[11.5px]"
+        >
+          {bgmTracks.map((t) => (
+            <option key={t.filename} value={t.filename}>
+              {t.title} — {t.artist}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const climaxShot = shots.find((s) => s.is_climax)?.shot_id;
+              const r = await api.alignShotlistBeats(episode.name, alignBgm || bgmTracks[0]?.filename || '', {
+                lock_climax_to_drop: lockDrop,
+                climax_shot_id: climaxShot,
+              });
+              setDraft(r.shotlist);
+              setDirty(false);
+              const dlr = r.drop_lock_report || r.shotlist?.drop_lock_report;
+              onToast(
+                dlr?.locked ? `强拍对齐完成 · ${dlr.reason}` : `强拍量化对齐完成（${r.beats?.bpm} BPM）`,
+                'ok'
+              );
+              await onRefresh();
+            } catch (e: any) {
+              onToast(e.message, 'err');
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+        >
+          <Zap className="size-3" />
+          强拍对齐
+        </button>
+        <button
+          type="button"
+          onClick={addShot}
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-[11px] hover:bg-[var(--surface-2)] cursor-pointer"
+        >
+          <Plus className="size-3" />
+          新增
+        </button>
+        <button
+          type="button"
+          disabled={!dirty || busy || !draft}
+          onClick={async () => {
+            if (!draft) return;
+            setBusy(true);
+            try {
+              await api.saveShotlist(episode.name, draft);
+              setDirty(false);
+              onToast('分镜单已保存（生成 shotlist_active.json / .md）', 'ok');
+              await onRefresh();
+            } catch (e: any) {
+              onToast(e.message, 'err');
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-35 cursor-pointer"
+        >
+          <Save className="size-3" />
+          保存
+        </button>
+      </div>
+
+      {/* Drop Lock Toggle & Status Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px]">
+        <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
+          <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
+          <Zap className="size-3 text-amber-400" />
+          <span>高潮镜头自动撞音乐 Drop（点镜头星标可手动指定）</span>
+        </label>
+        {draft?.drop_lock_report?.reason && (
+          <span
+            className={cn(
+              'text-[10.5px] font-mono',
+              draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
+            )}
+          >
+            {draft.drop_lock_report.reason}
+          </span>
+        )}
+      </div>
+
+      {/* Card-based Shot Editor */}
+      <div className="space-y-2">
+        {shots.map((shot, idx) => {
+          const dur = Math.max(0, Number(shot.end_sec) - Number(shot.start_sec));
+          return (
+            <div
+              key={`${shot.shot_id}-${idx}`}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5 space-y-2 hover:border-[var(--border-strong)] transition"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!draft) return;
+                      const next = structuredClone(draft);
+                      const willSet = !next.shots[idx].is_climax;
+                      next.shots.forEach((s, i) => {
+                        s.is_climax = i === idx ? willSet : false;
+                      });
+                      setDraft(next);
+                      setDirty(true);
+                    }}
+                    title={shot.is_climax ? '取消高潮镜标记' : '设为撞 Drop 高潮镜'}
+                    aria-label="标记高潮镜"
+                    className={cn(
+                      'p-0.5 rounded transition cursor-pointer',
+                      shot.is_climax ? 'text-amber-400' : 'text-[var(--text-muted)] hover:text-amber-300'
+                    )}
+                  >
+                    <Star className={cn('size-3.5', shot.is_climax && 'fill-amber-400')} />
+                  </button>
+                  <span className="tabular-nums rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-bold text-orange-300">
+                    {shot.shot_id}
+                  </span>
+                  {shot.drop_locked && (
+                    <span className="rounded bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
+                      ⚡Drop
+                    </span>
+                  )}
+                  <input
+                    type="text"
+                    value={shot.act || ''}
+                    onChange={(e) => updateShot(idx, { act: e.target.value })}
+                    aria-label="幕次"
+                    className="w-24 rounded bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
+                  />
+                  <span className="tabular-nums text-[10.5px] text-[var(--text-muted)] truncate">
+                    {dur.toFixed(1)}s · 1.0x
+                    {shot.nearest_beat_err_ms != null
+                      ? ` · ${shot.nearest_beat_err_ms >= 0 ? '+' : ''}${Number(shot.nearest_beat_err_ms).toFixed(1)}ms`
+                      : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => moveShot(idx, -1)}
+                    aria-label="上移"
+                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <ArrowUp className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveShot(idx, 1)}
+                    aria-label="下移"
+                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <ArrowDown className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!draft) return;
+                      const next = structuredClone(draft);
+                      next.shots.splice(idx, 1);
+                      setDraft(next);
+                      setDirty(true);
+                    }}
+                    aria-label="删除镜头"
+                    className="p-1 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-[1fr_56px_56px] gap-1.5">
+                <select
+                  value={shot.filename}
+                  onChange={(e) => updateShot(idx, { filename: e.target.value })}
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-[10.5px] truncate"
+                >
+                  {Array.from(new Set([shot.filename, ...clips.map((c: any) => c.filename)])).map((fn) => (
+                    <option key={fn} value={fn}>
+                      {fn}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={shot.start_sec}
+                  onChange={(e) => updateShot(idx, { start_sec: Number(e.target.value) })}
+                  aria-label="入点秒"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-[10.5px]"
+                />
+                <input
+                  type="number"
+                  step="0.1"
+                  value={shot.end_sec}
+                  onChange={(e) => updateShot(idx, { end_sec: Number(e.target.value) })}
+                  aria-label="出点秒"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-[10.5px]"
+                />
+              </div>
+
+              <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
+                <select
+                  value={shot.transition_in || 'beat_cut'}
+                  onChange={(e) => updateShot(idx, { transition_in: e.target.value })}
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                >
+                  {TRANSITIONS.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={shot.audio_group || 'wind'}
+                  onChange={(e) => updateShot(idx, { audio_group: e.target.value })}
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                >
+                  {AUDIO_GROUPS.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] px-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shot.hud_enabled !== false}
+                    onChange={(e) => updateShot(idx, { hud_enabled: e.target.checked })}
+                  />
+                  HUD
+                </label>
+              </div>
+
+              <input
+                type="text"
+                value={shot.notes || ''}
+                onChange={(e) => updateShot(idx, { notes: e.target.value })}
+                placeholder="画面内容与节奏备注"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 px-2 py-1 text-[11px] text-[var(--text-secondary)]"
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Gate 1 Approval Box */}
+      <div className="rounded-xl border border-amber-500/35 bg-amber-500/[0.06] p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+            <ShieldCheck className="size-4" />
+            闸门 1 · 分镜审批放行
+          </span>
+          <StatusPill status={episode.gates?.gate_1_shotlist?.status || 'pending'} />
+        </div>
+        <input
+          type="text"
+          value={gate1Comment}
+          onChange={(e) => setGate1Comment(e.target.value)}
+          placeholder="审批备注或修改指令（如：缩短 Act2 时长）"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
+        />
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              if (dirty && draft) await api.saveShotlist(episode.name, draft);
+              await api.updateGate(episode.name, 'gate_1_shotlist', {
+                status: 'approved',
+                comment: gate1Comment || '分镜单已审阅通过',
+              });
+              setDirty(false);
+              onToast('闸门 1 已批准，可进入 Stage 2 渲染预览', 'ok');
+              await onRefresh();
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-semibold text-white cursor-pointer"
+          >
+            <Check className="size-3.5" />
+            批准分镜单
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await api.updateGate(episode.name, 'gate_1_shotlist', {
+                status: 'revision_requested',
+                comment: gate1Comment || '请调整分镜节奏',
+              });
+              onToast('已退回分镜修改', 'info');
+              await onRefresh();
+            }}
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+          >
+            退回
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}

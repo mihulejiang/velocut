@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -124,12 +126,111 @@ def save_json(
     p = Path(path)
     assert_not_raw_write(p, raw_dirs=raw_dirs)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    with tmp_path.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    os.replace(tmp_path, p)
+    tmp_path = p.with_name(
+        f".{p.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
+    )
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, p)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return p
+
+
+_ACTIVE_PROCS_LOCK = threading.Lock()
+_ACTIVE_PROCS: dict[str, set[subprocess.Popen]] = {}
+_CANCEL_EVENTS: dict[str, threading.Event] = {}
+
+
+def reset_cancel_flag(episode_name: str) -> threading.Event:
+    """为指定期次重置协作取消标志并返回新的 Event。"""
+    with _ACTIVE_PROCS_LOCK:
+        ev = threading.Event()
+        _CANCEL_EVENTS[episode_name] = ev
+        return ev
+
+
+def is_cancelled(episode_name: str | None) -> bool:
+    """检查指定期次是否已请求取消。"""
+    if not episode_name:
+        return False
+    with _ACTIVE_PROCS_LOCK:
+        ev = _CANCEL_EVENTS.get(episode_name)
+    return bool(ev is not None and ev.is_set())
+
+
+def register_subprocess(episode_name: str | None, proc: subprocess.Popen) -> None:
+    """登记运行中的子进程；若期次已触发取消则立即终止。"""
+    if not episode_name or proc is None:
+        return
+    should_terminate = False
+    with _ACTIVE_PROCS_LOCK:
+        ev = _CANCEL_EVENTS.get(episode_name)
+        if ev is not None and ev.is_set():
+            should_terminate = True
+        else:
+            _ACTIVE_PROCS.setdefault(episode_name, set()).add(proc)
+    if should_terminate and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except OSError:
+            pass
+
+
+def unregister_subprocess(episode_name: str | None, proc: subprocess.Popen) -> None:
+    """将已结束的子进程从期次活动进程表移除。"""
+    if not episode_name or proc is None:
+        return
+    with _ACTIVE_PROCS_LOCK:
+        procs = _ACTIVE_PROCS.get(episode_name)
+        if procs is not None:
+            procs.discard(proc)
+            if not procs:
+                _ACTIVE_PROCS.pop(episode_name, None)
+
+
+def request_cancel(episode_name: str) -> int:
+    """设置期次取消事件并终止/强杀该期次所有已登记子进程，返回被终止的进程数。"""
+    with _ACTIVE_PROCS_LOCK:
+        ev = _CANCEL_EVENTS.get(episode_name)
+        if ev is None:
+            ev = threading.Event()
+            _CANCEL_EVENTS[episode_name] = ev
+        ev.set()
+        procs = list(_ACTIVE_PROCS.pop(episode_name, set()))
+    alive: list[subprocess.Popen] = []
+    for proc in procs:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                alive.append(proc)
+            except OSError:
+                pass
+    for proc in alive:
+        try:
+            proc.wait(timeout=1.5)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except OSError:
+            pass
+    return len(alive)
 
 
 def load_color_presets() -> dict[str, Any]:

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -684,6 +686,7 @@ def auto_draft_shotlist(
     target_duration_sec: float | None = None,
     bgm_filename: str | None = None,
     video_mode: str | None = None,
+    overwrite_active: bool = True,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
     """根据素材体检、动态/风噪指标、可选遥测/口播/多机位分析及视频模式，自动编排全 1.0x 原速候选分镜单。"""
@@ -850,19 +853,71 @@ def auto_draft_shotlist(
 
     emit_progress(progress_cb, 65, f"按「{mode_meta['name']}」节奏编排分镜并对齐强拍...")
 
-    # 多机位模式：尽量交替排布 cam_a 与副机位/无人机空镜
+    # 多机位模式：尽量交替排布 cam_a 与副机位/无人机空镜，并依据声纹/时间同步 offset_sec 精确对齐副机位窗口
+    clip_dur_map = {str(c["filename"]): float(c.get("duration_sec") or 0.0) for c in valid_clips}
     if eff_mode == "group_multicam" and len({c["angle"] for c in candidates}) >= 2:
+        sync_pairs = (mc_sync or {}).get("sync_pairs", []) if isinstance(mc_sync, dict) else []
+        sync_by_sec: dict[str, dict[str, Any]] = {
+            str(p["secondary_filename"]): p
+            for p in sync_pairs
+            if isinstance(p, dict) and p.get("secondary_filename")
+        }
         main_c = [c for c in candidates if c["angle"] == "cam_a"]
-        sec_c = [c for c in candidates if c["angle"] != "cam_a"]
+        remaining_sec = [c for c in candidates if c["angle"] != "cam_a"]
         interleaved: list[dict[str, Any]] = []
-        im = isec = 0
-        while im < len(main_c) or isec < len(sec_c):
+        im = 0
+        last_main: dict[str, Any] | None = None
+        while im < len(main_c) or remaining_sec:
             if im < len(main_c):
-                interleaved.append(main_c[im])
+                main_ref = dict(main_c[im])
+                interleaved.append(main_ref)
+                last_main = main_ref
                 im += 1
-            if isec < len(sec_c):
-                interleaved.append(sec_c[isec])
-                isec += 1
+            if remaining_sec:
+                pick_idx = 0
+                if last_main is not None:
+                    main_fname = str(last_main.get("filename", ""))
+                    for s_idx, cand in enumerate(remaining_sec):
+                        cand_pair = sync_by_sec.get(str(cand.get("filename", "")))
+                        if cand_pair is not None and str(cand_pair.get("main_filename", "")) == main_fname:
+                            pick_idx = s_idx
+                            break
+                sec = dict(remaining_sec.pop(pick_idx))
+                if last_main is not None:
+                    pair = sync_by_sec.get(str(sec.get("filename", "")))
+                    if (
+                        pair is not None
+                        and str(pair.get("main_filename", "")) == str(last_main.get("filename", ""))
+                        and (
+                            float(pair.get("confidence", 0.0) or 0.0) >= 0.25
+                            or float(pair.get("offset_sec", 0.0) or 0.0) != 0.0
+                        )
+                    ):
+                        offset_sec = float(pair.get("offset_sec", 0.0) or 0.0)
+                        sec_clip_dur = float(clip_dur_map.get(str(sec.get("filename", "")), 0.0))
+                        dur = max(
+                            1.6,
+                            float(
+                                sec.get("dur_sec")
+                                or (float(sec.get("end_sec", 0.0)) - float(sec.get("start_sec", 0.0)))
+                                or 4.0
+                            ),
+                        )
+                        synced_start = max(0.0, float(last_main["end_sec"]) - offset_sec)
+                        if sec_clip_dur > 0.4:
+                            max_end = max(0.2, sec_clip_dur - 0.2)
+                            if synced_start + dur > max_end:
+                                synced_start = max(0.0, max_end - dur)
+                            synced_end = min(max_end, synced_start + dur)
+                        else:
+                            synced_end = synced_start + dur
+                        if synced_end - synced_start >= 1.2:
+                            sec["start_sec"] = round(synced_start, 2)
+                            sec["end_sec"] = round(synced_end, 2)
+                            sec["dur_sec"] = round(synced_end - synced_start, 2)
+                            sec["multicam_synced"] = True
+                            sec["sync_offset_sec"] = round(offset_sec, 3)
+                interleaved.append(sec)
         selected = interleaved
     else:
         n_cands = len(candidates)
@@ -931,6 +986,11 @@ def auto_draft_shotlist(
                 tel_note = f"（极速参考 {ms} km/h）"
 
         angle_tag = f"[{p['angle']}] " if eff_mode == "group_multicam" else ""
+        sync_note = (
+            f" [多机位同步 offset={float(p.get('sync_offset_sec', 0.0)):+.3f}s]"
+            if p.get("multicam_synced")
+            else ""
+        )
         shot_item: dict[str, Any] = {
             "shot_id": f"C{idx + 1:02d}",
             "act": act_name,
@@ -943,8 +1003,11 @@ def auto_draft_shotlist(
             "transition_in": trans_in,
             "audio_group": audio_group,
             "hud_enabled": bool(state.get("use_hud", mode_meta.get("default_use_hud", False))),
-            "notes": f"{angle_tag}{'口播人声段' if p.get('is_voiceover') else '高动态骑行片段'}（动态 {p['motion_score']}）{tel_note}",
+            "notes": f"{angle_tag}{'口播人声段' if p.get('is_voiceover') else '高动态骑行片段'}（动态 {p['motion_score']}）{tel_note}{sync_note}",
         }
+        if p.get("multicam_synced"):
+            shot_item["multicam_synced"] = True
+            shot_item["sync_offset_sec"] = float(p.get("sync_offset_sec", 0.0))
         if eff_mode == "group_multicam" and p.get("angle") == "cam_drone":
             shot_item["color_preset"] = "insta360_flat_to_hdr"
         shots.append(shot_item)
@@ -975,8 +1038,24 @@ def auto_draft_shotlist(
     assert_not_raw_write(draft_md_path, raw_dirs=raw_dirs)
     draft_md_path.write_text(render_shotlist_markdown(draft), encoding="utf-8")
 
+    active_path = analysis_dir / "shotlist_active.json"
     active_written = False
-    if not (analysis_dir / "shotlist_active.json").is_file():
+    backup_rel_path: str | None = None
+    if overwrite_active or not active_path.is_file():
+        if active_path.is_file():
+            ts_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_path = analysis_dir / f"shotlist_backup_{ts_tag}.json"
+            suffix_i = 1
+            while backup_path.exists():
+                backup_path = analysis_dir / f"shotlist_backup_{ts_tag}_{suffix_i}.json"
+                suffix_i += 1
+            assert_not_raw_write(backup_path, raw_dirs=raw_dirs)
+            existing_active = load_json(active_path, default=None)
+            if existing_active is not None:
+                save_json(backup_path, existing_active, raw_dirs=raw_dirs)
+            else:
+                shutil.copy2(active_path, backup_path)
+            backup_rel_path = safe_rel_path(backup_path)
         save_shotlist(episode_name, draft)
         active_written = True
 
@@ -987,4 +1066,6 @@ def auto_draft_shotlist(
         "draft_json_rel_path": safe_rel_path(draft_json_path),
         "draft_md_rel_path": safe_rel_path(draft_md_path),
         "active_initialized": active_written,
+        "active_overwritten": bool(active_written and backup_rel_path),
+        "backup_json_rel_path": backup_rel_path,
     }

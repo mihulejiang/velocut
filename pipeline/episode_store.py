@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,10 +32,14 @@ VALID_GATE_STATUSES: set[str] = {
     "pending_review",
     "approved",
     "changes_requested",
+    "revision_requested",
     "rejected",
     "pending_user_acceptance",
     "accepted",
 }
+
+_LOG_LOCK = threading.Lock()
+_STATE_LOCK = threading.Lock()
 
 
 def get_episode_dir(episode_name: str) -> Path:
@@ -269,6 +274,7 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
         "raw_dir": raw_dir,
         "telemetry_file": telemetry_file,
         "use_hud": use_hud,
+        "custom_hud_mov": None,
         "style_note": style_note,
         "created_at": created_at,
         "final_status": final_status,
@@ -306,6 +312,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
             data.setdefault("telemetry_file", None)
             data.setdefault("use_hud", False)
+            data.setdefault("custom_hud_mov", None)
             data.setdefault("style_note", "")
             data.setdefault("created_at", _file_mtime_iso(ep_dir) or now_iso())
             data.setdefault("final_status", "not_started")
@@ -324,7 +331,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
 
 
 def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, Any]:
-    """保存 episode_state.json。"""
+    """保存 episode_state.json（线程安全）。"""
     ep_dir = get_episode_dir(episode_name)
     if not ep_dir.is_dir():
         raise FileNotFoundError(f"期次目录不存在：{episode_name}")
@@ -333,7 +340,8 @@ def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, An
     to_save.pop("legacy_inferred", None)
     to_save["updated_at"] = now_iso()
     raw_dirs = [Path(to_save["raw_dir"])] if to_save.get("raw_dir") else None
-    save_json(ep_dir / "episode_state.json", to_save, raw_dirs=raw_dirs)
+    with _STATE_LOCK:
+        save_json(ep_dir / "episode_state.json", to_save, raw_dirs=raw_dirs)
     return to_save
 
 
@@ -378,6 +386,7 @@ def create_episode(
         "raw_dir": resolved_raw,
         "telemetry_file": resolved_tel,
         "use_hud": eff_hud,
+        "custom_hud_mov": None,
         "style_note": style_note.strip() or mode_meta.get("description") or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR + 零假 ND）",
         "created_at": created_ts,
         "final_status": "not_started",
@@ -438,6 +447,50 @@ def set_episode_mode(episode_name: str, video_mode: str, apply_recommended_hud: 
         "video_mode_meta": mode_meta,
         "use_hud": bool(state.get("use_hud", False)),
     }
+
+
+def update_episode_settings(
+    episode_name: str,
+    *,
+    use_hud: bool | None = None,
+    telemetry_file: str | None = None,
+    style_note: str | None = None,
+    custom_hud_mov: str | None = None,
+) -> dict[str, Any]:
+    """更新期次运行设置（HUD 开关、遥测文件、风格口径、自定义透明 HUD 视频）并落盘。"""
+    state = get_episode_state(episode_name)
+    prev_hud = bool(state.get("use_hud", False))
+    prev_mov = state.get("custom_hud_mov") or None
+    log_changes: list[str] = []
+
+    if use_hud is not None:
+        new_hud = bool(use_hud)
+        state["use_hud"] = new_hud
+        if new_hud != prev_hud:
+            log_changes.append(f"- **启用 HUD**：`{prev_hud}` -> `{new_hud}`")
+
+    if telemetry_file is not None:
+        state["telemetry_file"] = str(telemetry_file).strip() or None
+
+    if style_note is not None:
+        state["style_note"] = str(style_note).strip()
+
+    if custom_hud_mov is not None:
+        new_mov = str(custom_hud_mov).strip() or None
+        state["custom_hud_mov"] = new_mov
+        if new_mov != prev_mov:
+            log_changes.append(
+                f"- **自定义透明 HUD 视频**：`{prev_mov or '无'}` -> `{new_mov or '无'}`"
+            )
+
+    saved = save_episode_state(episode_name, state)
+    if log_changes:
+        append_production_log(
+            episode_name,
+            "更新期次设置",
+            "\n".join(log_changes),
+        )
+    return saved
 
 
 def list_episodes() -> list[dict[str, Any]]:
@@ -564,7 +617,12 @@ def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def save_shotlist(episode_name: str, shotlist: dict[str, Any]) -> dict[str, Any]:
+def save_shotlist(
+    episode_name: str,
+    shotlist: dict[str, Any],
+    recompute_frames: bool = True,
+    reset_gate_1: bool = False,
+) -> dict[str, Any]:
     """保存 01_analysis/shotlist_active.json 并生成人类可读 shotlist_active.md，不删除旧版本。"""
     ep_dir = get_episode_dir(episode_name)
     if not ep_dir.is_dir():
@@ -596,11 +654,20 @@ def save_shotlist(episode_name: str, shotlist: dict[str, Any]) -> dict[str, Any]
         en = float(s.get("end_sec", st + 4.0))
         if en <= st:
             en = st + 1.0
-        s["start_sec"] = round(st, 3)
-        s["end_sec"] = round(en, 3)
-        nf = int(s.get("n_frames") or max(fps, round((en - st) * fps)))
+        st_r = round(st, 3)
+        en_r = round(en, 3)
+        s["start_sec"] = st_r
+        s["end_sec"] = en_r
+        existing_nf = int(s.get("n_frames") or 0)
+        if recompute_frames:
+            if existing_nf <= 0 or abs((en_r - st_r) - (existing_nf / float(fps))) > (0.5 / float(fps)):
+                nf = max(fps, int(round((en_r - st_r) * fps)))
+            else:
+                nf = existing_nf
+        else:
+            nf = existing_nf if existing_nf > 0 else max(fps, int(round((en_r - st_r) * fps)))
         s["n_frames"] = nf
-        odur = round(nf / fps, 6)
+        odur = round(nf / float(fps), 6)
         s["out_dur_sec"] = odur
 
         dissolve_dur = 0.0
@@ -631,9 +698,11 @@ def save_shotlist(episode_name: str, shotlist: dict[str, Any]) -> dict[str, Any]
     if (ep_dir / "episode_state.json").is_file():
         gates = state.setdefault("gates", {})
         g1 = gates.setdefault("gate_1_shotlist", {"status": "not_started", "updated_at": None, "comment": ""})
-        if g1.get("status") == "not_started":
+        if reset_gate_1 or g1.get("status") == "not_started":
             g1["status"] = "pending_review"
             g1["updated_at"] = now_iso()
+            if reset_gate_1:
+                g1["comment"] = "分镜单已更新，待重新审批"
         save_episode_state(episode_name, state)
 
     return {
@@ -644,7 +713,7 @@ def save_shotlist(episode_name: str, shotlist: dict[str, Any]) -> dict[str, Any]
 
 
 def append_production_log(episode_name: str, heading: str, body_md: str) -> Path:
-    """向期次 PRODUCTION_LOG.md 追加带时间戳的记录段落。"""
+    """向期次 PRODUCTION_LOG.md 追加带时间戳的记录段落（线程安全）。"""
     ep_dir = get_episode_dir(episode_name)
     if not ep_dir.is_dir():
         raise FileNotFoundError(f"期次目录不存在：{episode_name}")
@@ -655,11 +724,12 @@ def append_production_log(episode_name: str, heading: str, body_md: str) -> Path
 
     ts = now_iso()
     section = f"\n\n---\n\n## {heading}（{ts}）\n{body_md.strip()}\n"
-    if not log_path.exists():
-        log_path.write_text(f"# {episode_name} 制作记录（PRODUCTION_LOG）\n" + section, encoding="utf-8")
-    else:
-        with log_path.open("a", encoding="utf-8") as fh:
-            fh.write(section)
+    with _LOG_LOCK:
+        if not log_path.exists():
+            log_path.write_text(f"# {episode_name} 制作记录（PRODUCTION_LOG）\n" + section, encoding="utf-8")
+        else:
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(section)
     return log_path
 
 
@@ -744,7 +814,9 @@ def _summarize_activity_metrics(activity_raw: dict[str, Any] | None) -> dict[str
         low_motion = vis_sum.get("low_motion_intervals_lt12") or vis_sum.get("static_intervals") or []
         clean_win = int(aud_sum.get("clean_audio_windows", 0) or 0)
         heavy_win = int(aud_sum.get("heavy_wind_windows", 0) or 0)
-        if clean_win > 0 or (aud_sum.get("window_count", 0) > 0 and heavy_win == 0):
+        win_cnt = int(aud_sum.get("window_count", 0) or 0)
+        clean_ratio = round(clean_win / float(win_cnt), 3) if win_cnt > 0 else None
+        if clean_win > 0 or (win_cnt > 0 and heavy_win == 0):
             clean_clips.append(str(cid))
         if low_motion:
             static_warning_clips.append(str(cid))
@@ -757,7 +829,8 @@ def _summarize_activity_metrics(activity_raw: dict[str, Any] | None) -> dict[str
                 "avg_low_freq_ratio": aud_sum.get("avg_low_freq_ratio"),
                 "heavy_wind_windows": heavy_win,
                 "clean_audio_windows": clean_win,
-                "window_count": aud_sum.get("window_count", 0),
+                "window_count": win_cnt,
+                "clean_ratio": clean_ratio,
                 "mean_visual_diff": vis_sum.get("mean_visual_diff"),
                 "max_visual_diff": vis_sum.get("max_visual_diff"),
                 "low_motion_count": len(low_motion),
@@ -768,6 +841,7 @@ def _summarize_activity_metrics(activity_raw: dict[str, Any] | None) -> dict[str
         "clean_audio_clips": clean_clips,
         "static_warning_clips": static_warning_clips,
         "per_clip": per_clip,
+        "per_clip_map": {item["clip_id"]: item for item in per_clip},
     }
 
 
@@ -885,6 +959,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
         "use_hud": bool(state.get("use_hud", False)),
+        "custom_hud_mov": state.get("custom_hud_mov") or None,
         "style_note": state.get("style_note", ""),
         "created_at": state.get("created_at"),
         "final_status": state.get("final_status", "not_started"),

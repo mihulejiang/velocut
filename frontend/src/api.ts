@@ -48,6 +48,15 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ video_mode, apply_recommended_hud }) }
     ),
 
+  updateEpisodeSettings: (
+    name: string,
+    payload: { use_hud?: boolean; telemetry_file?: string; style_note?: string; custom_hud_mov?: string }
+  ) =>
+    apiRequest<{ ok: boolean; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(
+      `/api/episodes/${encodeURIComponent(name)}/settings`,
+      { method: 'PUT', body: JSON.stringify(payload) }
+    ),
+
   getHandoffPrompt: (name: string) =>
     apiRequest<{ ok: boolean; episode: string; prompt: string }>(
       `/api/episodes/${encodeURIComponent(name)}/handoff-prompt`
@@ -104,6 +113,8 @@ export const api = {
       subline?: string;
       color_preset?: string;
       shot_ids?: string[];
+      use_hud?: boolean;
+      hud_style?: string;
     }
   ) =>
     apiRequest<{ ok: boolean; run_id: string }>(`/api/episodes/${encodeURIComponent(name)}/export/vertical`, {
@@ -175,6 +186,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  cancelAgents: (name: string) =>
+    apiRequest<{ ok: boolean; cancelled?: boolean; message?: string }>(
+      `/api/episodes/${encodeURIComponent(name)}/agents/cancel`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
 
   generatePublishKit: (name: string, payload: { export_filename?: string; include_fcpxml?: boolean }) =>
     apiRequest<{ ok: boolean; publish_kit: any; fcpxml_rel_path?: string }>(

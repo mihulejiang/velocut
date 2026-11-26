@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
+  Square,
   Sun,
   Terminal,
   Trash2,
@@ -33,7 +34,10 @@ import { api } from './api';
 import { cn, StudioDialog } from './components/ui';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
-import { TimelineStudio } from './components/TimelineStudio';
+
+const TimelineStudio = lazy(() =>
+  import('./components/TimelineStudio').then((m) => ({ default: m.TimelineStudio }))
+);
 
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
@@ -54,6 +58,7 @@ export default function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [logsOpen, setLogsOpen] = useState(false);
   const [activeProgress, setActiveProgress] = useState<{ percent: number; message: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
 
   // Dialogs & Toasts
@@ -361,6 +366,31 @@ export default function App() {
             </span>
           </button>
 
+          {isRunning && currentName && (
+            <button
+              type="button"
+              disabled={cancelling}
+              onClick={async () => {
+                setCancelling(true);
+                try {
+                  await api.cancelAgents(currentName);
+                  setActiveProgress(null);
+                  toast('已发送中止指令，正在停止当前任务', 'info');
+                  await loadEpisodeDetail(currentName);
+                } catch (e: any) {
+                  toast(`中止任务失败：${e.message}`, 'err');
+                } finally {
+                  setCancelling(false);
+                }
+              }}
+              title="中止当前运行中的多智能体任务"
+              className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+            >
+              <Square className="size-3 fill-current" />
+              <span>中止</span>
+            </button>
+          )}
+
           {/* Engine Status Popover */}
           <button
             type="button"
@@ -456,30 +486,39 @@ export default function App() {
             />
           </>
         ) : (
-          <TimelineStudio
-            episode={episode}
-            onApproveGate2={async (ver, comment) => {
-              if (!currentName) return;
-              await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
-              toast('闸门 2 预览验收已通过', 'ok');
-              await loadEpisodeDetail(currentName);
-            }}
-            onRejectGate2={async (ver, comment) => {
-              if (!currentName) return;
-              await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
-              toast('已记录退回修改意见', 'info');
-              await loadEpisodeDetail(currentName);
-            }}
-            onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
-            onGeneratePublishKit={async (exportFilename) => {
-              if (!currentName) return;
-              await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
-              toast('发布文案、封面与 FCPXML 已生成', 'ok');
-              await loadEpisodeDetail(currentName);
-            }}
-            onOpenLightbox={(items, index) => setLightbox({ items, index })}
-            onToast={toast}
-          />
+          <Suspense
+            fallback={
+              <div className="flex size-full items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Loader2 className="size-4 animate-spin text-[var(--accent-orange)]" />
+                <span>加载影院时间线工作台…</span>
+              </div>
+            }
+          >
+            <TimelineStudio
+              episode={episode}
+              onApproveGate2={async (ver, comment) => {
+                if (!currentName) return;
+                await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
+                toast('闸门 2 预览验收已通过', 'ok');
+                await loadEpisodeDetail(currentName);
+              }}
+              onRejectGate2={async (ver, comment) => {
+                if (!currentName) return;
+                await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
+                toast('已记录退回修改意见', 'info');
+                await loadEpisodeDetail(currentName);
+              }}
+              onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
+              onGeneratePublishKit={async (exportFilename) => {
+                if (!currentName) return;
+                await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
+                toast('发布文案、封面与 FCPXML 已生成', 'ok');
+                await loadEpisodeDetail(currentName);
+              }}
+              onOpenLightbox={(items, index) => setLightbox({ items, index })}
+              onToast={toast}
+            />
+          </Suspense>
         )}
 
         {/* Floating Collapsible Realtime Multi-Agent Log Terminal */}

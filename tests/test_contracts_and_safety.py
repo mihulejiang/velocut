@@ -1,0 +1,509 @@
+"""VeloCut 核心契约、红线安全护栏与服务端边界回归测试（仅依赖标准库 unittest）。"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
+if str(WORKSPACE_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE_ROOT))
+
+import studio_server
+from pipeline import beat_sync, config, episode_store, renderer
+
+
+class _LocalTestServer:
+    """运行在临时随机端口（0）上的轻量 StudioRequestHandler 测试服务。"""
+
+    def __init__(self) -> None:
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), studio_server.StudioRequestHandler)
+        self.port = int(self.server.server_address[1])
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> "_LocalTestServer":
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(timeout=2.0)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, Any] | str]:
+        req_headers = {"Connection": "close"}
+        raw_body: bytes | None = None
+        if body is not None:
+            raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            req_headers["Content-Type"] = "application/json; charset=utf-8"
+            req_headers["Content-Length"] = str(len(raw_body))
+        if headers:
+            req_headers.update(headers)
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5.0)
+        try:
+            conn.request(method, path, body=raw_body, headers=req_headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            status = resp.status
+        finally:
+            conn.close()
+
+        text = data.decode("utf-8", errors="replace")
+        try:
+            return status, json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            return status, text
+
+
+class ContractsAndSafetyTests(unittest.TestCase):
+    """覆盖红线写保护、并发原子写、闸门状态、分镜重算、活动指标契约、设置更新、拍点越界与服务端安全。"""
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="velocut_test_safety_")
+        self.sandbox = Path(self._tmpdir.name)
+        self.episodes_dir = self.sandbox / "episodes"
+        self.episodes_dir.mkdir(parents=True, exist_ok=True)
+        self.external_raw_dir = self.sandbox / "external_raw_media"
+        self.external_raw_dir.mkdir(parents=True, exist_ok=True)
+
+        # 严格隔离 EPISODES_DIR，绝不触碰真实 episodes/ 目录
+        self._patch_cfg_ep = mock.patch.object(config, "EPISODES_DIR", self.episodes_dir)
+        self._patch_store_ep = mock.patch.object(episode_store, "EPISODES_DIR", self.episodes_dir)
+        self._patch_cfg_ep.start()
+        self._patch_store_ep.start()
+
+    def tearDown(self) -> None:
+        self._patch_store_ep.stop()
+        self._patch_cfg_ep.stop()
+        self._tmpdir.cleanup()
+
+    def test_assert_not_raw_write_blocks_00_raw_and_external_raw_dir(self) -> None:
+        raw_inside_ep = self.episodes_dir / "ep_guard" / "00_raw" / "video" / "clip.mp4"
+        with self.assertRaises(PermissionError):
+            config.assert_not_raw_write(raw_inside_ep)
+
+        raw_tel_inside_ep = self.episodes_dir / "ep_guard" / "00_raw" / "telemetry" / "ride.fit"
+        with self.assertRaises(PermissionError):
+            config.save_json(raw_tel_inside_ep, {"should_block": True})
+        self.assertFalse(raw_tel_inside_ep.exists())
+
+        ext_target = self.external_raw_dir / "nested" / "VID_001.mp4"
+        with self.assertRaises(PermissionError):
+            config.assert_not_raw_write(self.external_raw_dir, raw_dirs=[self.external_raw_dir])
+        with self.assertRaises(PermissionError):
+            config.assert_not_raw_write(ext_target, raw_dirs=[self.external_raw_dir])
+        with self.assertRaises(PermissionError):
+            config.save_json(
+                self.external_raw_dir / "blocked.json",
+                {"blocked": True},
+                raw_dirs=[self.external_raw_dir],
+            )
+        self.assertFalse((self.external_raw_dir / "blocked.json").exists())
+
+        safe_target = self.episodes_dir / "ep_guard" / "01_analysis" / "safe.json"
+        config.assert_not_raw_write(safe_target, raw_dirs=[self.external_raw_dir])
+        config.save_json(safe_target, {"ok": True}, raw_dirs=[self.external_raw_dir])
+        self.assertEqual(config.load_json(safe_target), {"ok": True})
+
+    def test_save_json_concurrent_threads_no_tmp_collision(self) -> None:
+        target = self.sandbox / "concurrent" / "state.json"
+        n_threads = 8
+        iterations = 12
+        barrier = threading.Barrier(n_threads)
+        errors: list[BaseException] = []
+        err_lock = threading.Lock()
+
+        def _worker(tid: int) -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                for step in range(iterations):
+                    config.save_json(
+                        target,
+                        {"thread": tid, "step": step, "payload": [tid, step, "VeloCut"]},
+                    )
+            except BaseException as exc:  # pragma: no cover
+                with err_lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=_worker, args=(i,)) for i in range(n_threads)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15.0)
+
+        self.assertEqual(errors, [], f"并发 save_json 发生异常: {errors!r}")
+        self.assertTrue(target.is_file())
+        parsed = json.loads(target.read_text(encoding="utf-8"))
+        self.assertIsInstance(parsed, dict)
+        self.assertIn("thread", parsed)
+        self.assertIn("step", parsed)
+        leftover_tmps = [p.name for p in target.parent.iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftover_tmps, [], f"残留临时文件未清理: {leftover_tmps}")
+
+    def test_gate_status_accepts_revision_requested_and_changes_requested(self) -> None:
+        ep_name = "2026-11-26_gate_test"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir))
+
+        g1_res = episode_store.update_gate_status(
+            ep_name,
+            "gate_1_shotlist",
+            "revision_requested",
+            comment="请把第二幕切得更紧凑",
+        )
+        self.assertIn(
+            g1_res["gate_1_shotlist"]["status"],
+            ("revision_requested", "changes_requested"),
+        )
+        self.assertEqual(g1_res["gate_1_shotlist"]["comment"], "请把第二幕切得更紧凑")
+
+        g2_res = episode_store.update_gate_status(
+            ep_name,
+            "gate_2_preview",
+            "changes_requested",
+            comment="落日段曝光再提亮一点",
+            version="preview-v1.mp4",
+        )
+        self.assertEqual(g2_res["gate_2_preview"]["status"], "changes_requested")
+        self.assertEqual(g2_res["gate_2_preview"]["version"], "preview-v1.mp4")
+
+        with self.assertRaises(ValueError):
+            episode_store.update_gate_status(ep_name, "gate_1_shotlist", "totally_invalid_state")
+
+        log_text = (self.episodes_dir / ep_name / "PRODUCTION_LOG.md").read_text(encoding="utf-8")
+        self.assertIn("请把第二幕切得更紧凑", log_text)
+        self.assertIn("落日段曝光再提亮一点", log_text)
+
+    def test_save_shotlist_recomputes_n_frames_when_start_end_edited(self) -> None:
+        ep_name = "2026-11-26_shot_recompute"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir))
+
+        initial = {
+            "episode_name": ep_name,
+            "target_fps": 24,
+            "shots": [
+                {
+                    "shot_id": "C01",
+                    "act": "Act1",
+                    "clip_id": "001",
+                    "filename": "clip_01.mp4",
+                    "start_sec": 0.0,
+                    "end_sec": 4.0,
+                    "n_frames": 96,
+                    "out_dur_sec": 4.0,
+                    "speed": 1.0,
+                    "digital_nd": False,
+                    "transition_in": "fade_in_black_0.5s",
+                    "audio_group": "wind",
+                },
+                {
+                    "shot_id": "C02",
+                    "act": "Act2",
+                    "clip_id": "002",
+                    "filename": "clip_02.mp4",
+                    "start_sec": 10.0,
+                    "end_sec": 13.0,
+                    "n_frames": 72,
+                    "out_dur_sec": 3.0,
+                    "speed": 1.0,
+                    "digital_nd": False,
+                    "transition_in": "beat_cut",
+                    "audio_group": "wind",
+                },
+            ],
+        }
+        episode_store.save_shotlist(ep_name, initial)
+
+        # 模拟用户在前端修改了 start_sec / end_sec（变为 6.0s = 144 帧），但 payload 里仍带有旧 n_frames=96
+        edited = json.loads(json.dumps(initial))
+        edited["shots"][0]["start_sec"] = 1.0
+        edited["shots"][0]["end_sec"] = 7.0
+        edited["shots"][0]["speed"] = 2.0  # 同时验证红线强制回 1.0x
+        edited["shots"][0]["digital_nd"] = True  # 同时验证红线强制回 False
+
+        saved = episode_store.save_shotlist(ep_name, edited)
+        shots = saved["shotlist"]["shots"]
+        self.assertEqual(shots[0]["n_frames"], 144)
+        self.assertAlmostEqual(shots[0]["out_dur_sec"], 6.0, places=3)
+        self.assertEqual(shots[0]["speed"], 1.0)
+        self.assertIs(shots[0]["digital_nd"], False)
+        self.assertAlmostEqual(shots[1]["timeline_in_sec"], 6.0, places=3)
+        self.assertAlmostEqual(saved["shotlist"]["actual_total_sec"], 9.0, places=3)
+
+        reloaded, _ = episode_store.load_shotlist(ep_name)
+        self.assertIsNotNone(reloaded)
+        self.assertEqual(reloaded["shots"][0]["n_frames"], 144)
+
+    def test_activity_summary_exposes_per_clip_map_and_clean_ratio(self) -> None:
+        ep_name = "2026-11-26_activity_map"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir))
+
+        activity_raw = {
+            "episode_name": ep_name,
+            "clips": {
+                "233": {
+                    "filename": "VID_233.mp4",
+                    "duration_sec": 16.0,
+                    "audio": {
+                        "summary": {
+                            "window_count": 4,
+                            "avg_rms_db": -22.5,
+                            "avg_low_freq_ratio": 0.25,
+                            "heavy_wind_windows": 1,
+                            "clean_audio_windows": 3,
+                        }
+                    },
+                    "visual_motion": {
+                        "summary": {
+                            "mean_visual_diff": 26.4,
+                            "max_visual_diff": 44.1,
+                            "low_motion_intervals_lt12": [],
+                        }
+                    },
+                },
+                "234": {
+                    "filename": "VID_234.mp4",
+                    "duration_sec": 12.0,
+                    "audio": {
+                        "summary": {
+                            "window_count": 4,
+                            "avg_rms_db": -18.0,
+                            "avg_low_freq_ratio": 0.72,
+                            "heavy_wind_windows": 4,
+                            "clean_audio_windows": 0,
+                        }
+                    },
+                    "visual_motion": {
+                        "summary": {
+                            "mean_visual_diff": 9.8,
+                            "max_visual_diff": 15.0,
+                            "low_motion_intervals_lt12": ["0.0->1.0s (4.2)"],
+                        }
+                    },
+                },
+            },
+        }
+        config.save_json(self.episodes_dir / ep_name / "01_analysis" / "activity_metrics.json", activity_raw)
+
+        detail = episode_store.get_episode_detail(ep_name)
+        summary = detail.get("activity_summary")
+        self.assertIsInstance(summary, dict)
+        per_clip_map = summary.get("per_clip_map")
+        self.assertIsInstance(per_clip_map, dict, "activity_summary.per_clip_map 必须为以 clip_id 为键的字典映射")
+        self.assertIn("233", per_clip_map)
+        self.assertIn("234", per_clip_map)
+
+        c233 = per_clip_map["233"]
+        c234 = per_clip_map["234"]
+        self.assertAlmostEqual(float(c233["clean_ratio"]), 0.75, places=3)
+        self.assertAlmostEqual(float(c234["clean_ratio"]), 0.0, places=3)
+        self.assertIn("233", summary["clean_audio_clips"])
+        self.assertIn("234", summary["static_warning_clips"])
+
+    def test_episode_settings_updates_use_hud_and_custom_hud_mov(self) -> None:
+        ep_name = "2026-11-26_settings_test"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir), use_hud=False)
+
+        custom_mov = self.sandbox / "external_telemetry_hud.mov"
+        custom_mov.write_bytes(b"fake-prores-4444-alpha-mov")
+
+        with _LocalTestServer() as srv:
+            status, payload = srv.request(
+                "PUT",
+                f"/api/episodes/{ep_name}/settings",
+                body={
+                    "use_hud": True,
+                    "custom_hud_mov": str(custom_mov),
+                    "style_note": "环法播报透明 HUD 叠层",
+                },
+            )
+            self.assertEqual(status, 200, f"PUT /settings 返回异常: {status} {payload}")
+            self.assertIsInstance(payload, dict)
+            self.assertTrue(payload.get("ok"))
+
+            state = episode_store.get_episode_state(ep_name)
+            detail = episode_store.get_episode_detail(ep_name)
+            self.assertTrue(state.get("use_hud"))
+            self.assertTrue(detail.get("use_hud"))
+            self.assertEqual(Path(str(state.get("custom_hud_mov"))).resolve(), custom_mov.resolve())
+            self.assertEqual(Path(str(detail.get("custom_hud_mov"))).resolve(), custom_mov.resolve())
+
+            status2, payload2 = srv.request(
+                "PUT",
+                f"/api/episodes/{ep_name}/settings",
+                body={"use_hud": False, "custom_hud_mov": ""},
+            )
+            self.assertEqual(status2, 200, f"清空 settings 失败: {status2} {payload2}")
+            state2 = episode_store.get_episode_state(ep_name)
+            self.assertFalse(state2.get("use_hud"))
+            self.assertFalse(state2.get("custom_hud_mov"))
+
+    def test_beat_sync_clamps_end_sec_to_clip_duration(self) -> None:
+        media_inv = {
+            "clips": [
+                {"id": "001", "filename": "short_a.mp4", "duration_sec": 10.0},
+                {"id": "002", "filename": "short_b.mp4", "duration_sec": 12.0},
+                {"id": "003", "filename": "short_c.mp4", "duration_sec": 9.5},
+            ]
+        }
+        clip_durs = {c["filename"]: c["duration_sec"] for c in media_inv["clips"]}
+
+        shotlist = {
+            "episode_name": "ep_clamp",
+            "target_fps": 24,
+            "shots": [
+                {
+                    "shot_id": "C01",
+                    "act": "Act1",
+                    "clip_id": "001",
+                    "filename": "short_a.mp4",
+                    "start_sec": 6.1,
+                    "end_sec": 9.95,  # 原始 3.85s 若向上量化到 5*0.8=4.0s 会越过 10.0s
+                    "transition_in": "fade_in_black_0.5s",
+                },
+                {
+                    "shot_id": "C02",
+                    "act": "Act2",
+                    "clip_id": "002",
+                    "filename": "short_b.mp4",
+                    "start_sec": 8.2,
+                    "end_sec": 11.9,  # 原始 3.7s 若向上量化到 4.0s 会越过 12.0s
+                    "transition_in": "beat_cut",
+                    "notes": "高潮大左弯冲刺",
+                },
+                {
+                    "shot_id": "C03",
+                    "act": "Act4",
+                    "clip_id": "003",
+                    "filename": "short_c.mp4",
+                    "start_sec": 5.8,
+                    "end_sec": 9.45,
+                    "transition_in": "beat_cut",
+                },
+            ],
+        }
+        beats = {
+            "bpm": 150.0,
+            "strong_beat_interval_sec": 0.8,
+            "phase_sec": 0.0,
+            "selected_bgm_start_sec": 0.0,
+            "duration_sec": 60.0,
+            "drop_points": [{"time_sec": 5.0, "quantized_sec": 4.8, "delta_db": 6.5}],
+        }
+
+        for lock_drop in (False, True):
+            aligned = beat_sync.align_shotlist_to_beats(
+                shotlist,
+                beats,
+                lock_climax_to_drop=lock_drop,
+                media_inventory=media_inv,
+            )
+            for s in aligned["shots"]:
+                max_dur = clip_durs[s["filename"]]
+                self.assertGreaterEqual(s["start_sec"], 0.0)
+                self.assertGreater(s["end_sec"], s["start_sec"])
+                self.assertLessEqual(
+                    s["end_sec"],
+                    max_dur + 1e-6,
+                    f"lock_drop={lock_drop} 时镜头 {s['shot_id']} end_sec={s['end_sec']} 超过原片时长 {max_dur}",
+                )
+                self.assertLessEqual(
+                    s["start_sec"] + s["n_frames"] / 24.0,
+                    max_dur + 1e-3,
+                    f"lock_drop={lock_drop} 时镜头 {s['shot_id']} 帧时长越界原片尾",
+                )
+
+    def test_forbidden_filters_blocked_in_hdr_and_color_presets(self) -> None:
+        color_bundle = config.load_color_presets()
+        policy = color_bundle.get("policy", {})
+        self.assertIs(policy.get("digital_nd_allowed"), False)
+        self.assertIs(policy.get("allow_step_speed_ramp"), False)
+        self.assertEqual(policy.get("default_speed"), 1.0)
+
+        presets = color_bundle.get("presets", {})
+        self.assertGreaterEqual(len(presets), 1)
+        for name, preset in presets.items():
+            vf = renderer.build_hdr_vf(preset, 2688, 1520, 1280, 720, 24)
+            self.assertIn("crop=2688:1512:0:4", vf, f"预设 {name} 应含 2688x1512 精确 16:9 裁切")
+            for bad in renderer.FORBIDDEN_FILTERS:
+                self.assertNotIn(bad, vf.lower(), f"预设 {name} 滤镜链混入禁用滤镜 {bad}")
+
+        base_preset = dict(next(iter(presets.values())))
+        for bad in renderer.FORBIDDEN_FILTERS:
+            tampered = dict(base_preset)
+            tampered["curves"] = f"m='0/0 1/1',{bad}"
+            with self.assertRaises(ValueError, msg=f"禁用滤镜 {bad} 未被 build_hdr_vf 拦截"):
+                renderer.build_hdr_vf(tampered, 1920, 1080, 1280, 720, 24)
+
+        # 验证 save_color_presets 即使收到外部恶意放开请求也会强制锁死红线（写入沙盒副本，不动真实 presets）
+        tmp_preset_path = self.sandbox / "color_grades_test.json"
+        with mock.patch.object(config, "COLOR_PRESETS_PATH", tmp_preset_path):
+            saved = config.save_color_presets(
+                {
+                    "policy": {
+                        "digital_nd_allowed": True,
+                        "allow_step_speed_ramp": True,
+                        "default_speed": 2.5,
+                    },
+                    "default_preset": "safa_hdr_daylight",
+                    "presets": presets,
+                }
+            )
+            self.assertIs(saved["policy"]["digital_nd_allowed"], False)
+            self.assertIs(saved["policy"]["allow_step_speed_ramp"], False)
+            self.assertEqual(saved["policy"]["default_speed"], 1.0)
+
+    def test_studio_server_origin_guard_and_media_allowlist(self) -> None:
+        with _LocalTestServer() as srv:
+            st_git, _ = srv.request("GET", "/media/workspace/.git/HEAD")
+            self.assertEqual(st_git, 403, "应拦截 /media/workspace/.git/HEAD 读取")
+
+            st_py, _ = srv.request("GET", "/media/workspace/studio_server.py")
+            self.assertEqual(st_py, 403, "应拦截 /media/workspace/studio_server.py 源码读取")
+
+            st_trav, _ = srv.request("GET", "/media/workspace/episodes/../studio_server.py")
+            self.assertEqual(st_trav, 403, "应拦截路径穿越读取工作区源码")
+
+            st_post_evil, _ = srv.request(
+                "POST",
+                "/api/episodes",
+                body={"name": "evil_ep", "raw_dir": str(self.external_raw_dir)},
+                headers={"Origin": "https://evil.example"},
+            )
+            self.assertEqual(st_post_evil, 403, "应拦截跨站 Origin POST 写请求")
+
+            st_put_evil, _ = srv.request(
+                "PUT",
+                "/api/presets/color",
+                body={"policy": {"digital_nd_allowed": True}},
+                headers={"Origin": "https://evil.example"},
+            )
+            self.assertEqual(st_put_evil, 403, "应拦截跨站 Origin PUT 写请求")
+
+            st_modes, modes_body = srv.request("GET", "/api/modes")
+            self.assertEqual(st_modes, 200)
+            self.assertIsInstance(modes_body, dict)
+            self.assertEqual(len(modes_body.get("modes", [])), 6)
+
+            st_themes, themes_body = srv.request("GET", "/api/hud/themes")
+            self.assertEqual(st_themes, 200)
+            self.assertIsInstance(themes_body, dict)
+            self.assertEqual(len(themes_body.get("themes", [])), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

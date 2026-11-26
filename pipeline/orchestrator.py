@@ -224,7 +224,7 @@ class MultiAgentOrchestrator:
                 st["started_at"] = now
                 st["finished_at"] = None
                 st["_t0"] = time.time()
-            elif status in ("completed", "failed", "waiting_gate"):
+            elif status in ("completed", "failed", "waiting_gate", "cancelled"):
                 st["finished_at"] = now
                 t0 = st.get("_t0")
                 if t0:
@@ -279,8 +279,82 @@ class MultiAgentOrchestrator:
         t.start()
         return {"ok": True, "run_id": run_id, "mode": mode, "agent_id": agent_id}
 
+    def _is_cancelled(self, episode_name: str) -> bool:
+        fn = getattr(config, "is_cancelled", None)
+        return bool(callable(fn) and fn(episode_name))
+
+    def _reset_cancel_flag(self, episode_name: str) -> None:
+        fn = getattr(config, "reset_cancel_flag", None)
+        if callable(fn):
+            fn(episode_name)
+
+    def _raise_if_cancelled(self, episode_name: str) -> None:
+        if self._is_cancelled(episode_name):
+            raise RuntimeError("任务已被用户中止")
+
+    def cancel_run(self, episode_name: str) -> Dict[str, Any]:
+        """协作式中止指定期次的在途多智能体任务，并终止其追踪中的 FFmpeg 子进程。"""
+        with self._lock:
+            run_id = self._active_runs.get(episode_name)
+            states = self._agent_states.get(episode_name, {})
+            running_agents = [
+                aid for aid, st in states.items() if st.get("status") == "running"
+            ]
+
+        if not run_id:
+            return {
+                "cancelled": False,
+                "run_id": None,
+                "terminated_procs": 0,
+                "message": f"期次 {episode_name} 当前无在途任务",
+            }
+
+        req_fn = getattr(config, "request_cancel", None)
+        terminated_procs = 0
+        if callable(req_fn):
+            raw_term = req_fn(episode_name)
+            if isinstance(raw_term, dict):
+                terminated_procs = int(raw_term.get("terminated_procs", raw_term.get("killed", 0)) or 0)
+            elif isinstance(raw_term, (list, tuple, set)):
+                terminated_procs = len(raw_term)
+            elif isinstance(raw_term, int):
+                terminated_procs = raw_term
+
+        for aid in running_agents:
+            self._set_agent(
+                episode_name,
+                run_id,
+                aid,
+                "cancelled",
+                summary="已中止：用户主动取消任务",
+            )
+
+        self._emit_log(
+            episode_name,
+            run_id,
+            "orchestrator",
+            f"已中止在途任务（{run_id}），已终止 {terminated_procs} 个子进程。",
+            level="warn",
+        )
+        self.bus.publish(
+            "episode_updated",
+            {
+                "episode": episode_name,
+                "run_id": run_id,
+                "status": "cancelled",
+                "terminated_procs": terminated_procs,
+            },
+        )
+        return {
+            "cancelled": True,
+            "run_id": run_id,
+            "terminated_procs": terminated_procs,
+        }
+
     def _progress_factory(self, episode_name: str, run_id: str, agent_id: str) -> Callable[[int, str], None]:
         def _cb(percent: int, message: str) -> None:
+            if self._is_cancelled(episode_name):
+                return
             self._set_agent(episode_name, run_id, agent_id, "running", percent=percent, summary=message)
             self._emit_log(episode_name, run_id, agent_id, f"[{percent}%] {message}")
             self.bus.publish(
@@ -314,6 +388,7 @@ class MultiAgentOrchestrator:
         self._emit_log(episode_name, run_id, agent_id, f"开始执行 {agent_id}")
 
         try:
+            self._raise_if_cancelled(episode_name)
             detail = episode_store.get_episode_detail(episode_name)
             result: Dict[str, Any] = {}
             artifacts: List[str] = []
@@ -369,6 +444,7 @@ class MultiAgentOrchestrator:
                     target_duration_sec=target_dur,
                     bgm_filename=bgm_file,
                     video_mode=video_mode,
+                    overwrite_active=True,
                     progress_cb=cb,
                 )
                 artifacts.extend(["01_analysis/shotlist_active.json", "01_analysis/shotlist_active.md"])
@@ -431,6 +507,10 @@ class MultiAgentOrchestrator:
                         self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
                         self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
                         return {"blocked": True, "gate": "gate_1_shotlist"}
+                    if render_mode == "final" and gates.get("gate_2_preview", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                        self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 2 预览验收")
+                        self._emit_log(episode_name, run_id, agent_id, "闸门 2（预览验收）尚未通过，竖屏终版渲染已阻断。", level="warn")
+                        return {"blocked": True, "gate": "gate_2_preview"}
                     v_opts = {
                         "layout": mode_meta.get("vertical_layout", "cinema_blur"),
                         "target_duration_sec": mode_meta.get("default_duration_sec", 25.0),
@@ -442,7 +522,9 @@ class MultiAgentOrchestrator:
                         progress_cb=cb,
                     )
                     artifacts.append(res.get("rel_path", ""))
-                    summary = f"竖屏渲染完成：{res.get('filename')}（9:16 {res.get('layout')} · {res.get('size_mb')} MB · {res.get('elapsed_sec')}s）"
+                    cs = res.get("cache_stats") or {}
+                    cache_tag = f" · 缓存{cs.get('hits', 0)}/{cs.get('total', 0)}" if cs else ""
+                    summary = f"竖屏渲染完成：{res.get('filename')}（9:16 {res.get('layout')} · {res.get('size_mb')} MB{cache_tag} · {res.get('elapsed_sec')}s）"
                     result = res
                 else:
                     if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
@@ -491,6 +573,7 @@ class MultiAgentOrchestrator:
             else:
                 raise ValueError(f"未知智能体 ID: {agent_id}")
 
+            self._raise_if_cancelled(episode_name)
             self._set_agent(
                 episode_name,
                 run_id,
@@ -506,6 +589,10 @@ class MultiAgentOrchestrator:
 
         except Exception as exc:
             err_msg = str(exc)
+            if self._is_cancelled(episode_name) or "任务已被用户中止" in err_msg:
+                self._set_agent(episode_name, run_id, agent_id, "cancelled", summary="已中止：用户主动取消任务")
+                self._emit_log(episode_name, run_id, agent_id, "任务已被用户中止", level="warn")
+                raise RuntimeError("任务已被用户中止") from exc
             self._set_agent(episode_name, run_id, agent_id, "failed", summary=f"失败：{err_msg}")
             self._emit_log(episode_name, run_id, agent_id, f"异常：{err_msg}\n{traceback.format_exc(limit=4)}", level="error")
             raise
@@ -521,6 +608,7 @@ class MultiAgentOrchestrator:
         started_at = _now_iso()
         status = "completed"
         summary = ""
+        self._reset_cancel_flag(episode_name)
         try:
             # 自动决策下一步阶段
             effective_mode = mode
@@ -556,6 +644,7 @@ class MultiAgentOrchestrator:
                     ins_res = f_ins.result()
                     mus_res = f_mus.result()
 
+                self._raise_if_cancelled(episode_name)
                 if ins_res.get("inventory", {}).get("episode_config", {}).get("freeframe_detected"):
                     status = "waiting_gate"
                     summary = "检测到 FreeFrame 未固化视频，已暂停等待用户选择预处理方案"
@@ -568,6 +657,7 @@ class MultiAgentOrchestrator:
                         "visual_director",
                         {**options, "bgm_filename": bgm_name},
                     )
+                    self._raise_if_cancelled(episode_name)
                     self._execute_single_agent(
                         episode_name,
                         run_id,
@@ -590,6 +680,7 @@ class MultiAgentOrchestrator:
                     status = "waiting_gate"
                     summary = "已阻断：请先审批通过闸门 1（分镜单）"
                 else:
+                    self._raise_if_cancelled(episode_name)
                     self._execute_single_agent(
                         episode_name,
                         run_id,
@@ -612,6 +703,7 @@ class MultiAgentOrchestrator:
                     status = "waiting_gate"
                     summary = "已阻断：请先审批通过闸门 2（预览验收）"
                 else:
+                    self._raise_if_cancelled(episode_name)
                     self._execute_single_agent(
                         episode_name,
                         run_id,
@@ -633,6 +725,7 @@ class MultiAgentOrchestrator:
                     "render_engineer",
                     {**options, "render_mode": "vertical"},
                 )
+                self._raise_if_cancelled(episode_name)
                 self._execute_single_agent(
                     episode_name,
                     run_id,
@@ -645,9 +738,15 @@ class MultiAgentOrchestrator:
                 raise ValueError(f"不支持的执行模式: {effective_mode}")
 
         except Exception as exc:
-            status = "failed"
-            summary = f"工作流异常中止：{exc}"
-            self._emit_log(episode_name, run_id, "orchestrator", summary, level="error")
+            err_msg = str(exc)
+            if self._is_cancelled(episode_name) or "任务已被用户中止" in err_msg:
+                status = "cancelled"
+                summary = "任务已被用户中止"
+                self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
+            else:
+                status = "failed"
+                summary = f"工作流异常中止：{exc}"
+                self._emit_log(episode_name, run_id, "orchestrator", summary, level="error")
         finally:
             self._persist_run_record(
                 episode_name,

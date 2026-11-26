@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -31,13 +33,19 @@ from pipeline.config import (
     safe_rel_path,
 )
 from pipeline.episode_store import append_production_log, get_episode_dir, get_episode_state, load_shotlist
+from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.renderer import (
+    _build_timeline_hud_samples,
+    _check_cancelled,
     _pick_preset_for_shot,
     _probe_dims_and_audio,
+    _probe_vcodec,
+    _resolve_custom_hud_path,
     _run_ffmpeg,
     _two_pass_loudnorm,
     build_hdr_vf,
 )
+from pipeline.telemetry import parse_telemetry_file
 
 
 def pick_vertical_highlight_shots(
@@ -168,13 +176,50 @@ def _render_vertical_overlay_png(
     return out_png
 
 
+def _compute_vertical_segment_fingerprint(
+    src_path: Path,
+    start_sec: float,
+    n_frames: int,
+    fps: int,
+    out_w: int,
+    out_h: int,
+    layout: str,
+    fc: str,
+    af: str,
+    has_audio: bool,
+    vcodec: str,
+    use_vt: bool,
+) -> str:
+    """计算 9:16 竖屏单镜切片 SHA-256 指纹（任一源文件、裁切时间、版式、HDR 调色或音频参数变化即失效）。"""
+    st = src_path.stat()
+    payload = {
+        "schema": "vseg_cache_v1",
+        "src": str(src_path.resolve()),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "start_sec": round(start_sec, 4),
+        "n_frames": int(n_frames),
+        "fps": int(fps),
+        "out_w": int(out_w),
+        "out_h": int(out_h),
+        "layout": layout,
+        "fc": fc,
+        "af": af if has_audio else "__null_audio__",
+        "vcodec": vcodec,
+        "use_vt": bool(use_vt),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
 def render_vertical_highlight(
     episode_name: str,
     options: dict[str, Any] | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
-    """从当前期次横屏分镜一键派生 1080x1920（9:16）竖屏高光切片 vertical-vN.mp4。"""
+    """从当前期次横屏分镜一键派生 1080x1920（9:16）竖屏高光切片 vertical-vN.mp4（支持增量缓存与调色后 9:16 透明 HUD）。"""
     t0 = time.time()
+    _check_cancelled(episode_name)
     opts = dict(options or {})
     layout = str(opts.get("layout") or "cinema_blur")
     if layout not in ("cinema_blur", "crop_fill"):
@@ -195,6 +240,32 @@ def render_vertical_highlight(
     beats = load_json(ep_dir / "01_analysis" / "beats.json", default={}) or {}
     grid = float(beats.get("strong_beat_interval_sec") or (shotlist.get("bgm") or {}).get("strong_beat_interval_sec") or 0.8)
 
+    # 确定 9:16 HUD 开关与硬红线同步核验（调色后叠加）
+    use_hud = bool(opts.get("use_hud") if opts.get("use_hud") is not None else state.get("use_hud", False))
+    hud_style = str(opts.get("hud_style") or "vertical_pill")
+    custom_hud_path = _resolve_custom_hud_path(opts.get("custom_hud_mov") or state.get("custom_hud_mov"), ep_dir)
+    custom_hud_used = bool(use_hud and custom_hud_path is not None)
+    hud_offset_sec: float | None = None
+    telemetry_points: list[dict[str, Any]] = []
+    if use_hud and not custom_hud_used:
+        sync_info = load_json(ep_dir / "01_analysis" / "hud_sync_verified.json", default=None)
+        if not isinstance(sync_info, dict) or not sync_info.get("verified") or len(sync_info.get("events", [])) < 2:
+            raise ValueError(
+                "红线拦截：竖屏启用 HUD 叠层前必须先通过 >=2 个视觉物理事件点完成时间同步核验（hud_sync_verified.json）"
+            )
+        hud_offset_sec = float(
+            opts["verified_offset_sec"]
+            if opts.get("verified_offset_sec") is not None
+            else sync_info["offset_sec"]
+        )
+        pts_cache = load_json(ep_dir / "01_analysis" / "telemetry_points.json", default=None)
+        if isinstance(pts_cache, dict) and pts_cache.get("points"):
+            telemetry_points = pts_cache["points"]
+        elif state.get("telemetry_file") and Path(state["telemetry_file"]).is_file():
+            telemetry_points = parse_telemetry_file(state["telemetry_file"])["points"]
+        else:
+            raise FileNotFoundError("竖屏启用 HUD 但未找到遥测轨迹点文件")
+
     emit_progress(progress_cb, 8, "智能精选高光镜头并编排 9:16 紧凑节奏...")
     selected_shots = pick_vertical_highlight_shots(
         shotlist,
@@ -210,6 +281,14 @@ def render_vertical_highlight(
     work_dir = ep_dir / "02_work" / f"segments_{stem_tag}"
     assert_not_raw_write(work_dir, raw_dirs=raw_dirs)
     work_dir.mkdir(parents=True, exist_ok=True)
+
+    use_cache = bool(opts.get("use_cache", True))
+    cache_dir = ep_dir / "02_work" / "segment_cache"
+    if use_cache:
+        assert_not_raw_write(cache_dir, raw_dirs=raw_dirs)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_hits = 0
+    cache_misses = 0
 
     color_data = load_color_presets()
     presets_map = color_data.get("presets", {})
@@ -233,17 +312,14 @@ def render_vertical_highlight(
             clip_lookup[str(c.get("filename", ""))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
-    # Step 1: 逐镜 HDR 调色 + 竖屏构图切片
+    # Step 1: 逐镜 HDR 调色 + 竖屏构图切片（支持 SHA-256 增量指纹缓存）
     seg_files: list[Path] = []
     total_frames = 0
+    timeline_cursor = 0.0
 
     for idx, shot in enumerate(selected_shots):
+        _check_cancelled(episode_name)
         shot_label = str(shot.get("shot_id", f"V{idx + 1:02d}"))
-        emit_progress(
-            progress_cb,
-            12 + int(50 * idx / max(1, len(selected_shots))),
-            f"渲染竖屏高光段 {idx + 1}/{len(selected_shots)}: {shot_label} ({layout})",
-        )
 
         cinfo = clip_lookup.get(str(shot.get("filename", ""))) or clip_lookup.get(str(shot.get("clip_id", ""))) or {}
         src_path = Path(cinfo["abs_path"]) if cinfo.get("abs_path") else (raw_dir_path / str(shot.get("filename", "")))
@@ -261,6 +337,12 @@ def render_vertical_highlight(
         n_frames = max(fps, int(round(dur_req * fps)))
         dur_sec = n_frames / float(fps)
         total_frames += n_frames
+
+        shot["timeline_in_sec"] = round(timeline_cursor, 4)
+        shot["timeline_out_sec"] = round(timeline_cursor + dur_sec, 4)
+        shot["out_dur_sec"] = round(dur_sec, 6)
+        shot["n_frames"] = n_frames
+        timeline_cursor += dur_sec
 
         _, preset_dict = _pick_preset_for_shot(shot, presets_map, default_daylight, default_golden)
         # 主画面严格调用 build_hdr_vf（零假 ND 模糊）
@@ -300,41 +382,76 @@ def render_vertical_highlight(
                 f"scale={out_w}:{out_h}:flags=lanczos,setsar=1:1,format=yuv420p{fade_suffix}[vout]"
             )
 
-        seg_path = work_dir / f"vseg_{idx + 1:02d}_{shot_label}.mp4"
-        assert_not_raw_write(seg_path, raw_dirs=raw_dirs)
+        fp_hash = _compute_vertical_segment_fingerprint(
+            src_path=src_path,
+            start_sec=start_sec,
+            n_frames=n_frames,
+            fps=fps,
+            out_w=out_w,
+            out_h=out_h,
+            layout=layout,
+            fc=fc,
+            af=af,
+            has_audio=has_audio,
+            vcodec=vcodec,
+            use_vt=use_vt,
+        )
+        cached_path = cache_dir / f"vseg_{fp_hash}.mp4"
 
-        if has_audio:
-            cmd = [
-                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                "-ss", f"{start_sec:.3f}", "-i", str(src_path),
-                "-filter_complex", fc,
-                "-map", "[vout]", "-map", "0:a:0",
-                "-frames:v", str(n_frames),
-                "-af", af,
-                "-video_track_timescale", str(fps * 1000),
-                *enc_seg, "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
-                str(seg_path),
-            ]
+        if use_cache and cached_path.is_file() and cached_path.stat().st_size > 1024:
+            cache_hits += 1
+            seg_path = cached_path
+            emit_progress(
+                progress_cb,
+                12 + int(50 * (idx + 1) / max(1, len(selected_shots))),
+                f"⚡ 复用竖屏缓存 {idx + 1}/{len(selected_shots)}: {shot_label}（已命中 {cache_hits} 镜）",
+            )
         else:
-            cmd = [
-                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                "-ss", f"{start_sec:.3f}", "-i", str(src_path),
-                "-f", "lavfi", "-t", f"{dur_sec:.6f}", "-i", "anullsrc=r=48000:cl=stereo",
-                "-filter_complex", fc,
-                "-map", "[vout]", "-map", "1:a:0",
-                "-frames:v", str(n_frames),
-                "-video_track_timescale", str(fps * 1000),
-                *enc_seg, "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
-                str(seg_path),
-            ]
-        _run_ffmpeg(cmd, f"竖屏切片 {shot_label} 失败")
+            cache_misses += 1
+            emit_progress(
+                progress_cb,
+                12 + int(50 * idx / max(1, len(selected_shots))),
+                f"渲染竖屏高光段 {idx + 1}/{len(selected_shots)}: {shot_label} ({layout})",
+            )
+            target_path = cached_path if use_cache else (work_dir / f"vseg_{idx + 1:02d}_{shot_label}.mp4")
+            tmp_target = target_path.with_name(f".tmp_{target_path.name}")
+            assert_not_raw_write(tmp_target, raw_dirs=raw_dirs)
+
+            if has_audio:
+                cmd = [
+                    FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{start_sec:.3f}", "-i", str(src_path),
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "0:a:0",
+                    "-frames:v", str(n_frames),
+                    "-af", af,
+                    "-video_track_timescale", str(fps * 1000),
+                    *enc_seg, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+                    str(tmp_target),
+                ]
+            else:
+                cmd = [
+                    FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", f"{start_sec:.3f}", "-i", str(src_path),
+                    "-f", "lavfi", "-t", f"{dur_sec:.6f}", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-filter_complex", fc,
+                    "-map", "[vout]", "-map", "1:a:0",
+                    "-frames:v", str(n_frames),
+                    "-video_track_timescale", str(fps * 1000),
+                    *enc_seg, "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
+                    str(tmp_target),
+                ]
+            _run_ffmpeg(cmd, f"竖屏切片 {shot_label} 失败", episode_name=episode_name)
+            tmp_target.replace(target_path)
+            seg_path = target_path
         seg_files.append(seg_path)
 
     total_dur = round(total_frames / float(fps), 3)
 
     # Step 2: 拼接视频 + 提取环境音
+    _check_cancelled(episode_name)
     emit_progress(progress_cb, 68, "拼接竖屏时间线并匹配 BGM Drop 燃点段落...")
     list_txt = work_dir / "concat_vertical.txt"
     list_txt.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in seg_files) + "\n", encoding="utf-8")
@@ -342,15 +459,18 @@ def render_vertical_highlight(
     _run_ffmpeg(
         [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(list_txt), "-c", "copy", str(video_concat)],
         "竖屏片段拼接失败",
+        episode_name=episode_name,
     )
 
     ambient_wav = work_dir / "ambient_v.wav"
     _run_ffmpeg(
         [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_concat), "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(ambient_wav)],
         "竖屏环境音提取失败",
+        episode_name=episode_name,
     )
 
     # Step 3: BGM 自动定位 Drop 前 2 拍切入，开场即高燃 + 两遍 loudnorm
+    _check_cancelled(episode_name)
     bgm_meta = shotlist.get("bgm") or {}
     bgm_file_path: Path | None = None
     if bgm_meta.get("file"):
@@ -393,11 +513,12 @@ def render_vertical_highlight(
                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(mix_raw_wav),
             ],
             "竖屏 BGM 混音失败",
+            episode_name=episode_name,
         )
     else:
         mix_raw_wav = ambient_wav
 
-    emit_progress(progress_cb, 82, "执行两遍 EBU R128 响度归一与极简竖屏包装合成...")
+    emit_progress(progress_cb, 80, "执行两遍 EBU R128 响度归一与极简竖屏包装合成...")
     mix_norm_m4a = work_dir / "mix_v_norm.m4a"
     loudnorm_measured = _two_pass_loudnorm(
         mix_raw_wav,
@@ -406,9 +527,41 @@ def render_vertical_highlight(
         target_tp=float(audio_master.get("target_tp", -1.2)),
         target_lra=float(audio_master.get("target_lra", 7.0)),
         raw_dirs=raw_dirs,
+        episode_name=episode_name,
     )
 
-    # Step 4: cinema_blur 叠极简顶部/底部文字包装并最终封装
+    # 可选 9:16 透明 HUD 渲染（严格在 HDR 调色之后合成）
+    _check_cancelled(episode_name)
+    hud_mov: Path | None = None
+    if use_hud:
+        if custom_hud_used and custom_hud_path is not None:
+            emit_progress(progress_cb, 86, f"加载外部透明 HUD 叠层（调色后叠加）：{custom_hud_path.name}...")
+            hud_mov = custom_hud_path
+        else:
+            emit_progress(progress_cb, 86, f"渲染 9:16 透明 HUD 叠层 ({hud_style}，调色后叠加)...")
+            tl_samples = _build_timeline_hud_samples(
+                selected_shots,
+                total_dur,
+                telemetry_points,
+                clip_lookup,
+                float(hud_offset_sec or 0.0),
+                hud_fps=4,
+            )
+            hud_mov = ep_dir / "02_work" / "hud_overlay" / f"hud_{stem_tag}.mov"
+            render_hud_overlay_video(
+                episode_name=episode_name,
+                telemetry_points=telemetry_points,
+                timeline_samples=tl_samples,
+                width=out_w,
+                height=out_h,
+                fps=fps,
+                out_mov=hud_mov,
+                hud_config=load_hud_config(),
+                hud_style=hud_style,
+            )
+
+    # Step 4: cinema_blur 叠极简顶部/底部文字包装 + 可选 1080x1920 透明 HUD 叠层并最终封装
+    _check_cancelled(episode_name)
     headline = str(opts.get("headline") or "").strip()
     subline = str(opts.get("subline") or "").strip()
     if layout == "cinema_blur" and not headline:
@@ -430,39 +583,69 @@ def render_vertical_highlight(
         )
 
     assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+    final_inputs: list[str] = ["-i", str(video_concat)]
+    ov_fc: list[str] = []
+    cur_v = "0:v"
+    next_in = 1
+
     if overlay_png and overlay_png.is_file():
-        _run_ffmpeg(
-            [
-                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(video_concat),
-                "-loop", "1", "-t", f"{total_dur:.4f}", "-i", str(overlay_png),
-                "-i", str(mix_norm_m4a),
-                "-filter_complex", "[0:v][1:v]overlay=0:0:shortest=1:format=auto[vfin]",
-                "-map", "[vfin]", "-map", "2:a:0",
-                *enc_final, "-pix_fmt", "yuv420p",
-                "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                "-c:a", "copy", "-movflags", "+faststart", "-shortest",
-                str(out_mp4),
-            ],
-            f"竖屏成片封装 {out_mp4.name} 失败",
-        )
+        final_inputs.extend(["-loop", "1", "-t", f"{total_dur:.4f}", "-i", str(overlay_png)])
+        ov_fc.append(f"[{cur_v}][{next_in}:v]overlay=0:0:shortest=1:format=auto[v_txt]")
+        cur_v = "v_txt"
+        next_in += 1
+
+    if hud_mov and hud_mov.is_file():
+        if hud_mov.suffix.lower() == ".webm":
+            hud_vc = _probe_vcodec(hud_mov)
+            if hud_vc == "vp9":
+                final_inputs.extend(["-c:v", "libvpx-vp9"])
+            elif hud_vc == "vp8":
+                final_inputs.extend(["-c:v", "libvpx"])
+        final_inputs.extend(["-i", str(hud_mov)])
+        if custom_hud_used:
+            ov_fc.append(f"[{next_in}:v]scale={out_w}:{out_h}:flags=lanczos,format=rgba[vhud_ext]")
+            ov_fc.append(f"[{cur_v}][vhud_ext]overlay=0:0:shortest=1:format=auto[v_hud]")
+        else:
+            ov_fc.append(f"[{cur_v}][{next_in}:v]overlay=0:0:shortest=1:format=auto[v_hud]")
+        cur_v = "v_hud"
+        next_in += 1
+
+    final_inputs.extend(["-i", str(mix_norm_m4a)])
+    a_idx = next_in
+
+    mux_cmd = [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", *final_inputs]
+    if ov_fc:
+        mux_cmd.extend(["-filter_complex", ";".join(ov_fc), "-map", f"[{cur_v}]"])
     else:
-        _run_ffmpeg(
-            [
-                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(video_concat), "-i", str(mix_norm_m4a),
-                "-map", "0:v:0", "-map", "1:a:0",
-                *enc_final, "-pix_fmt", "yuv420p",
-                "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                "-c:a", "copy", "-movflags", "+faststart", "-shortest",
-                str(out_mp4),
-            ],
-            f"竖屏成片封装 {out_mp4.name} 失败",
-        )
+        mux_cmd.extend(["-map", "0:v:0"])
+    mux_cmd.extend(
+        [
+            "-map", f"{a_idx}:a:0",
+            *enc_final, "-pix_fmt", "yuv420p",
+            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+            "-c:a", "copy", "-movflags", "+faststart", "-shortest",
+            str(out_mp4),
+        ]
+    )
+    _run_ffmpeg(mux_cmd, f"竖屏成片封装 {out_mp4.name} 失败", episode_name=episode_name)
 
     size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
     elapsed_sec = round(time.time() - t0, 2)
     shot_id_list = [s.get("shot_id") for s in selected_shots]
+    cache_stats = {
+        "enabled": use_cache,
+        "hits": cache_hits,
+        "misses": cache_misses,
+        "total": len(selected_shots),
+        "hit_ratio_pct": round((cache_hits / max(1, len(selected_shots))) * 100.0, 1),
+        "elapsed_sec": elapsed_sec,
+    }
+    hud_log_desc = "关闭"
+    if use_hud:
+        if custom_hud_used and custom_hud_path is not None:
+            hud_log_desc = f"已叠加外部透明 HUD 叠层 {safe_rel_path(custom_hud_path)}（调色后叠加）"
+        else:
+            hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec}s）"
 
     append_production_log(
         episode_name,
@@ -470,13 +653,19 @@ def render_vertical_highlight(
         (
             f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`，耗时 `{elapsed_sec}s`）\n"
             f"- **版式规格**：`1080x1920 (9:16)` · `{layout}` · `{fps}fps` · 全 `1.0x` 原速（零假 ND）\n"
+            f"- **增量缓存**：`{'开启' if use_cache else '关闭'}`（命中 `{cache_hits}/{len(selected_shots)}` 镜，`{cache_stats['hit_ratio_pct']}%`）\n"
+            f"- **HUD 叠层**：`{hud_log_desc}`\n"
             f"- **精选镜头**：`{', '.join(str(x) for x in shot_id_list)}`（总时长 `{total_dur:.2f}s`）\n"
             f"- **BGM 燃点切入**：从 `{bgm_start_used:.2f}s` 起播（Drop 前 2 拍切入），已两遍 EBU R128 归一\n"
             f"- **当前验收状态**：`待用户审看竖屏成片`"
         ),
     )
 
-    emit_progress(progress_cb, 100, f"竖屏高光 {out_mp4.name} 渲染完成（{size_mb} MB，耗时 {elapsed_sec}s）")
+    emit_progress(
+        progress_cb,
+        100,
+        f"竖屏高光 {out_mp4.name} 渲染完成（缓存命中 {cache_hits}/{len(selected_shots)}，{size_mb} MB，耗时 {elapsed_sec}s）",
+    )
     return {
         "filename": out_mp4.name,
         "export_filename": out_mp4.name,
@@ -492,5 +681,10 @@ def render_vertical_highlight(
         "elapsed_sec": elapsed_sec,
         "selected_shots": shot_id_list,
         "bgm_start_sec": bgm_start_used,
+        "use_hud": use_hud,
+        "hud_style": hud_style if use_hud else None,
+        "hud_offset_sec": hud_offset_sec,
+        "custom_hud_mov": safe_rel_path(custom_hud_path) if (custom_hud_used and custom_hud_path is not None) else None,
+        "cache_stats": cache_stats,
         "loudnorm_measured": loudnorm_measured,
     }

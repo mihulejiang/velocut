@@ -1,0 +1,627 @@
+import React, { useEffect, useState } from 'react';
+import { Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
+import type { EpisodeDetail, HudThemeMeta } from '../../types';
+import { api, mediaUrl } from '../../api';
+import { cn, StatusPill } from '../ui';
+
+export function MediaTelemetryPanel({
+  episode,
+  hudThemes,
+  hudStyle,
+  onHudStyleChange,
+  onRefresh,
+  onRunAgent,
+  onOpenLightbox,
+  onToast,
+}: {
+  episode: EpisodeDetail;
+  hudThemes: HudThemeMeta[];
+  hudStyle: string;
+  onHudStyleChange: (style: string) => void;
+  onRefresh: () => Promise<void>;
+  onRunAgent: (agentId: string, options?: Record<string, any>) => void;
+  onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
+  onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+}) {
+  const [telePath, setTelePath] = useState('');
+  const [customHudMov, setCustomHudMov] = useState('');
+  const [offsetSec, setOffsetSec] = useState('0.0');
+  const [syncEvents, setSyncEvents] = useState([
+    { clip_filename: '', video_t_sec: '2.0', event_type: 'start_moving', label: '起步加速' },
+    { clip_filename: '', video_t_sec: '12.0', event_type: 'brake_stop', label: '刹停归零' },
+  ]);
+  const [hudPreviewRel, setHudPreviewRel] = useState('');
+  const [previewTs, setPreviewTs] = useState(() => Date.now());
+  const [hudGallery, setHudGallery] = useState<
+    Array<{ id: string; name: string; short_name: string; subtitle: string; rel_path: string; accent_hex: string }>
+  >([]);
+  const [runWhisper, setRunWhisper] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [hudSettingBusy, setHudSettingBusy] = useState(false);
+
+  useEffect(() => {
+    setTelePath(episode.telemetry_file || '');
+  }, [episode.name, episode.telemetry_file]);
+
+  useEffect(() => {
+    setCustomHudMov(episode.custom_hud_mov || '');
+  }, [episode.name, episode.custom_hud_mov]);
+
+  useEffect(() => {
+    if (episode.hud_sync?.offset_sec !== undefined && episode.hud_sync?.offset_sec !== null) {
+      setOffsetSec(String(episode.hud_sync.offset_sec));
+    }
+  }, [episode.name, episode.hud_sync?.offset_sec]);
+
+  useEffect(() => {
+    if (episode.media_inventory?.clips?.length) {
+      const first = episode.media_inventory.clips[0].filename;
+      const last = episode.media_inventory.clips[episode.media_inventory.clips.length - 1].filename;
+      setSyncEvents((prev) =>
+        prev.map((ev, i) => ({
+          ...ev,
+          clip_filename: ev.clip_filename || (i === 0 ? first : last),
+        }))
+      );
+    }
+  }, [episode.name, episode.media_inventory?.clips?.length]);
+
+  const clips = episode.media_inventory?.clips || [];
+  const sheets = episode.contact_sheets || [];
+  const teleSummary = episode.telemetry_summary?.summary || episode.telemetry_summary;
+  const perClipMap = episode.activity_summary?.per_clip_map;
+  const perClipRaw = episode.activity_summary?.per_clip;
+
+  const handleToggleHud = async (next: boolean) => {
+    setHudSettingBusy(true);
+    try {
+      await api.updateEpisodeSettings(episode.name, { use_hud: next });
+      onToast(next ? '已启用本期 HUD 仪表盘' : '已关闭本期 HUD 仪表盘', 'ok');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setHudSettingBusy(false);
+    }
+  };
+
+  const handleSaveCustomHudMov = async () => {
+    setHudSettingBusy(true);
+    try {
+      const cleaned = customHudMov.trim();
+      await api.updateEpisodeSettings(episode.name, { custom_hud_mov: cleaned });
+      onToast(cleaned ? '已保存外部透明 HUD 叠层路径' : '已清除外部透明 HUD 叠层路径', 'ok');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setHudSettingBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3">
+        <div className="min-w-0">
+          <div className="text-[10.5px] text-[var(--text-muted)]">只读原片源路径</div>
+          <div className="mt-0.5 font-mono text-[11px] text-[var(--text-primary)] truncate" title={episode.raw_dir}>
+            {episode.raw_dir || '未设置'}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onRunAgent('media_inspector')}
+          className="inline-flex items-center gap-1 rounded-lg bg-sky-500/90 hover:bg-sky-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+        >
+          <Play className="size-3 fill-current" />
+          重新体检
+        </button>
+      </div>
+
+      {/* Contact Sheets Gallery */}
+      <div>
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-semibold">多模态接触表画廊（点击看大图）</span>
+          <span className="tabular-nums text-[var(--text-muted)]">{sheets.length} 张</span>
+        </div>
+        {sheets.length > 0 ? (
+          <div className="grid grid-cols-2 gap-2">
+            {sheets.map((s, idx) => (
+              <button
+                key={s.name}
+                type="button"
+                onClick={() =>
+                  onOpenLightbox(
+                    sheets.map((x) => ({ url: mediaUrl(x.rel_path), title: x.name, caption: x.rel_path })),
+                    idx
+                  )
+                }
+                className="group relative aspect-video overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black cursor-pointer"
+              >
+                <img
+                  src={mediaUrl(s.rel_path)}
+                  alt={s.name}
+                  width={320}
+                  height={180}
+                  loading="lazy"
+                  className="size-full object-cover group-hover:scale-105 transition duration-300"
+                />
+                <span className="absolute bottom-1.5 start-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-mono text-white">
+                  {s.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-[var(--border-default)] py-6 text-center text-xs text-[var(--text-muted)]">
+            运行「素材体检」后自动生成带时间码的接触表
+          </div>
+        )}
+      </div>
+
+      {/* Raw Clips Compact List */}
+      <div>
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-semibold">原片技术规格与风噪</span>
+          <span className="tabular-nums text-[var(--text-muted)]">{clips.length} 段</span>
+        </div>
+        <div className="space-y-1.5">
+          {clips.map((c: any) => {
+            const act =
+              perClipMap?.[c.id] ??
+              (Array.isArray(perClipRaw)
+                ? perClipRaw.find((x: any) => String(x.clip_id) === String(c.id))
+                : perClipRaw?.[c.id]);
+            const cleanRatio: number | undefined =
+              act?.clean_ratio ??
+              act?.clean_windows_ratio ??
+              (act?.window_count ? act.clean_audio_windows / act.window_count : undefined);
+            return (
+              <div
+                key={c.filename}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px]"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono font-medium text-[var(--text-primary)] truncate">{c.filename}</div>
+                  <div className="tabular-nums text-[10px] text-[var(--text-muted)]">
+                    {c.width}×{c.height} · {String(c.r_frame_rate || '24').split('/')[0]}fps ·{' '}
+                    {Number(c.duration_sec || 0).toFixed(1)}s
+                  </div>
+                </div>
+                <span
+                  title={cleanRatio !== undefined ? `原声干净窗口占比 ${Math.round(cleanRatio * 100)}%` : undefined}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-[10px] shrink-0',
+                    cleanRatio === undefined
+                      ? 'border-zinc-500/30 bg-zinc-500/10 text-zinc-400'
+                      : cleanRatio > 0.5
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                  )}
+                >
+                  {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Telemetry & 2-Event HUD Sync */}
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+            <Gauge className="size-3.5 text-[var(--accent-cyan)]" />
+            .fit / .gpx 遥测与 HUD 双事件点校时
+          </span>
+          <StatusPill
+            status={episode.hud_sync?.verified ? 'completed' : 'idle'}
+            label={episode.hud_sync?.verified ? `已校时 (${episode.hud_sync.offset_sec}s)` : '未校时'}
+          />
+        </div>
+
+        {/* Dedicated Episode HUD Master Switch + External Transparent HUD .mov/.webm */}
+        <div className="rounded-lg border border-sky-500/25 bg-sky-500/[0.06] p-2.5 space-y-2.5">
+          <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[var(--text-primary)]">启用本期 HUD 仪表盘</div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                开启后渲染阶段将严格在 HDR 调色后叠加同步仪表盘
+              </div>
+            </div>
+            <span className="relative inline-flex items-center shrink-0">
+              <input
+                type="checkbox"
+                {...({ switch: '' } as any)}
+                role="switch"
+                aria-checked={Boolean(episode.use_hud)}
+                disabled={hudSettingBusy}
+                checked={Boolean(episode.use_hud)}
+                onChange={(e) => handleToggleHud(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span className="h-5 w-9 rounded-full bg-zinc-600/70 transition-colors peer-checked:bg-emerald-500 peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-cyan)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+            </span>
+          </label>
+
+          <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+            <label className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--text-secondary)]">
+              <Layers className="size-3 text-sky-400" />
+              <span>外部透明 HUD 叠层路径 (.mov/.webm，如 Cyclemetry/OVRLEY 导出)</span>
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={customHudMov}
+                onChange={(e) => setCustomHudMov(e.target.value)}
+                placeholder="/Users/.../cyclemetry_hud_alpha.mov（留空使用内置 HUD）"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-[10.5px] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                disabled={hudSettingBusy}
+                onClick={handleSaveCustomHudMov}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                <Save className="size-3" />
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={telePath}
+            onChange={(e) => setTelePath(e.target.value)}
+            placeholder="留空自动使用内置示例 sample_telemetry.gpx"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await api.analyzeTelemetry(episode.name, telePath);
+                onToast('遥测解析完成', 'ok');
+                await onRefresh();
+              } catch (e: any) {
+                onToast(e.message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="rounded-lg bg-sky-500/90 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+          >
+            解析遥测
+          </button>
+        </div>
+
+        {teleSummary && teleSummary.total_distance_km !== undefined && (
+          <div className="grid grid-cols-3 gap-1.5 text-center">
+            {[
+              ['里程', `${teleSummary.total_distance_km} km`],
+              ['极速', `${teleSummary.max_speed_kmh} km/h`],
+              ['爬升', `+${teleSummary.total_ascent_m} m`],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] p-2">
+                <div className="text-[10px] text-[var(--text-muted)]">{k}</div>
+                <div className="tabular-nums text-xs font-semibold">{v}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[var(--text-secondary)]">红线：至少 2 个视觉物理事件点核验 offset</span>
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-[var(--text-muted)]">offset(s)</span>
+              <input
+                type="number"
+                step="0.1"
+                value={offsetSec}
+                onChange={(e) => setOffsetSec(e.target.value)}
+                className="w-16 rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[11px]"
+              />
+            </label>
+          </div>
+          {syncEvents.map((ev, idx) => (
+            <div key={idx} className="grid grid-cols-[1fr_68px_90px] gap-1.5">
+              <input
+                type="text"
+                value={ev.clip_filename}
+                onChange={(e) =>
+                  setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, clip_filename: e.target.value } : x)))
+                }
+                placeholder="源文件名"
+                className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-[10.5px]"
+              />
+              <input
+                type="number"
+                step="0.1"
+                value={ev.video_t_sec}
+                onChange={(e) =>
+                  setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, video_t_sec: e.target.value } : x)))
+                }
+                className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-[10.5px]"
+              />
+              <select
+                value={ev.event_type}
+                onChange={(e) =>
+                  setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, event_type: e.target.value } : x)))
+                }
+                className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 text-[10.5px]"
+              >
+                <option value="start_moving">起步加速</option>
+                <option value="brake_stop">刹停归零</option>
+                <option value="corner_decel">急弯减速</option>
+              </select>
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api.verifyHudSync(
+                    episode.name,
+                    Number(offsetSec) || 0,
+                    syncEvents.map((e) => ({
+                      clip_filename: e.clip_filename,
+                      video_t_sec: Number(e.video_t_sec) || 0,
+                      event_type: e.event_type,
+                      label: e.label,
+                    }))
+                  );
+                  onToast('双事件点 HUD 同步核验通过并落盘', 'ok');
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="flex-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+            >
+              执行双点校时核验
+            </button>
+            <select
+              aria-label="选择 HUD 预览皮肤"
+              value={hudStyle}
+              onChange={(e) => onHudStyleChange(e.target.value)}
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-[11px]"
+            >
+              {hudThemes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.short_name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await api.previewHud(episode.name, {
+                    telemetry_file: telePath || undefined,
+                    sample_t_sec: 16,
+                    hud_style: hudStyle,
+                  });
+                  setHudPreviewRel(r.preview.rel_path);
+                  setPreviewTs(Date.now());
+                  const label = hudThemes.find((t) => t.id === hudStyle)?.name || hudStyle;
+                  onToast(`已渲染「${label}」实景预览`, 'ok');
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px] font-medium hover:border-[var(--accent-orange)] cursor-pointer shrink-0"
+            >
+              单套预览
+            </button>
+          </div>
+
+          {/* 5-Theme HUD Comparison Gallery Trigger & Visual Grid */}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await api.previewHudGallery(episode.name, {
+                  telemetry_file: telePath || undefined,
+                  sample_t_sec: 16,
+                });
+                setHudGallery(r.gallery.items || []);
+                setPreviewTs(Date.now());
+                onToast('已生成 5 套高颜值 HUD 皮肤同屏对比图（点击大图切换对比）', 'ok');
+              } catch (e: any) {
+                onToast(e.message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/12 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+          >
+            <Sparkles className="size-3.5 text-sky-400" />
+            一键生成 5 套电影/赛事级 HUD 同屏对比画廊
+          </button>
+
+          {hudGallery.length > 0 && (
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              {hudGallery.map((g, gIdx) => {
+                const active = hudStyle === g.id;
+                return (
+                  <div
+                    key={g.id}
+                    className={cn(
+                      'group relative overflow-hidden rounded-lg border transition',
+                      active
+                        ? 'border-[var(--accent-orange)] ring-1 ring-orange-400/50'
+                        : 'border-white/10 hover:border-[var(--accent-cyan)]'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onHudStyleChange(g.id);
+                        onOpenLightbox(
+                          hudGallery.map((x) => ({
+                            url: `${mediaUrl(x.rel_path)}?t=${previewTs}`,
+                            title: x.name,
+                            caption: x.subtitle,
+                          })),
+                          gIdx
+                        );
+                      }}
+                      className="block w-full bg-black cursor-pointer text-start"
+                    >
+                      <img
+                        src={`${mediaUrl(g.rel_path)}?t=${previewTs}`}
+                        alt={g.name}
+                        width={320}
+                        height={180}
+                        className="w-full aspect-video object-cover group-hover:scale-[1.03] transition duration-200"
+                      />
+                      <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1">
+                        <span className="text-[10px] font-semibold text-[var(--text-primary)] truncate">{g.short_name}</span>
+                        <span
+                          className="size-2 rounded-full shrink-0"
+                          style={{ backgroundColor: g.accent_hex }}
+                        />
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {hudPreviewRel && (
+            <button
+              type="button"
+              onClick={() => onOpenLightbox([{ url: `${mediaUrl(hudPreviewRel)}?t=${previewTs}`, title: 'HUD 实景预览' }], 0)}
+              className="w-full overflow-hidden rounded-lg border border-white/10 bg-black cursor-pointer"
+            >
+              <img
+                src={`${mediaUrl(hudPreviewRel)}?t=${previewTs}`}
+                alt="HUD 预览"
+                width={640}
+                height={360}
+                className="w-full aspect-video object-cover"
+              />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Voiceover VAD & Multicam FFT Sync Toolbox */}
+      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-3">
+        <div className="text-xs font-semibold">多模式专项分析（口播人声 VAD / 团骑多机位同步）</div>
+
+        {/* Voiceover VAD */}
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-medium text-emerald-300">口播人声活跃段 (VAD)</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await api.analyzeVoiceover(episode.name, runWhisper);
+                  onToast(
+                    `人声检测完成：${r.voiceover.speech_clip_count}/${r.voiceover.clip_count} 段含人声（${r.voiceover.total_speech_sec}s）`,
+                    'ok'
+                  );
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-md bg-emerald-500/85 hover:bg-emerald-500 px-2.5 py-1 text-[10.5px] font-semibold text-white cursor-pointer"
+            >
+              检测人声段
+            </button>
+          </div>
+          <label className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] cursor-pointer">
+            <input type="checkbox" checked={runWhisper} onChange={(e) => setRunWhisper(e.target.checked)} />
+            <span>若 .venv 已安装 faster-whisper，同步转写 SRT 字幕</span>
+          </label>
+          {episode.voiceover_analysis ? (
+            <div className="text-[10.5px] text-[var(--text-secondary)] space-y-1">
+              <div className="tabular-nums text-[var(--text-primary)]">
+                检出 {episode.voiceover_analysis.speech_clip_count}/{episode.voiceover_analysis.clip_count} 段含清晰人声 · 共{' '}
+                {episode.voiceover_analysis.total_speech_sec}s
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">{episode.voiceover_analysis.whisper_hint}</div>
+            </div>
+          ) : (
+            <div className="text-[10px] text-[var(--text-muted)]">
+              零依赖 300–3400Hz 语音频带能量判定，自动过滤低频风噪与静音停顿。
+            </div>
+          )}
+        </div>
+
+        {/* Multicam FFT Sync */}
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-medium text-amber-300">多机位识别 & FFT 声纹互相关</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await api.syncMulticam(episode.name);
+                  onToast(r.multicam.summary, 'ok');
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-md bg-amber-500/85 hover:bg-amber-500 px-2.5 py-1 text-[10.5px] font-semibold text-white cursor-pointer"
+            >
+              识别并同步机位
+            </button>
+          </div>
+          {episode.multicam_sync ? (
+            <div className="space-y-1 text-[10.5px]">
+              <div className="text-[var(--text-primary)]">{episode.multicam_sync.summary}</div>
+              {Array.isArray(episode.multicam_sync.sync_pairs) && episode.multicam_sync.sync_pairs.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  {episode.multicam_sync.sync_pairs.slice(0, 4).map((p: any, i: number) => (
+                    <div key={i} className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-secondary)]">
+                      <span className="truncate">
+                        {p.secondary_angle}: {p.secondary_filename}
+                      </span>
+                      <span className="tabular-nums text-amber-300 shrink-0">
+                        Δ{p.offset_sec}s (conf {p.confidence})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-[10px] text-[var(--text-muted)]">
+              自动分组胸挂主视 / 尾座副机 / 队友跟拍 / 无人机空镜，并计算精确偏移秒数。
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
