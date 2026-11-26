@@ -4,7 +4,7 @@
 #   .venv/bin/pip install -r requirements-optional.txt
 #
 # 说明：
-# - 基础全流程（素材体检、风噪分析、接触表、GPX/标准FIT解析、节拍检测、SAFA内置HUD渲染、
+# - 基础全流程（素材体检、风噪分析、接触表、GPX/标准FIT解析、节拍检测、VeloCut内置HUD渲染、
 #   HDR调色剪辑、EBU R128混音、抽帧QA、Web工作台、多智能体编排）仅需系统自带 Python + numpy/scipy/PIL + FFmpeg，
 #   无需安装本文件中的任何包即可直接运行。
 # - 以下依赖仅用于高阶增强：

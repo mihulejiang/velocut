@@ -32,12 +32,12 @@
 每期骑行 Vlog 在 `episodes/` 下独立建目录；公共预设统一沉淀在 `assets/`（按需创建，不预建空目录）：
 
 ```text
-Personal vlog/
+velocut/
 ├── AGENTS.md
 ├── REQUIREMENTS.md
 ├── WORKFLOW_SPEC.md
 ├── RESEARCH_GITHUB_TOOLS.md
-├── start_studio.sh                  # 一键启动本地 SAFA Studio Web 工作台（默认 127.0.0.1:8765）
+├── start_studio.sh                  # 一键启动本地 VeloCut Web 工作台（默认 127.0.0.1:8765）
 ├── studio_server.py                 # 本地 REST + SSE + HTTP Range 音视频流后端服务
 ├── requirements-optional.txt        # 可选高阶 .venv 依赖说明（fitparse / gopro-overlay / librosa / faster-whisper）
 ├── .agents/skills/cycling-vlog-workflow/

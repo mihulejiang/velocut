@@ -1,4 +1,4 @@
-"""SAFA Studio 5 套电影/赛事级高颜值骑行 HUD 透明叠层渲染引擎（纯 PIL 2x 超采样 + 3s 平滑滤波 + FFmpeg Alpha 管道，零额外依赖）。"""
+"""VeloCut 5 套电影/赛事级高颜值骑行 HUD 透明叠层渲染引擎（纯 PIL 2x 超采样 + 3s 平滑滤波 + FFmpeg Alpha 管道，零额外依赖）。"""
 
 from __future__ import annotations
 

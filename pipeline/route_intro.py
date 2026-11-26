@@ -183,7 +183,7 @@ def render_route_intro_clip(
 
     coords = _normalize_route_coords(points, width, height)
     t_main = (title or episode_name.replace("_", " ")).strip()
-    t_sub = (subtitle or "ROUTE STORY · SAFA CYCLING STUDIO").strip()
+    t_sub = (subtitle or "ROUTE STORY · VELOCUT").strip()
     n_frames = max(fps, int(round(duration_sec * fps)))
 
     env = detect_environment()

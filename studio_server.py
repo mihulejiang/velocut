@@ -83,7 +83,7 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
             "",
             "## 4. 本次请帮我完成",
             "- 查看上述接触表与当前分镜单，指出需要删减的平淡/遮挡/卡顿镜头，并给出优化后的起止秒数与高潮撞 Drop 方案；",
-            "- 如需直接落盘，请更新 `episodes/" + ep_name + "/01_analysis/shotlist_active.json` 并提示我在 SAFA Studio 前端刷新审片或一键渲染。",
+            "- 如需直接落盘，请更新 `episodes/" + ep_name + "/01_analysis/shotlist_active.json` 并提示我在 VeloCut 前端刷新审片或一键渲染。",
         ]
     )
     return "\n".join(lines)
@@ -670,17 +670,17 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="SAFA Cycling Vlog Studio Server")
+    parser = argparse.ArgumentParser(description="VeloCut Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
     server = ThreadingHTTPServer((args.host, args.port), StudioRequestHandler)
-    print(f"SAFA Cycling Vlog Studio listening on http://{args.host}:{args.port}", flush=True)
+    print(f"VeloCut listening on http://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down SAFA Studio server...", flush=True)
+        print("\nShutting down VeloCut server...", flush=True)
     finally:
         server.server_close()
 

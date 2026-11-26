@@ -3,11 +3,11 @@ name: cycling-vlog-workflow
 description: >-
   Use this skill when producing, editing, inspecting, aligning telemetry/HUD,
   rendering, QA-checking, or publishing an Insta360 GO Ultra 16:9 SAFA-style
-  cycling Vlog episode in this workspace, or when launching the local SAFA
-  Studio web workbench and multi-agent workflow.
+  cycling Vlog episode in this workspace, or when launching the local VeloCut
+  web workbench and multi-agent workflow.
 ---
 
-# SAFA Cycling Vlog 多智能体工作流
+# VeloCut 多智能体剪辑工作流
 
 本 Skill 将工作区的六阶段骑行 Vlog 剪辑规范（[WORKFLOW_SPEC.md](../../../WORKFLOW_SPEC.md)）沉淀为可复用的**标准化引擎 + Web 可视化工作台 + 多智能体编排流程**。
 

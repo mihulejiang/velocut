@@ -205,7 +205,7 @@ dialog.studio-dialog::backdrop {
 }
 
 /* Tersa / React Flow UI Spinning Status Glow Ring */
-@keyframes safa-border-spin {
+@keyframes velocut-border-spin {
   from {
     transform: translate(-50%, -50%) rotate(0deg);
   }
@@ -265,7 +265,7 @@ dialog.studio-dialog::backdrop {
     #f97316 345deg,
     transparent 360deg
   );
-  animation: safa-border-spin 2.4s linear infinite;
+  animation: velocut-border-spin 2.4s linear infinite;
   pointer-events: none;
 }
 
@@ -285,7 +285,7 @@ dialog.studio-dialog::backdrop {
 }
 
 /* Animated Beam Edge flow */
-@keyframes safa-edge-flow {
+@keyframes velocut-edge-flow {
   from {
     stroke-dashoffset: 36;
   }
@@ -296,7 +296,7 @@ dialog.studio-dialog::backdrop {
 
 .edge-flow-active {
   stroke-dasharray: 6 6;
-  animation: safa-edge-flow 0.9s linear infinite;
+  animation: velocut-edge-flow 0.9s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

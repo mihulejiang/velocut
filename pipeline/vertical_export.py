@@ -415,7 +415,7 @@ def render_vertical_highlight(
         headline = episode_name.replace("_", " ")
     if layout == "cinema_blur" and not subline:
         subline = f"INSTA360 GO ULTRA · {fps}FPS HDR · 1.0x 原速"
-    footer_text = f"BGM: {bgm_meta.get('track', 'SAFA Ride')} · {bgm_meta.get('license', 'CC')}" if bgm_meta.get("track") else "SAFA STUDIO · CYCLING HIGHLIGHT"
+    footer_text = f"BGM: {bgm_meta.get('track', 'VeloCut Ride')} · {bgm_meta.get('license', 'CC')}" if bgm_meta.get("track") else "VELOCUT · CYCLING HIGHLIGHT"
 
     overlay_png: Path | None = None
     if layout == "cinema_blur" and (headline or footer_text):

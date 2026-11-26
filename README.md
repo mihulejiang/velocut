@@ -1,6 +1,6 @@
-# SAFA Cycling Vlog Studio
+# VeloCut
 
-面向 **Insta360 GO Ultra** 骑行素材的本地自动化剪辑引擎、多智能体编排工作流与 **SAFA Studio** 可视化 Web 工作台。
+面向 **Insta360 GO Ultra** 骑行素材的本地自动化剪辑引擎、多智能体编排工作流与 **VeloCut** 可视化 Web 工作台。
 
 项目以 **SAFA Brian 电影速度感**为核心审美基线：**全原速 `1.0x` 流畅剪辑 + 通透高动态 HDR 调色 + 强拍精准卡点 + 极简/赛事级 `.fit`/`.gpx` HUD 仪表盘 + EBU R128 混音**，永久禁用后期模拟假 ND 运动模糊与阶跃突加速。
 
@@ -43,7 +43,7 @@
 | **RenderHudEngineer** | `pipeline/hud_renderer.py`, `pipeline/renderer.py` | Phase 3–5：≥2 视觉事件点 HUD 校时、先调色后叠透明 HUD、通透 HDR 调色、EBU R128 混音，渲染递增 `-vN` 成片 |
 | **QualityAssuranceReviewer** | `pipeline/qa_publish.py` | Phase 4–5：`ffprobe` + 响度复核 + 6 帧抽检，触发 **强制闸门 2（预览验收）**；终版阶段生成封面、CC-BY 发布文案与 `.fcpxml` |
 
-### 4. SAFA Studio Web 工作台（`studio_server.py` + `frontend/`）
+### 4. VeloCut Web 工作台（`studio_server.py` + `frontend/`）
 
 - **前端技术栈**：React 19 + React Flow（`@xyflow/react`）+ Tailwind CSS v4 + WaveSurfer.js + TypeScript（Vite 构建产物位于 `web/`）。
 - **后端服务**：Python 原生 HTTP 服务，提供 REST API、SSE 实时运行日志与 HTTP Range 音视频流播放。
@@ -67,7 +67,7 @@
 - **Python 3**：需含 `numpy`、`scipy`、`Pillow`（PIL）
 - **Node.js / npm**：仅在修改 `frontend/` 前端源码并重新构建 `web/` 时需要
 
-### 1. 一键启动 SAFA Studio Web 工作台
+### 1. 一键启动 VeloCut Web 工作台
 
 ```bash
 ./start_studio.sh
@@ -133,12 +133,12 @@ Phase 5 (高码率 final-vN.mp4 + 技术质检 + CC-BY 发布包 + PRODUCTION_LO
 ## 项目目录结构
 
 ```text
-Personal vlog/
+velocut/
 ├── AGENTS.md                        # 工作区协作指南与硬性红线
 ├── REQUIREMENTS.md                  # 需求基线、技术选型决策与变更验收记录
 ├── WORKFLOW_SPEC.md                 # 环境基线、目录规范与六阶段 SOP
 ├── RESEARCH_GITHUB_TOOLS.md         # 开源工具调研记录
-├── start_studio.sh                  # 一键启动 SAFA Studio（默认 127.0.0.1:8765）
+├── start_studio.sh                  # 一键启动 VeloCut Web 工作台（默认 127.0.0.1:8765）
 ├── studio_server.py                 # REST + SSE + HTTP Range 音视频后端服务
 ├── requirements-optional.txt        # 可选高阶 .venv 依赖说明
 ├── docs/
@@ -152,7 +152,7 @@ Personal vlog/
 │   ├── video_modes.json             # 六大视频创作模式预设
 │   ├── color_grades.json            # 通透 HDR 调色预设（永久禁用假 ND）
 │   ├── audio_profiles.json          # 抑风噪与 -14 LUFS 混音配置
-│   ├── hud_safa_minimal.json        # SAFA Studio HUD 套件布局与配色参数
+│   ├── hud_safa_minimal.json        # VeloCut HUD 套件布局与配色参数
 │   ├── hud_safa_minimal.xml         # gopro-dashboard-overlay 兼容极简布局
 │   └── sample_telemetry.gpx         # 遥测与 HUD 联调样本
 ├── pipeline/                        # 标准化可复用 Python + FFmpeg 剪辑引擎

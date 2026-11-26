@@ -1,4 +1,4 @@
-# Personal Vlog 工作区协作指南
+# VeloCut 工作区协作指南
 
 本工作区用于制作 **Insta360 GO Ultra 横屏（16:9）骑行 Vlog**（偏 **SAFA Brian 电影速度感**：极简 `.fit`/`.gpx` HUD 仪表盘 + BGM + 通透 HDR 调色，禁用后期模拟假 ND 模糊与突兀加速）。
 
@@ -8,7 +8,7 @@
 3. [SKILL.md](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/.agents/skills/cycling-vlog-workflow/SKILL.md) — 标准化多智能体剪辑工作流入口
 
 ## 标准化工程与 Web 工作台
-- **启动前端工作台**：执行 `./start_studio.sh`（默认 `http://127.0.0.1:8765`），用于可视化多智能体监控、分镜编排审批、BGM 曲库试听、HUD 双事件点同步校准、预览/终版播放与 CC-BY 发布包导出。
+- **启动前端工作台**：执行 `./start_studio.sh`（默认 `http://127.0.0.1:8765`）启动 VeloCut Web 工作台，用于可视化多智能体监控、分镜编排审批、BGM 曲库试听、HUD 双事件点同步校准、预览/终版播放与 CC-BY 发布包导出。
 - **核心引擎与固化预设**：统一复用 `pipeline/` 模块与 `presets/` 参数（`color_grades.json`、`audio_profiles.json`、`hud_safa_minimal.json/.xml`），避免手工临时重写参数。
 - **多智能体工作流**：支持 Web 端本地编排器（`pipeline/orchestrator.py`）与 Antigravity 原生 `run_workflow`（[cycling_vlog_workflow.py](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/workflows/cycling_vlog_workflow.py)）。
 

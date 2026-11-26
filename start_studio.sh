@@ -11,7 +11,7 @@ if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
 fi
 
 echo "=========================================="
-echo "  SAFA Cycling Vlog Studio · 多智能体工作台"
+echo "  VeloCut · 多智能体骑行剪辑工作台"
 echo "  URL   : http://${HOST}:${PORT}"
 echo "  Python: ${PYTHON_BIN}"
 echo "  Root  : ${ROOT_DIR}"

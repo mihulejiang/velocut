@@ -2,7 +2,7 @@
 
 - **记录日期**：2026-11-22（最近更新：2026-11-24）
 - **适用工作区**：`/Users/liyongxing/AI/AI Materials/Personal vlog`
-- **当前状态**：首期无 HUD 流程已出 2K 终版（待用户终审），并已升级为可复用 `pipeline/` 引擎 + 固化预设 + 多智能体工作流 + 本地 Web 工作台（SAFA Studio）。
+- **当前状态**：首期无 HUD 流程已出 2K 终版（待用户终审），并已升级为可复用 `pipeline/` 引擎 + 固化预设 + 多智能体工作流 + 本地 Web 工作台（VeloCut）。
 
 ---
 
@@ -83,3 +83,4 @@
 | 2026-11-23 | 彻底取消后期数字 ND 与阶跃加速，确立 HDR 调色 | v1/v2 含阶跃 Speed Ramp 与后期数字 ND 运动模糊 | **彻底禁用后期模拟假 ND 模糊**（仅靠物理镜片）；默认全片 `1.0x` 原速（禁止无缓动突加速）；采用通透高动态 HDR 调色 | 用户实看 `preview-v3.mp4` 确认通过，并据此渲染 2K `final-v1.mp4`（待终版确认） |
 | 2026-11-24 | 工程化沉淀：可复用流水线、多智能体工作流与本地 Web 工作台 | 手工单次脚本执行、缺 HUD 实操代码与前端界面 | 沉淀 `pipeline/` 标准化引擎 + `presets/` 固化 HDR/音频/HUD 预设 + `workflows/` & `.agents/skills/cycling-vlog-workflow` 多智能体工作流 + `studio_server.py`/`web/` 本地 Web 工作台；初始化 Git 仓库管理文档与代码 | 用户明确要求“完善好，并沉淀为一个工作流，要有前端，可使用，多智能体执行” |
 | 2026-11-25 | 骑行仪表盘（HUD）调研与 5 套高颜值皮肤升级（方案 A） | 单一基础极简 HUD（无数据平滑） | 调研开源生态（Cyclemetry / OVRLEY / GPStitch）与职业赛事/博主视觉范式，沉淀至 [HUD_DESIGN_RESEARCH.md](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/docs/HUD_DESIGN_RESEARCH.md)；选定方案 A：在 `SAFA Studio` 内置 5 套 2x 超采样 HUD 皮肤（`safa_minimal` / `velon_peloton` / `norcal_crit` / `alpine_arc` / `vertical_pill`）+ 3s 滑动平均防抖滤波 + 前端一键同屏实景对比画廊 | 用户明确指令“把你的调研结果沉淀记录下来，然后试试A” |
+| 2026-11-25 | 项目正式品牌更名 | 暂用名 SAFA Cycling Vlog Studio / SAFA Studio | 正式定名为纯英文主名 **VeloCut**（不设中文名，仓库 slug `velocut`）；保留 SAFA Brian 审美基线与 `safa_cinema` / `safa_minimal` 预设 ID 兼容 | 用户选定 VeloCut 并授权全仓统一替换 |

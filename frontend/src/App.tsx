@@ -86,7 +86,7 @@ export default function App() {
     setTheme(next);
     document.documentElement.dataset.theme = next;
     try {
-      localStorage.setItem('safa-studio-theme', next);
+      localStorage.setItem('velocut-theme', next);
       const meta = document.querySelector('meta[name="color-scheme"]');
       if (meta) meta.setAttribute('content', next);
     } catch {}
@@ -241,7 +241,7 @@ export default function App() {
             <span className="inline-flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow-sm">
               <Film className="size-3.5" />
             </span>
-            <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">SAFA Studio</h1>
+            <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
           </div>
 
           <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
@@ -364,7 +364,7 @@ export default function App() {
           {/* Engine Status Popover */}
           <button
             type="button"
-            {...({ popovertarget: 'safa-env-popover' } as any)}
+            {...({ popovertarget: 'velocut-env-popover' } as any)}
             className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
             <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-emerald-400' : 'bg-amber-400')} />
@@ -374,7 +374,7 @@ export default function App() {
             </span>
           </button>
           <div
-            id="safa-env-popover"
+            id="velocut-env-popover"
             {...({ popover: 'auto' } as any)}
             className="glass-panel rounded-2xl p-4 text-xs text-[var(--text-primary)] w-80 m-auto"
           >
