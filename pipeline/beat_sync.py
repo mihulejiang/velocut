@@ -443,11 +443,13 @@ def _quantize_pass(
         end_sec = float(shot.get("end_sec", start_sec + 4.0))
         raw_dur = max(grid, end_sec - start_sec)
 
-        trans = str(shot.get("transition_in", "beat_cut"))
+        trans = str(shot.get("transition_in", "beat_cut")).lower()
         dissolve_dur = 0.0
-        if idx > 0 and "dissolve" in trans:
+        if idx > 0 and not trans.startswith("fade_in") and any(
+            k in trans for k in ("dissolve", "crossfade", "smoothleft", "smoothright", "smoothup", "smoothdown", "fadeblack", "wipeleft", "wiperight")
+        ):
             m = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans)
-            dissolve_dur = float(m.group(1)) if m else 0.25
+            dissolve_dur = min(0.8, max(0.12, float(m.group(1)) if m else 0.25))
 
         timeline_in = max(0.0, prev_out - dissolve_dur)
         ideal_out = timeline_in + raw_dur

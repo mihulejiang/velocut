@@ -203,6 +203,32 @@ def _file_stat_sig(path: Path) -> list[int] | None:
         return None
 
 
+_XFADE_NAME_MAP: dict[str, str] = {
+    "dissolve": "fade",
+    "crossfade": "fade",
+    "smoothleft": "smoothleft",
+    "smoothright": "smoothright",
+    "smoothup": "smoothup",
+    "smoothdown": "smoothdown",
+    "fadeblack": "fadeblack",
+    "wipeleft": "wipeleft",
+    "wiperight": "wiperight",
+}
+
+
+def _parse_xfade_transition(trans: str | None) -> tuple[str, float] | None:
+    """解析克制电影转场字符串（如 dissolve_0.40s / smoothleft_0.28s），返回 (xfade_name, duration_sec)。"""
+    raw = str(trans or "").strip().lower()
+    if not raw or raw in ("cut", "beat_cut") or raw.startswith("fade_in"):
+        return None
+    for key, xf_name in _XFADE_NAME_MAP.items():
+        if key in raw:
+            m = re.search(r"([0-9]+(?:\.[0-9]+)?)", raw)
+            dur = float(m.group(1)) if m else 0.30
+            return xf_name, round(min(0.8, max(0.12, dur)), 3)
+    return None
+
+
 def _compute_card_fingerprint(
     kind: str,
     episode_name: str,
@@ -215,11 +241,14 @@ def _compute_card_fingerprint(
     bgm_credit: str,
     ep_dir: Path,
     use_vt: bool,
+    edge_fade: bool = True,
+    use_basemap: bool = True,
+    extra_tag: str = "",
 ) -> str:
-    """计算动态 GPS 片头 / 片尾总结账单卡的 SHA-256 缓存指纹。"""
+    """计算动态 GPS 片头 / 数据卡片的 SHA-256 缓存指纹。"""
     analysis_dir = ep_dir / "01_analysis"
     payload = {
-        "schema": "card_cache_v1",
+        "schema": "card_cache_v4",
         "kind": kind,
         "episode_name": episode_name,
         "width": int(width),
@@ -229,8 +258,12 @@ def _compute_card_fingerprint(
         "title": str(title or ""),
         "subtitle": str(subtitle or ""),
         "bgm_credit": str(bgm_credit or ""),
+        "edge_fade": bool(edge_fade),
+        "use_basemap": bool(use_basemap),
+        "extra_tag": str(extra_tag or ""),
         "telemetry_summary": _file_stat_sig(analysis_dir / "telemetry_summary.json"),
-        "telemetry_points": _file_stat_sig(analysis_dir / "telemetry_points.json") if kind == "route_intro" else None,
+        "telemetry_points": _file_stat_sig(analysis_dir / "telemetry_points.json"),
+        "shotlist_active": _file_stat_sig(analysis_dir / "shotlist_active.json") if kind == "summary_outro" else None,
         "media_inventory": _file_stat_sig(analysis_dir / "media_inventory.json") if kind == "summary_outro" else None,
         "use_vt": bool(use_vt),
     }
@@ -458,7 +491,7 @@ def _build_timeline_hud_samples(
 ) -> list[dict[str, Any]]:
     tel_start_epoch = points[0].get("epoch_sec") if points else None
     tel_dur = max(1.0, float(points[-1]["t_rel_sec"])) if points else 1.0
-    n_steps = max(1, int(math.ceil(total_dur * hud_fps)))
+    n_steps = max(1, int(math.ceil(total_dur * hud_fps)) + 2)
     samples_out: list[dict[str, Any]] = []
 
     for step in range(n_steps):
@@ -594,6 +627,8 @@ def render_episode(
     video_mode = str(opts.get("video_mode") or state.get("video_mode") or shotlist.get("video_mode") or "safa_cinema")
     mode_meta = get_video_mode(video_mode)
     hud_style = str(opts.get("hud_style") or mode_meta.get("hud_style") or "safa_minimal")
+    hud_scale = float(opts["hud_scale"]) if opts.get("hud_scale") is not None else None
+    hud_opacity = float(opts["hud_opacity"]) if opts.get("hud_opacity") is not None else None
     enable_route_intro = (
         bool(opts["enable_route_intro"])
         if opts.get("enable_route_intro") is not None
@@ -684,11 +719,26 @@ def render_episode(
     route_intro_included = False
     summary_outro_included = False
 
+    summary_position = str(opts.get("summary_position") or "outro").strip().lower()
+    summary_at_intro = bool(opts.get("enable_intro_summary")) or (enable_summary_outro and summary_position == "after_intro")
+    summary_at_outro = bool(enable_summary_outro and not summary_at_intro)
+
+    intro_transition = str(opts.get("intro_transition") or "dissolve_0.50s") if (enable_route_intro or summary_at_intro) else "cut"
+    intro_xfade = _parse_xfade_transition(intro_transition) if (enable_route_intro or summary_at_intro) else None
+    intro_summary_transition = str(opts.get("intro_summary_transition") or "dissolve_0.45s") if (enable_route_intro and summary_at_intro) else "cut"
+    intro_summary_xfade = _parse_xfade_transition(intro_summary_transition) if (enable_route_intro and summary_at_intro) else None
+    outro_transition = str(opts.get("outro_transition") or "dissolve_0.50s") if summary_at_outro else "cut"
+    outro_xfade = _parse_xfade_transition(outro_transition) if summary_at_outro else None
+    use_basemap = bool(opts.get("use_basemap", True))
+    outro_fade_sec = float(opts.get("outro_fade_sec", 2.0))
+
     if enable_route_intro:
         _check_cancelled(episode_name)
-        intro_dur_req = float(opts.get("route_intro_sec", 4.0))
+        intro_dur_req = float(opts.get("route_intro_sec", 4.5))
         intro_title = opts.get("route_intro_title")
         intro_sub = opts.get("route_intro_subtitle")
+        intro_fade_out = (intro_summary_xfade is None) if summary_at_intro else (intro_xfade is None)
+        intro_show_metrics = bool(opts.get("route_intro_show_metrics", not summary_at_intro))
         intro_hash = _compute_card_fingerprint(
             kind="route_intro",
             episode_name=episode_name,
@@ -701,16 +751,19 @@ def render_episode(
             bgm_credit="",
             ep_dir=ep_dir,
             use_vt=use_vt,
+            edge_fade=intro_fade_out,
+            use_basemap=use_basemap,
+            extra_tag=f"metrics={int(intro_show_metrics)}|tiles=full_v2",
         )
         cached_intro = cache_dir / f"intro_{intro_hash}.mp4"
         if use_cache and cached_intro.is_file() and cached_intro.stat().st_size > 1024:
             card_cache_hits += 1
             intro_mp4 = cached_intro
             intro_dur_actual = round(max(fps, int(round(intro_dur_req * fps))) / float(fps), 3)
-            emit_progress(progress_cb, 4, "⚡ 复用缓存的动态 GPS 轨迹生长开场动画...")
+            emit_progress(progress_cb, 4, "⚡ 复用缓存的动态底图 GPS 轨迹开场动画...")
         else:
             card_cache_misses += 1
-            emit_progress(progress_cb, 4, "渲染 4 秒动态 GPS 轨迹生长开场动画...")
+            emit_progress(progress_cb, 4, f"渲染 {intro_dur_req:.1f} 秒动态底图 GPS 轨迹开场动画...")
             target_intro = cached_intro if use_cache else (seg_dir / "route_intro.mp4")
             tmp_intro = target_intro.with_name(f".tmp_{target_intro.name}")
             assert_not_raw_write(tmp_intro, raw_dirs=raw_dirs)
@@ -723,6 +776,9 @@ def render_episode(
                 duration_sec=intro_dur_req,
                 title=intro_title,
                 subtitle=intro_sub,
+                fade_out=intro_fade_out,
+                use_basemap=use_basemap,
+                show_metrics=intro_show_metrics,
             )
             tmp_intro.replace(target_intro)
             tmp_intro_png = tmp_intro.with_suffix(".png")
@@ -735,6 +791,67 @@ def render_episode(
         seg_transitions.append("cut")
         timeline_cursor += intro_dur_actual
         route_intro_included = True
+
+    if summary_at_intro:
+        _check_cancelled(episode_name)
+        sum_dur_req = float(opts.get("intro_summary_sec") or opts.get("summary_outro_sec") or 3.5)
+        sum_heading = str(opts.get("intro_summary_heading") or "RIDE OVERVIEW")
+        sum_fade_in = (intro_summary_xfade is None) if route_intro_included else True
+        sum_fade_out = intro_xfade is None
+        sum_hash = _compute_card_fingerprint(
+            kind="summary_outro",
+            episode_name=episode_name,
+            width=out_w,
+            height=out_h,
+            fps=fps,
+            duration_sec=sum_dur_req,
+            title=None,
+            subtitle=None,
+            bgm_credit="",
+            ep_dir=ep_dir,
+            use_vt=use_vt,
+            edge_fade=sum_fade_in,
+            use_basemap=use_basemap,
+            extra_tag=f"pos=intro|fout={int(sum_fade_out)}|h={sum_heading}",
+        )
+        cached_sum = cache_dir / f"intro_sum_{sum_hash}.mp4"
+        if use_cache and cached_sum.is_file() and cached_sum.stat().st_size > 1024:
+            card_cache_hits += 1
+            sum_mp4 = cached_sum
+            sum_dur_actual = round(max(fps, int(round(sum_dur_req * fps))) / float(fps), 3)
+            emit_progress(progress_cb, 5, "⚡ 复用缓存的片头骑行数据概览动画...")
+        else:
+            card_cache_misses += 1
+            emit_progress(progress_cb, 5, f"渲染 {sum_dur_req:.1f} 秒片头骑行数据概览动画...")
+            target_sum = cached_sum if use_cache else (seg_dir / "intro_summary.mp4")
+            tmp_sum = target_sum.with_name(f".tmp_{target_sum.name}")
+            assert_not_raw_write(tmp_sum, raw_dirs=raw_dirs)
+            sum_res = render_summary_outro_clip(
+                episode_name=episode_name,
+                width=out_w,
+                height=out_h,
+                fps=fps,
+                out_mp4=tmp_sum,
+                duration_sec=sum_dur_req,
+                bgm_credit="",
+                fade_in=sum_fade_in,
+                fade_out=sum_fade_out,
+                use_basemap=use_basemap,
+                heading_suffix=sum_heading,
+            )
+            tmp_sum.replace(target_sum)
+            tmp_sum_png = tmp_sum.with_suffix(".png")
+            if tmp_sum_png.is_file():
+                tmp_sum_png.replace(target_sum.with_suffix(".png"))
+            sum_mp4 = target_sum
+            sum_dur_actual = float(sum_res["duration_sec"])
+        seg_files.append(sum_mp4)
+        seg_durs.append(sum_dur_actual)
+        seg_transitions.append(intro_summary_transition if (route_intro_included and intro_summary_xfade is not None) else "cut")
+        ov_is = intro_summary_xfade[1] if (route_intro_included and intro_summary_xfade is not None) else 0.0
+        timeline_cursor = max(0.0, timeline_cursor - ov_is) + sum_dur_actual
+        route_intro_included = True
+        summary_outro_included = True
 
     for idx, raw_shot in enumerate(shots):
         _check_cancelled(episode_name)
@@ -772,8 +889,9 @@ def render_episode(
             m_fi = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
             fi_d = float(m_fi.group(1)) if m_fi else 0.5
             vf += f",fade=t=in:st=0:d={fi_d:.3f}"
-        if idx == len(shots) - 1 and not enable_summary_outro:
-            vf += f",fade=t=out:st={max(0.0, dur_sec - 0.6):.3f}:d=0.600"
+        if idx == len(shots) - 1 and not summary_at_outro:
+            eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
+            vf += f",fade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
         ag_name = str(shot.get("audio_group") or "wind")
         ag = audio_groups.get(ag_name) or audio_groups.get("wind") or {
@@ -790,6 +908,9 @@ def render_episode(
             f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
             f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
         )
+        if idx == len(shots) - 1 and not summary_at_outro:
+            eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
+            af += f",afade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
         fp_hash = _compute_segment_fingerprint(
             src_path=src_path,
@@ -911,12 +1032,11 @@ def render_episode(
 
         seg_files.append(seg_path)
         seg_durs.append(dur_sec)
-        seg_transitions.append(trans_in)
+        eff_seg_trans = intro_transition if (idx == 0 and route_intro_included and intro_xfade is not None) else trans_in
+        seg_transitions.append(eff_seg_trans)
 
-        dissolve_d = 0.0
-        if idx > 0 and "dissolve" in trans_in:
-            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
-            dissolve_d = min(0.5, max(0.1, float(md.group(1)) if md else 0.25))
+        xf_parsed = _parse_xfade_transition(eff_seg_trans) if (idx > 0 or route_intro_included) else None
+        dissolve_d = xf_parsed[1] if xf_parsed is not None else 0.0
         tin = max(0.0, timeline_cursor - dissolve_d)
         tout = tin + dur_sec
         shot["timeline_in_sec"] = round(tin, 4)
@@ -926,13 +1046,14 @@ def render_episode(
         normalized_shots.append(shot)
         timeline_cursor = tout
 
-    if enable_summary_outro:
+    if summary_at_outro:
         _check_cancelled(episode_name)
-        outro_dur_req = float(opts.get("summary_outro_sec", 3.2))
+        outro_dur_req = float(opts.get("summary_outro_sec", 4.0))
         bgm_info = shotlist.get("bgm") or {}
         bgm_credit = ""
         if bgm_info.get("track") and not disable_bgm:
             bgm_credit = f"Music: {bgm_info.get('track')} by {bgm_info.get('artist', '')} ({bgm_info.get('license', 'CC-BY')})"
+        outro_fade_in = outro_xfade is None
         outro_hash = _compute_card_fingerprint(
             kind="summary_outro",
             episode_name=episode_name,
@@ -945,16 +1066,18 @@ def render_episode(
             bgm_credit=bgm_credit,
             ep_dir=ep_dir,
             use_vt=use_vt,
+            edge_fade=outro_fade_in,
+            use_basemap=use_basemap,
         )
         cached_outro = cache_dir / f"outro_{outro_hash}.mp4"
         if use_cache and cached_outro.is_file() and cached_outro.stat().st_size > 1024:
             card_cache_hits += 1
             outro_mp4 = cached_outro
             outro_dur_actual = round(max(fps, int(round(outro_dur_req * fps))) / float(fps), 3)
-            emit_progress(progress_cb, 53, "⚡ 复用缓存的片尾骑行数据总结账单卡...")
+            emit_progress(progress_cb, 53, "⚡ 复用缓存的动态片尾骑行数据总结账单卡...")
         else:
             card_cache_misses += 1
-            emit_progress(progress_cb, 53, "渲染 3.2 秒片尾骑行数据总结账单卡...")
+            emit_progress(progress_cb, 53, f"渲染 {outro_dur_req:.1f} 秒动态片尾骑行数据总结账单卡...")
             target_outro = cached_outro if use_cache else (seg_dir / "summary_outro.mp4")
             tmp_outro = target_outro.with_name(f".tmp_{target_outro.name}")
             assert_not_raw_write(tmp_outro, raw_dirs=raw_dirs)
@@ -966,6 +1089,8 @@ def render_episode(
                 out_mp4=tmp_outro,
                 duration_sec=outro_dur_req,
                 bgm_credit=bgm_credit,
+                fade_in=outro_fade_in,
+                use_basemap=use_basemap,
             )
             tmp_outro.replace(target_outro)
             tmp_outro_png = tmp_outro.with_suffix(".png")
@@ -975,13 +1100,14 @@ def render_episode(
             outro_dur_actual = float(outro_res["duration_sec"])
         seg_files.append(outro_mp4)
         seg_durs.append(outro_dur_actual)
-        seg_transitions.append("cut")
-        timeline_cursor += outro_dur_actual
+        seg_transitions.append(outro_transition if outro_xfade is not None else "cut")
+        outro_overlap = outro_xfade[1] if outro_xfade is not None else 0.0
+        timeline_cursor = max(0.0, timeline_cursor - outro_overlap) + outro_dur_actual
         summary_outro_included = True
 
     total_dur = round(timeline_cursor, 4)
 
-    # Step 2: 拼接视频与环境音（支持硬切 + 短 dissolve xfade/acrossfade）
+    # Step 2: 拼接视频与环境音（支持硬切 + 克制电影 xfade/acrossfade 转场）
     _check_cancelled(episode_name)
     emit_progress(progress_cb, 56, "拼接视频时间线与环境音轨...")
 
@@ -989,28 +1115,31 @@ def render_episode(
     ambient_wav = seg_dir / "ambient_mix.wav"
     assert_not_raw_write(video_assembled, raw_dirs=raw_dirs)
 
-    # 把连续硬切分组，再在 dissolve 边界做 xfade / acrossfade
-    groups: list[tuple[list[int], float]] = []  # ([seg_indices], dissolve_in_dur)
+    # 把连续硬切分组，再在转场边界做 xfade / acrossfade
+    groups: list[tuple[list[int], str, float]] = []  # ([seg_indices], xfade_name, xfade_dur)
     cur_group: list[int] = [0]
-    cur_dissolve = 0.0
+    cur_xf_name = "fade"
+    cur_xf_dur = 0.0
     for idx in range(1, len(seg_files)):
         tr = seg_transitions[idx]
-        if "dissolve" in tr:
-            groups.append((cur_group, cur_dissolve))
-            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", tr)
-            cur_dissolve = min(0.5, max(0.1, float(md.group(1)) if md else 0.25))
+        parsed_xf = _parse_xfade_transition(tr)
+        if parsed_xf is not None:
+            groups.append((cur_group, cur_xf_name, cur_xf_dur))
+            cur_xf_name, cur_xf_dur = parsed_xf
             cur_group = [idx]
         else:
             cur_group.append(idx)
-    groups.append((cur_group, cur_dissolve))
+    groups.append((cur_group, cur_xf_name, cur_xf_dur))
 
     group_files: list[Path] = []
     group_durs: list[float] = []
+    group_xf_names: list[str] = []
     group_dissolves: list[float] = []
 
-    for g_idx, (indices, diss_in) in enumerate(groups):
+    for g_idx, (indices, xf_name, diss_in) in enumerate(groups):
         gdur = sum(seg_durs[i] for i in indices)
         group_durs.append(gdur)
+        group_xf_names.append(xf_name)
         group_dissolves.append(diss_in)
         if len(indices) == 1:
             group_files.append(seg_files[indices[0]])
@@ -1072,18 +1201,25 @@ def render_episode(
             inputs.extend(["-i", str(gf)])
         fc_parts: list[str] = []
         for gi in range(len(group_files)):
-            fc_parts.append(f"[{gi}:v]settb=AVTB,fps={fps},format=yuv420p[v{gi}]")
-            fc_parts.append(f"[{gi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{gi}]")
+            fc_parts.append(
+                f"[{gi}:v]fps={fps},setsar=1,setpts=PTS-STARTPTS,settb=AVTB,format=yuv420p[v{gi}]"
+            )
+            fc_parts.append(
+                f"[{gi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{gi}]"
+            )
 
         v_prev = "v0"
         a_prev = "a0"
         acc_d = group_durs[0]
         for gi in range(1, len(group_files)):
             dd = group_dissolves[gi]
+            xf_name = group_xf_names[gi]
             offset = max(0.0, acc_d - dd)
             v_next = f"vx{gi}"
             a_next = f"ax{gi}"
-            fc_parts.append(f"[{v_prev}][v{gi}]xfade=transition=fade:duration={dd:.3f}:offset={offset:.4f}[{v_next}]")
+            fc_parts.append(
+                f"[{v_prev}][v{gi}]xfade=transition={xf_name}:duration={dd:.3f}:offset={offset:.4f}[{v_next}]"
+            )
             fc_parts.append(f"[{a_prev}][a{gi}]acrossfade=d={dd:.3f}:c1=tri:c2=tri[{a_next}]")
             v_prev, a_prev = v_next, a_next
             acc_d = offset + group_durs[gi]
@@ -1108,6 +1244,14 @@ def render_episode(
                 *enc_args,
                 "-pix_fmt",
                 "yuv420p",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
+                "-color_range",
+                "tv",
                 "-an",
                 str(video_assembled),
                 "-map",
@@ -1120,7 +1264,7 @@ def render_episode(
                 "pcm_s16le",
                 str(ambient_wav),
             ],
-            "时间线叠化拼接失败",
+            "时间线转场拼接失败",
             episode_name=episode_name,
         )
 
@@ -1161,6 +1305,8 @@ def render_episode(
                 out_mov=hud_mov,
                 hud_config=load_hud_config(),
                 hud_style=hud_style,
+                hud_scale=hud_scale,
+                hud_opacity=hud_opacity,
             )
 
     # Step 5: 混音（环境音 + 可选 BGM + 分段 Ducking + 两遍 EBU R128 loudnorm）
@@ -1267,11 +1413,24 @@ def render_episode(
         final_inputs.extend(["-i", str(hud_mov)])
         h_idx = next_in_idx
         next_in_idx += 1
+        hud_filters: list[str] = []
         if custom_hud_used:
-            overlay_fc.append(f"[{h_idx}:v]scale={out_w}:{out_h}:flags=lanczos,format=rgba[hud_ext]")
-            overlay_fc.append(f"[{cur_v}][hud_ext]overlay=shortest=1:format=auto[v_hud]")
-        else:
-            overlay_fc.append(f"[{cur_v}][{h_idx}:v]overlay=shortest=1:format=auto[v_hud]")
+            hud_filters.append(f"scale={out_w}:{out_h}:flags=lanczos")
+        hud_filters.append("format=rgba")
+        if not custom_hud_used and normalized_shots:
+            first_in = float(normalized_shots[0].get("timeline_in_sec", 0.0))
+            if route_intro_included and intro_xfade is not None:
+                hud_filters.append(f"fade=t=in:st={first_in:.3f}:d={intro_xfade[1]:.3f}:alpha=1")
+            if not summary_at_outro:
+                eff_outro_fade = min(
+                    max(0.6, outro_fade_sec),
+                    max(0.6, float(normalized_shots[-1].get("out_dur_sec", 2.0)) * 0.45),
+                )
+                hud_filters.append(
+                    f"fade=t=out:st={max(0.0, total_dur - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}:alpha=1"
+                )
+        overlay_fc.append(f"[{h_idx}:v]{','.join(hud_filters)}[hud_ov]")
+        overlay_fc.append(f"[{cur_v}][hud_ov]overlay=shortest=1:format=auto[v_hud]")
         cur_v = "v_hud"
 
     subtitles_burned = False
@@ -1390,7 +1549,13 @@ def render_episode(
         if custom_hud_used and custom_hud_path is not None:
             hud_log_desc = f"已叠加外部透明 HUD 叠层 {safe_rel_path(custom_hud_path)}（调色后叠加）"
         else:
-            hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec}s）"
+            hud_extra = []
+            if hud_scale is not None:
+                hud_extra.append(f"scale={hud_scale:.2f}x")
+            if hud_opacity is not None:
+                hud_extra.append(f"opacity={int(round(hud_opacity * 100))}%")
+            extra_s = f"，{', '.join(hud_extra)}" if hud_extra else ""
+            hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec:+.1f}s{extra_s}）"
 
     log_heading = f"Phase {'4' if mode == 'preview' else '5'}：渲染输出 `{out_mp4.name}`"
     log_body = (

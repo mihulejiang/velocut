@@ -261,6 +261,7 @@ def run_video_qa(
 def generate_publish_kit(
     episode_name: str,
     export_filename: str | None = None,
+    intro_offset_sec: float | None = None,
 ) -> dict[str, Any]:
     """生成章节时间戳、强制 CC-BY 公开署名文案、遥测摘要与 3 张高光封面图。"""
     ep_dir = get_episode_dir(episode_name)
@@ -284,14 +285,40 @@ def generate_publish_kit(
     shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
     telemetry = load_json(ep_dir / "01_analysis" / "telemetry_summary.json", default=None)
 
+    # 自动对齐含片头轨迹/数据卡时的真实成片章节与封面时间偏移
+    eff_intro_offset = 0.0
+    actual_video_dur: float | None = None
+    if target_video and target_video.is_file():
+        try:
+            p_dur = subprocess.run(
+                [FFPROBE_BIN, "-v", "quiet", "-print_format", "json", "-show_format", str(target_video)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if p_dur.returncode == 0 and p_dur.stdout.strip():
+                actual_video_dur = float((json.loads(p_dur.stdout).get("format") or {}).get("duration") or 0.0)
+        except Exception:
+            actual_video_dur = None
+    if intro_offset_sec is not None:
+        eff_intro_offset = max(0.0, float(intro_offset_sec))
+    elif actual_video_dur and shots:
+        shots_end = max(float(s.get("timeline_out_sec", 0.0)) for s in shots)
+        delta = actual_video_dur - shots_end
+        if delta >= 1.5:
+            eff_intro_offset = round(delta, 2)
+
     # 1. 提取各幕起始时间生成章节时间戳
     chapters: list[dict[str, Any]] = []
+    if eff_intro_offset >= 1.5:
+        chapters.append({"time_sec": 0.0, "timestamp": "00:00", "title": "轨迹开场与行程概览"})
     seen_acts: set[str] = set()
     for s in shots:
         act = str(s.get("act") or "Main").strip()
         if act not in seen_acts:
             seen_acts.add(act)
-            t_in = float(s.get("timeline_in_sec", 0.0))
+            t_in = float(s.get("timeline_in_sec", 0.0)) + eff_intro_offset
             chapters.append({"time_sec": round(t_in, 2), "timestamp": _format_timestamp(t_in), "title": act})
     if not chapters:
         chapters.append({"time_sec": 0.0, "timestamp": "00:00", "title": "骑行正片"})
@@ -350,7 +377,7 @@ def generate_publish_kit(
         if shots:
             ranked = sorted(shots, key=lambda x: -float(x.get("out_dur_sec", 0.0)))
             for idx_r, sh in enumerate(ranked[:3]):
-                mid = (float(sh.get("timeline_in_sec", 0.0)) + float(sh.get("timeline_out_sec", 0.0))) * 0.5
+                mid = (float(sh.get("timeline_in_sec", 0.0)) + float(sh.get("timeline_out_sec", 0.0))) * 0.5 + eff_intro_offset
                 pick_times.append((round(mid, 2), f"{sh.get('shot_id', f'H{idx_r+1}')} · {sh.get('act', '')}"))
             pick_times.sort(key=lambda x: x[0])
         else:

@@ -439,27 +439,38 @@ def _render_theme_safa_minimal(
     fields = hud_config.get("fields", {})
     units = hud_config.get("units", {})
 
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
     margin_x = int(round(width * float(layout.get("safe_margin_x_ratio", 0.038))))
     margin_bottom = int(round(height * float(layout.get("safe_margin_bottom_ratio", 0.048))))
-    speed_px = max(28, int(round(height * float(layout.get("speed_font_size_ratio", 0.068)))))
-    val_px = max(15, int(round(height * float(layout.get("metric_value_size_ratio", 0.025)))))
-    lbl_px = max(10, int(round(height * float(layout.get("metric_label_size_ratio", 0.013)))))
-    map_size = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
+    speed_px = max(28, int(round(height * float(layout.get("speed_font_size_ratio", 0.068)) * scale)))
+    val_px = max(15, int(round(height * float(layout.get("metric_value_size_ratio", 0.025)) * scale)))
+    lbl_base_ratio = float(layout.get("metric_label_size_ratio", 0.013))
+    lbl_px = max(10, int(round(height * (lbl_base_ratio * (1.12 if scale > 1.05 else 1.0)) * scale)))
+    base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
+    map_size = max(72, int(round(base_ms * scale * (1.10 if scale > 1.05 else 1.0))))
 
     accent = _rgba_tuple(layout.get("accent_color"), (249, 115, 22, 245))
     text_primary = _rgba_tuple(layout.get("text_primary"), (255, 255, 255, 245))
     text_secondary = _rgba_tuple(layout.get("text_secondary"), (210, 218, 228, 195))
+    if float(layout.get("hud_opacity", 1.0)) < 0.95:
+        # 降低整体透明度时略微提亮次级标签初始 Alpha，避免叠加浅色沥青路面时标签文字发灰难辨
+        text_secondary = (
+            min(255, text_secondary[0] + 18),
+            min(255, text_secondary[1] + 18),
+            min(255, text_secondary[2] + 15),
+            min(245, int(round(text_secondary[3] * 1.18))),
+        )
     track_color = _rgba_tuple(layout.get("track_color"), (255, 255, 255, 130))
     done_color = _rgba_tuple(layout.get("track_done_color"), (249, 115, 22, 235))
 
     f_speed = _resolve_font("primary", speed_px, hud_config, ttc_index=2)
-    f_unit = _resolve_font("label", max(11, int(round(lbl_px * 1.1))), hud_config, ttc_index=1)
+    f_unit = _resolve_font("label", max(11, int(round(lbl_px * 1.08))), hud_config, ttc_index=1)
     f_val = _resolve_font("primary", val_px, hud_config, ttc_index=2)
-    f_lbl = _resolve_font("label", lbl_px, hud_config, ttc_index=0)
+    f_lbl = _resolve_font("label", lbl_px, hud_config, ttc_index=1 if scale > 1.05 else 0)
 
     canvas = base_scrim.copy()
     draw = ImageDraw.Draw(canvas)
-    shadow_off = max(1, int(round(height / 450.0)))
+    shadow_off = max(1, int(round((height / 450.0) * max(1.0, scale * 0.9))))
 
     cursor_x = margin_x
     base_y = height - margin_bottom
@@ -473,25 +484,26 @@ def _render_theme_safa_minimal(
         ubbox = draw.textbbox((0, 0), unit_str, font=f_unit)
         unit_h = ubbox[3] - ubbox[1]
 
-        spd_y = base_y - spd_h - unit_h - int(round(height * 0.012))
+        spd_y = base_y - spd_h - unit_h - int(round(height * 0.012 * scale))
         _draw_text_with_shadow(draw, (cursor_x, spd_y - bbox[1]), spd_str, f_speed, text_primary, shadow_off)
 
-        bar_y = base_y - unit_h - int(round(height * 0.004))
-        bar_w = max(26, int(round(height * 0.036)))
-        bar_h = max(2, int(round(height * 0.0035)))
+        bar_y = base_y - unit_h - int(round(height * 0.004 * scale))
+        bar_w = max(26, int(round(height * 0.036 * scale)))
+        bar_h = max(2, int(round(height * 0.0035 * scale)))
         draw.rectangle([(cursor_x, bar_y - bar_h - 3), (cursor_x + bar_w, bar_y - 3)], fill=accent)
         _draw_text_with_shadow(
             draw, (cursor_x, bar_y - ubbox[1]), unit_str, f_unit, text_secondary, max(1, shadow_off - 1)
         )
         min_spd_col = int(round(speed_px * 2.15))
-        cursor_x += max(spd_w, min_spd_col) + int(round(width * 0.024))
+        cursor_x += max(spd_w, min_spd_col) + int(round(width * 0.024 * min(1.28, max(0.85, scale))))
 
     sep_h = int(round(speed_px * 0.85))
-    sep_y0 = base_y - sep_h - int(round(height * 0.006))
+    sep_y0 = base_y - sep_h - int(round(height * 0.006 * scale))
+    sep_gap = int(round(width * 0.012 * min(1.25, max(0.85, scale))))
     draw.line(
-        [(cursor_x - int(round(width * 0.012)), sep_y0), (cursor_x - int(round(width * 0.012)), base_y - 4)],
+        [(cursor_x - sep_gap, sep_y0), (cursor_x - sep_gap, base_y - 4)],
         fill=(255, 255, 255, 68),
-        width=max(1, height // 720),
+        width=max(1, int(round((height / 720.0) * max(1.0, scale * 0.85)))),
     )
 
     metrics: list[tuple[str, str]] = []
@@ -508,24 +520,41 @@ def _render_theme_safa_minimal(
     if fields.get("cadence", "auto") in (True, "auto") and sample.get("cadence") is not None:
         metrics.append(("CAD", f"{int(sample['cadence'])} rpm"))
 
-    col_step = int(round(width * 0.088))
+    max_item_w = 0
+    for m_lbl, m_val in metrics:
+        vb = draw.textbbox((0, 0), m_val, font=f_val)
+        lb = draw.textbbox((0, 0), m_lbl, font=f_lbl)
+        max_item_w = max(max_item_w, vb[2] - vb[0], lb[2] - lb[0])
+    col_step = max(
+        int(round(width * 0.088 * min(1.38, max(0.85, scale)))),
+        max_item_w + int(round(width * 0.024)),
+    )
     val_ref = draw.textbbox((0, 0), "888.8", font=f_val)
     lbl_ref = draw.textbbox((0, 0), "GRADE", font=f_lbl)
-    val_y = base_y - (val_ref[3] - val_ref[1]) - int(round(height * 0.008))
-    lbl_y = val_y - (lbl_ref[3] - lbl_ref[1]) - int(round(height * 0.009))
+    val_y = base_y - (val_ref[3] - val_ref[1]) - int(round(height * 0.008 * scale))
+    lbl_y = val_y - (lbl_ref[3] - lbl_ref[1]) - int(round(height * 0.009 * scale))
     max_metrics_x = width - margin_x - (map_size + int(round(width * 0.03)) if projected_route else 0)
+    if metrics:
+        avail_w = max(120, max_metrics_x - cursor_x)
+        if col_step * len(metrics) > avail_w:
+            col_step = max(max_item_w + int(round(width * 0.014)), avail_w // len(metrics))
 
     for m_lbl, m_val in metrics:
         if cursor_x + col_step * 0.7 > max_metrics_x:
             break
-        _draw_text_with_shadow(draw, (cursor_x, lbl_y - lbl_ref[1]), m_lbl, f_lbl, text_secondary, 1)
-        _draw_text_with_shadow(draw, (cursor_x, val_y - val_ref[1]), m_val, f_val, text_primary, shadow_off)
+        _draw_text_with_shadow(draw, (cursor_x, lbl_y - lbl_ref[1]), m_lbl, f_lbl, text_secondary, max(1, shadow_off - 1), shadow_alpha=165)
+        _draw_text_with_shadow(draw, (cursor_x, val_y - val_ref[1]), m_val, f_val, text_primary, shadow_off, shadow_alpha=165)
         cursor_x += col_step
 
     if fields.get("route_map", True) and len(projected_route) >= 2:
-        map_img = _render_route_map_layer(projected_route, progress_ratio, map_size, track_color, done_color, accent)
+        if map_size != base_ms:
+            scale_r = map_size / float(max(1, base_ms))
+            map_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
+        else:
+            map_pts = projected_route
+        map_img = _render_route_map_layer(map_pts, progress_ratio, map_size, track_color, done_color, accent)
         mx = width - margin_x - map_size
-        my = height - margin_bottom - map_size + int(round(height * 0.008))
+        my = height - margin_bottom - map_size + int(round(height * 0.008 * scale))
         canvas.alpha_composite(map_img, dest=(mx, max(0, my)))
 
     return canvas
@@ -1161,6 +1190,29 @@ def _render_theme_vertical_pill(
     return canvas
 
 
+def _apply_hud_overrides(
+    hud_config: dict[str, Any] | None,
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
+) -> dict[str, Any]:
+    cfg = copy.deepcopy(hud_config or load_hud_config())
+    layout = cfg.setdefault("layout", {})
+    if hud_scale is not None:
+        layout["hud_scale"] = max(0.6, min(1.8, float(hud_scale)))
+    if hud_opacity is not None:
+        layout["hud_opacity"] = max(0.05, min(1.0, float(hud_opacity)))
+    return cfg
+
+
+def _apply_layer_opacity(img: Image.Image, opacity: float) -> Image.Image:
+    op = max(0.05, min(1.0, float(opacity)))
+    if op >= 0.999:
+        return img
+    arr = np.array(img, dtype=np.uint8)
+    arr[:, :, 3] = np.clip(np.round(arr[:, :, 3].astype(np.float32) * op), 0, 255).astype(np.uint8)
+    return Image.fromarray(arr, mode="RGBA")
+
+
 def _compose_hud_on_base(
     base_layer: Image.Image,
     sample: dict[str, Any],
@@ -1174,14 +1226,17 @@ def _compose_hud_on_base(
 ) -> Image.Image:
     theme = normalize_hud_theme(hud_style)
     if theme == "velon_peloton":
-        return _render_theme_velon_peloton(sample, projected_route, elev_series, progress_ratio, width, height, hud_config)
-    if theme == "norcal_crit":
-        return _render_theme_norcal_crit(sample, projected_route, progress_ratio, width, height, hud_config)
-    if theme == "alpine_arc":
-        return _render_theme_alpine_arc(sample, projected_route, elev_series, progress_ratio, width, height, hud_config)
-    if theme == "vertical_pill":
-        return _render_theme_vertical_pill(sample, projected_route, progress_ratio, width, height, hud_config)
-    return _render_theme_safa_minimal(base_layer, sample, projected_route, progress_ratio, width, height, hud_config)
+        out = _render_theme_velon_peloton(sample, projected_route, elev_series, progress_ratio, width, height, hud_config)
+    elif theme == "norcal_crit":
+        out = _render_theme_norcal_crit(sample, projected_route, progress_ratio, width, height, hud_config)
+    elif theme == "alpine_arc":
+        out = _render_theme_alpine_arc(sample, projected_route, elev_series, progress_ratio, width, height, hud_config)
+    elif theme == "vertical_pill":
+        out = _render_theme_vertical_pill(sample, projected_route, progress_ratio, width, height, hud_config)
+    else:
+        out = _render_theme_safa_minimal(base_layer, sample, projected_route, progress_ratio, width, height, hud_config)
+    opacity = float((hud_config.get("layout") or {}).get("hud_opacity", 1.0))
+    return _apply_layer_opacity(out, opacity)
 
 
 def render_hud_frame_image(
@@ -1193,16 +1248,20 @@ def render_hud_frame_image(
     hud_config: dict[str, Any] | None = None,
     hud_style: str = "safa_minimal",
     elev_series: list[float] | None = None,
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
 ) -> Image.Image:
     """绘制单帧指定皮肤的透明 RGBA HUD 叠层（5 套电影/赛事皮肤）。"""
-    cfg = hud_config or load_hud_config()
+    cfg = _apply_hud_overrides(hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity)
     layout = cfg.get("layout", {})
     theme = normalize_hud_theme(hud_style)
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    scrim_ratio = float(layout.get("bottom_scrim_height_ratio", 0.16)) * min(1.45, max(0.85, scale))
     scrim = (
         _build_bottom_scrim(
             width,
             height,
-            float(layout.get("bottom_scrim_height_ratio", 0.16)),
+            scrim_ratio,
             int(layout.get("bottom_scrim_max_alpha", 105)),
         )
         if theme == "safa_minimal"
@@ -1361,11 +1420,14 @@ def render_hud_preview_png(
     height: int = 720,
     bg_frame_path: str | None = None,
     hud_style: str | None = None,
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
+    out_filename: str = "hud_preview.png",
 ) -> dict[str, Any]:
-    """生成带实景骑行背景的 HUD 预览 PNG 到 02_work/hud_overlay/hud_preview.png（支持全部 5 套皮肤）。"""
+    """生成带实景骑行背景的 HUD 预览 PNG 到 02_work/hud_overlay/<out_filename>（支持全部 5 套皮肤）。"""
     ep_dir = get_episode_dir(episode_name)
     state = get_episode_state(episode_name)
-    hud_cfg = load_hud_config()
+    hud_cfg = _apply_hud_overrides(load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity)
     eff_style = normalize_hud_theme(
         hud_style or ("velon_peloton" if state.get("video_mode") == "kom_descent" else "safa_minimal")
     )
@@ -1391,7 +1453,7 @@ def render_hud_preview_png(
     )
     composed = Image.alpha_composite(bg_img.convert("RGBA"), hud_layer)
 
-    out_png = ep_dir / "02_work" / "hud_overlay" / "hud_preview.png"
+    out_png = ep_dir / "02_work" / "hud_overlay" / out_filename
     assert_not_raw_write(out_png, raw_dirs=raw_dirs)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     composed.save(out_png, format="PNG")
@@ -1401,6 +1463,8 @@ def render_hud_preview_png(
         "abs_path": str(out_png.resolve()),
         "sample": sample,
         "hud_style": eff_style,
+        "hud_scale": float((hud_cfg.get("layout") or {}).get("hud_scale", 1.0)),
+        "hud_opacity": float((hud_cfg.get("layout") or {}).get("hud_opacity", 1.0)),
         "width": width,
         "height": height,
         "is_demo_sample": is_demo,
@@ -1476,6 +1540,8 @@ def render_hud_overlay_video(
     out_mov: Path,
     hud_config: dict[str, Any] | None = None,
     hud_style: str = "safa_minimal",
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> Path:
     """高效渲染带 Alpha 通道的透明 HUD 视频（3s 平滑滤波 + 4Hz 遥测刷新 + ffmpeg 管道升帧至目标 fps）。"""
@@ -1486,7 +1552,7 @@ def render_hud_overlay_video(
     assert_not_raw_write(out_path, raw_dirs=raw_dirs)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    cfg = hud_config or load_hud_config()
+    cfg = _apply_hud_overrides(hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity)
     layout = cfg.get("layout", {})
     theme = normalize_hud_theme(hud_style)
     hud_fps = 4
@@ -1514,11 +1580,13 @@ def render_hud_overlay_video(
         e_idxs = np.linspace(0, len(elev_series) - 1, 80).round().astype(int)
         elev_series = [elev_series[int(i)] for i in e_idxs]
 
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    scrim_ratio = float(layout.get("bottom_scrim_height_ratio", 0.16)) * min(1.45, max(0.85, scale))
     base_scrim = (
         _build_bottom_scrim(
             width,
             height,
-            float(layout.get("bottom_scrim_height_ratio", 0.16)),
+            scrim_ratio,
             int(layout.get("bottom_scrim_max_alpha", 105)),
         )
         if theme == "safa_minimal"
