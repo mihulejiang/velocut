@@ -4,9 +4,13 @@ import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types
 import { api, fmtTime } from '../../api';
 import { cn, StatusPill } from '../ui';
 
-const TRANSITIONS = [
+const TRANSITIONS: Array<[string, string]> = [
   ['beat_cut', '踩点硬切'],
   ['dissolve_0.25s', '轻叠化 0.25s'],
+  ['dissolve_0.50s', '柔和叠化 0.50s'],
+  ['dissolve_0.75s', '暖金长溶入 0.75s'],
+  ['smoothleft_0.55s', '舒展左滑 0.55s'],
+  ['smoothright_0.55s', '舒展右滑 0.55s'],
   ['fade_in_black_0.5s', '黑场淡入 0.5s'],
 ];
 
@@ -34,6 +38,8 @@ export function ShotlistGatePanel({
   const [dirty, setDirty] = useState(false);
   const [alignBgm, setAlignBgm] = useState('');
   const [lockDrop, setLockDrop] = useState(true);
+  const [minDurSec, setMinDurSec] = useState('');
+  const [maxDurSec, setMaxDurSec] = useState('');
   const [gate1Comment, setGate1Comment] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -143,15 +149,23 @@ export function ShotlistGatePanel({
             setBusy(true);
             try {
               const climaxShot = shots.find((s) => s.is_climax)?.shot_id;
+              const minVal = minDurSec.trim() ? Number(minDurSec) : undefined;
+              const maxVal = maxDurSec.trim() ? Number(maxDurSec) : undefined;
               const r = await api.alignShotlistBeats(episode.name, alignBgm || bgmTracks[0]?.filename || '', {
                 lock_climax_to_drop: lockDrop,
                 climax_shot_id: climaxShot,
+                min_duration_sec: Number.isFinite(minVal) ? minVal : undefined,
+                max_duration_sec: Number.isFinite(maxVal) ? maxVal : undefined,
               });
               setDraft(r.shotlist);
               setDirty(false);
               const dlr = r.drop_lock_report || r.shotlist?.drop_lock_report;
+              const dbr = r.duration_bounds_report || r.shotlist?.duration_bounds_report;
+              const boundNote = dbr?.min_duration_sec || dbr?.max_duration_sec
+                ? ` · 总长 ${dbr.actual_total_sec}s (${dbr.satisfied ? '区间达标' : '未完全满足区间'})`
+                : '';
               onToast(
-                dlr?.locked ? `强拍对齐完成 · ${dlr.reason}` : `强拍量化对齐完成（${r.beats?.bpm} BPM）`,
+                (dlr?.locked ? `强拍对齐完成 · ${dlr.reason}` : `强拍量化对齐完成（${r.beats?.bpm} BPM）`) + boundNote,
                 'ok'
               );
               await onRefresh();
@@ -198,23 +212,68 @@ export function ShotlistGatePanel({
         </button>
       </div>
 
-      {/* Drop Lock Toggle & Status Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px]">
-        <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
-          <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
-          <Zap className="size-3 text-amber-400" />
-          <span>高潮镜头自动撞音乐 Drop（点镜头星标可手动指定）</span>
-        </label>
-        {draft?.drop_lock_report?.reason && (
-          <span
-            className={cn(
-              'text-[10.5px] font-mono',
-              draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
+      {/* Drop Lock Toggle & Target Duration Bounds (P1-4a) */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px] space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
+            <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
+            <Zap className="size-3 text-amber-400" />
+            <span>高潮镜头自动撞音乐 Drop（点镜头星标可手动指定）</span>
+          </label>
+          {draft?.drop_lock_report?.reason && (
+            <span
+              className={cn(
+                'text-[10.5px] font-mono',
+                draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
+              )}
+            >
+              {draft.drop_lock_report.reason}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-1.5 text-[10.5px]">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[var(--text-muted)]">目标总时长区间(s)</span>
+            <input
+              type="number"
+              min={15}
+              max={600}
+              step={5}
+              value={minDurSec}
+              onChange={(e) => setMinDurSec(e.target.value)}
+              placeholder="如 120"
+              aria-label="目标最小时长秒"
+              className="w-[76px] rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+            />
+            <span className="text-[var(--text-muted)]">–</span>
+            <input
+              type="number"
+              min={15}
+              max={600}
+              step={5}
+              value={maxDurSec}
+              onChange={(e) => setMaxDurSec(e.target.value)}
+              placeholder="如 150"
+              aria-label="目标最大时长秒"
+              className="w-[76px] rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+            />
+          </div>
+          {draft?.duration_bounds_report &&
+            (draft.duration_bounds_report.min_duration_sec != null ||
+              draft.duration_bounds_report.max_duration_sec != null) && (
+              <span
+                className={cn(
+                  'rounded-full border px-2 py-0.5 tabular-nums text-[10px] font-medium',
+                  draft.duration_bounds_report.satisfied
+                    ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
+                    : 'border-amber-500/35 bg-amber-500/12 text-amber-300'
+                )}
+              >
+                {draft.duration_bounds_report.satisfied ? '区间达标' : '超出约束'}{' '}
+                {draft.duration_bounds_report.actual_total_sec}s
+              </span>
             )}
-          >
-            {draft.drop_lock_report.reason}
-          </span>
-        )}
+        </div>
       </div>
 
       {/* Card-based Shot Editor */}
@@ -346,6 +405,9 @@ export function ShotlistGatePanel({
                       {l}
                     </option>
                   ))}
+                  {shot.transition_in && !TRANSITIONS.some(([v]) => v === shot.transition_in) && (
+                    <option value={shot.transition_in}>{shot.transition_in}</option>
+                  )}
                 </select>
                 <select
                   value={shot.audio_group || 'wind'}

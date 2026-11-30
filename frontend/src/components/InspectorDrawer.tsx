@@ -100,6 +100,7 @@ export function InspectorDrawer({
   presets,
   onClose,
   onRefresh,
+  onRefreshBgm,
   onRunAgent,
   onOpenLightbox,
   onOpenTimeline,
@@ -111,6 +112,7 @@ export function InspectorDrawer({
   presets: PresetsBundle | null;
   onClose: () => void;
   onRefresh: () => Promise<void>;
+  onRefreshBgm: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onOpenTimeline: () => void;
@@ -118,12 +120,23 @@ export function InspectorDrawer({
 }) {
   // All React Hooks stay strictly before any conditional return
   const [hudStyle, setHudStyle] = useState<string>('safa_minimal');
+  const [hudScale, setHudScale] = useState<number>(1.0);
+  const [hudOpacity, setHudOpacity] = useState<number>(1.0);
 
   useEffect(() => {
     if (!episode) return;
-    const rawHud = episode.video_mode_meta?.hud_style || 'safa_minimal';
+    const rawHud = episode.hud_style || episode.video_mode_meta?.hud_style || 'safa_minimal';
     setHudStyle(rawHud === 'kom_race' ? 'velon_peloton' : rawHud);
-  }, [episode?.name, episode?.video_mode, episode?.video_mode_meta?.hud_style]);
+    setHudScale(typeof episode.hud_scale === 'number' ? episode.hud_scale : 1.0);
+    setHudOpacity(typeof episode.hud_opacity === 'number' ? episode.hud_opacity : 1.0);
+  }, [
+    episode?.name,
+    episode?.video_mode,
+    episode?.hud_style,
+    episode?.hud_scale,
+    episode?.hud_opacity,
+    episode?.video_mode_meta?.hud_style,
+  ]);
 
   if (!nodeKey || !episode) return null;
 
@@ -163,7 +176,11 @@ export function InspectorDrawer({
             episode={episode}
             hudThemes={hudThemes}
             hudStyle={hudStyle}
+            hudScale={hudScale}
+            hudOpacity={hudOpacity}
             onHudStyleChange={setHudStyle}
+            onHudScaleChange={setHudScale}
+            onHudOpacityChange={setHudOpacity}
             onRefresh={onRefresh}
             onRunAgent={onRunAgent}
             onOpenLightbox={onOpenLightbox}
@@ -176,16 +193,27 @@ export function InspectorDrawer({
         )}
 
         {nodeKey === 'music_architect' && (
-          <BgmLibraryPanel episode={episode} bgmTracks={bgmTracks} onRefresh={onRefresh} onToast={onToast} />
+          <BgmLibraryPanel
+            episode={episode}
+            bgmTracks={bgmTracks}
+            onRefresh={onRefresh}
+            onRefreshBgm={onRefreshBgm}
+            onToast={onToast}
+          />
         )}
 
         {nodeKey === 'render_engineer' && (
           <RenderExportPanel
             episode={episode}
+            bgmTracks={bgmTracks}
             presets={presets}
             hudThemes={hudThemes}
             hudStyle={hudStyle}
+            hudScale={hudScale}
+            hudOpacity={hudOpacity}
             onHudStyleChange={setHudStyle}
+            onHudScaleChange={setHudScale}
+            onHudOpacityChange={setHudOpacity}
             onRefresh={onRefresh}
             onRunAgent={onRunAgent}
             onOpenLightbox={onOpenLightbox}

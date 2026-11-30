@@ -1,30 +1,46 @@
-import React, { useEffect, useState } from 'react';
-import { Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
-import type { EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
+import React, { useEffect, useId, useState } from 'react';
+import { Disc3, Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
+import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
 
 export function RenderExportPanel({
   episode,
+  bgmTracks,
   presets,
   hudThemes,
   hudStyle,
+  hudScale,
+  hudOpacity,
   onHudStyleChange,
+  onHudScaleChange,
+  onHudOpacityChange,
   onRefresh,
   onRunAgent,
   onOpenLightbox,
   onToast,
 }: {
   episode: EpisodeDetail;
+  bgmTracks: BgmTrack[];
   presets: PresetsBundle | null;
   hudThemes: HudThemeMeta[];
   hudStyle: string;
+  hudScale: number;
+  hudOpacity: number;
   onHudStyleChange: (style: string) => void;
+  onHudScaleChange: (scale: number) => void;
+  onHudOpacityChange: (opacity: number) => void;
   onRefresh: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
+  const routeSecId = useId();
+  const outroFadeId = useId();
+  const renderHudScaleId = useId();
+  const renderHudOpacityId = useId();
+  const summaryRadioGroup = useId();
+
   const [activeGradeKey, setActiveGradeKey] = useState('safa_hdr_daylight');
   const [gradeDraft, setGradeDraft] = useState<Record<string, any> | null>(null);
   const [useCache, setUseCache] = useState(true);
@@ -33,7 +49,9 @@ export function RenderExportPanel({
 
   const [disableBgm, setDisableBgm] = useState(false);
   const [enableRouteIntro, setEnableRouteIntro] = useState(false);
-  const [enableSummaryOutro, setEnableSummaryOutro] = useState(false);
+  const [routeIntroSec, setRouteIntroSec] = useState(6.5);
+  const [summaryPosition, setSummaryPosition] = useState<'after_intro' | 'outro' | 'none'>('after_intro');
+  const [outroFadeSec, setOutroFadeSec] = useState(2.0);
   const [burnSubtitles, setBurnSubtitles] = useState(false);
   const [routeIntroLocal, setRouteIntroLocal] = useState<{ intro_png_rel?: string; outro_png_rel?: string } | null>(null);
   const [routePreviewTs, setRoutePreviewTs] = useState(() => Date.now());
@@ -46,17 +64,35 @@ export function RenderExportPanel({
   const [vertDur, setVertDur] = useState(25);
   const [vertHeadline, setVertHeadline] = useState('');
   const [vertUseHud, setVertUseHud] = useState(Boolean(episode.use_hud));
+  const [remuxSource, setRemuxSource] = useState('');
+  const [remuxBgm, setRemuxBgm] = useState('');
+  const [remuxDisableBgm, setRemuxDisableBgm] = useState(false);
+  const [remuxBusy, setRemuxBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setTitleMain(episode.name);
     const mm = episode.video_mode_meta;
     setEnableRouteIntro(Boolean(mm?.enable_route_intro));
-    setEnableSummaryOutro(Boolean(mm?.enable_summary_outro));
+    setRouteIntroSec(typeof episode.route_intro_sec === 'number' ? episode.route_intro_sec : 6.5);
+    const savedPos = episode.summary_position;
+    if (savedPos === 'after_intro' || savedPos === 'outro' || savedPos === 'none') {
+      setSummaryPosition(savedPos);
+    } else {
+      setSummaryPosition(mm?.enable_summary_outro ? 'outro' : 'none');
+    }
+    setOutroFadeSec(typeof episode.outro_fade_sec === 'number' ? episode.outro_fade_sec : 2.0);
     setBurnSubtitles(episode.video_mode === 'voiceover_guide');
-    setDisableBgm(false);
+    setDisableBgm(Boolean(episode.disable_bgm));
     setRouteIntroLocal(episode.route_intro_preview || null);
-  }, [episode.name, episode.video_mode]);
+  }, [
+    episode.name,
+    episode.video_mode,
+    episode.route_intro_sec,
+    episode.summary_position,
+    episode.outro_fade_sec,
+    episode.disable_bgm,
+  ]);
 
   useEffect(() => {
     setCustomHudMov(episode.custom_hud_mov || '');
@@ -65,6 +101,23 @@ export function RenderExportPanel({
   useEffect(() => {
     setVertUseHud(Boolean(episode.use_hud));
   }, [episode.name, episode.use_hud]);
+
+  useEffect(() => {
+    const exps = episode.exports || [];
+    if (exps.length > 0) {
+      const latest = exps[exps.length - 1];
+      setRemuxSource((prev) => (exps.some((e) => e.filename === prev) ? prev : latest.filename));
+    } else {
+      setRemuxSource('');
+    }
+  }, [episode.name, episode.exports?.length]);
+
+  useEffect(() => {
+    const bound = episode.shotlist?.bgm?.file?.split('/').pop() || bgmTracks[0]?.filename || '';
+    if (bound) {
+      setRemuxBgm((prev) => prev || bound);
+    }
+  }, [episode.name, episode.shotlist?.bgm?.file, bgmTracks.length]);
 
   useEffect(() => {
     if (presets?.color?.presets) {
@@ -101,16 +154,44 @@ export function RenderExportPanel({
     }
   };
 
+  const handleSaveRenderSettings = async () => {
+    setHudSettingBusy(true);
+    try {
+      await api.updateEpisodeSettings(episode.name, {
+        hud_style: hudStyle,
+        hud_scale: hudScale,
+        hud_opacity: hudOpacity,
+        route_intro_sec: routeIntroSec,
+        summary_position: summaryPosition,
+        outro_fade_sec: outroFadeSec,
+        disable_bgm: disableBgm,
+      });
+      onToast('已保存本期 HUD / 开场 / 收尾 / BGM 渲染参数', 'ok');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setHudSettingBusy(false);
+    }
+  };
+
   const buildRenderOptions = (renderMode: 'preview' | 'final') => ({
     render_mode: renderMode,
     color_preset: activeGradeKey,
     use_cache: useCache,
     use_hud: Boolean(episode.use_hud),
     hud_style: hudStyle,
+    hud_scale: hudScale,
+    hud_opacity: hudOpacity,
     custom_hud_mov: episode.custom_hud_mov || undefined,
     disable_bgm: disableBgm,
+    bgm_auto_level: true,
     enable_route_intro: enableRouteIntro,
-    enable_summary_outro: enableSummaryOutro,
+    route_intro_sec: routeIntroSec,
+    enable_summary_outro: summaryPosition !== 'none',
+    summary_position: summaryPosition,
+    outro_fade_sec: outroFadeSec,
+    use_basemap: true,
     burn_subtitles: burnSubtitles,
     title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
   });
@@ -172,23 +253,34 @@ export function RenderExportPanel({
             ['cas_strength', 'CAS 自适应微锐化', 0, 0.6, 0.02],
             ['eq_contrast', '对比度 Contrast', 0.9, 1.25, 0.01],
             ['eq_saturation', '饱和度 Saturation', 0.85, 1.3, 0.01],
-          ].map(([field, label, min, max, step]) => (
-            <label key={String(field)} className="block space-y-1 text-[11px]">
-              <div className="flex justify-between">
-                <span className="text-[var(--text-secondary)]">{label}</span>
-                <span className="tabular-nums font-semibold">{Number(gradeDraft[String(field)] ?? 0).toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min={Number(min)}
-                max={Number(max)}
-                step={Number(step)}
-                value={Number(gradeDraft[String(field)] ?? 0)}
-                onChange={(e) => setGradeDraft({ ...gradeDraft, [String(field)]: Number(e.target.value) })}
-                className="w-full"
-              />
-            </label>
-          ))}
+          ].map(([field, label, min, max, step]) => {
+            const val = Number(gradeDraft[String(field)] ?? 0);
+            return (
+              <label key={String(field)} className="block space-y-0.5 text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">{label}</span>
+                  <span className="tabular-nums font-semibold">{val.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={Number(min)}
+                  max={Number(max)}
+                  step={Number(step)}
+                  value={val}
+                  aria-valuetext={`${label} ${val.toFixed(2)}`}
+                  onChange={(e) => setGradeDraft({ ...gradeDraft, [String(field)]: Number(e.target.value) })}
+                  style={
+                    {
+                      '--attr-min': Number(min),
+                      '--attr-max': Number(max),
+                      '--control-value': val,
+                    } as React.CSSProperties
+                  }
+                  className="studio-slider"
+                />
+              </label>
+            );
+          })}
         </div>
       )}
 
@@ -297,40 +389,200 @@ export function RenderExportPanel({
         )}
       </div>
 
-      {/* Mode-specific Render Options (KOM / Touring / Voiceover) */}
+      {/* Mode-specific Render Options (HUD Scale/Opacity, Route Intro, Summary Position, Outro Fade, No-BGM) */}
       <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2.5 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold">
-            模式专项渲染开关 · <span className="text-sky-300">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold truncate">
+            画面包装与音频策略 · <span className="text-sky-300">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
           </span>
-          <select
-            aria-label="渲染 HUD 皮肤"
-            value={hudStyle}
-            onChange={(e) => onHudStyleChange(e.target.value)}
-            className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px]"
-          >
-            {hudThemes.map((t) => (
-              <option key={t.id} value={t.id}>
-                HUD: {t.short_name}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <select
+              aria-label="渲染 HUD 皮肤"
+              value={hudStyle}
+              onChange={(e) => onHudStyleChange(e.target.value)}
+              className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px]"
+            >
+              {hudThemes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  HUD: {t.short_name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={hudSettingBusy}
+              onClick={handleSaveRenderSettings}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px] font-medium hover:border-[var(--accent-orange)] disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="size-2.5" />
+              保存
+            </button>
+          </div>
         </div>
 
-        <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
-          <span className="text-[var(--text-secondary)]">KOM 纯原声沉浸（关闭 BGM 混音）</span>
-          <input type="checkbox" checked={disableBgm} onChange={(e) => setDisableBgm(e.target.checked)} />
+        {/* HUD Scale & Opacity Controls */}
+        <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <label htmlFor={renderHudScaleId} className="text-[var(--text-secondary)]">
+                HUD 缩放
+              </label>
+              <span className="tabular-nums font-semibold text-orange-300">{hudScale.toFixed(2)}×</span>
+            </div>
+            <input
+              id={renderHudScaleId}
+              name="render_hud_scale"
+              type="range"
+              min={0.8}
+              max={1.6}
+              step={0.02}
+              value={hudScale}
+              aria-valuetext={`${hudScale.toFixed(2)} 倍缩放`}
+              onChange={(e) => onHudScaleChange(Number(e.target.value))}
+              style={{ '--attr-min': 0.8, '--attr-max': 1.6, '--control-value': hudScale } as React.CSSProperties}
+              className="studio-slider"
+            />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <label htmlFor={renderHudOpacityId} className="text-[var(--text-secondary)]">
+                HUD 不透明度
+              </label>
+              <span className="tabular-nums font-semibold text-sky-300">{Math.round(hudOpacity * 100)}%</span>
+            </div>
+            <input
+              id={renderHudOpacityId}
+              name="render_hud_opacity"
+              type="range"
+              min={0.3}
+              max={1.0}
+              step={0.05}
+              value={hudOpacity}
+              aria-valuetext={`${Math.round(hudOpacity * 100)}% 不透明度`}
+              onChange={(e) => onHudOpacityChange(Number(e.target.value))}
+              style={
+                {
+                  '--attr-min': 0.3,
+                  '--attr-max': 1.0,
+                  '--control-value': hudOpacity,
+                  '--slider-fill-color': 'var(--accent-cyan)',
+                } as React.CSSProperties
+              }
+              className="studio-slider"
+            />
+          </div>
+        </div>
+
+        {/* Pure Wind / No-BGM Export Switch */}
+        <label className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2.5 py-2 text-[11px] cursor-pointer">
+          <div className="min-w-0">
+            <div className="font-medium text-amber-200">纯破风无 BGM 版（关闭 BGM 混音）</div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              适合抖音 / 小红书发布页直接套平台正版热门曲库，避免版权静音
+            </div>
+          </div>
+          <input type="checkbox" checked={disableBgm} onChange={(e) => setDisableBgm(e.target.checked)} className="shrink-0" />
         </label>
 
-        <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
-          <span className="text-[var(--text-secondary)]">拼接 4s 动态 GPS 轨迹生长开场动画</span>
-          <input type="checkbox" checked={enableRouteIntro} onChange={(e) => setEnableRouteIntro(e.target.checked)} />
-        </label>
+        {/* Route Intro Toggle & Duration Slider */}
+        <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/50 p-2">
+          <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
+            <span className="text-[var(--text-secondary)]">满屏深暗底图 GPS 轨迹生长开场动画</span>
+            <input type="checkbox" checked={enableRouteIntro} onChange={(e) => setEnableRouteIntro(e.target.checked)} />
+          </label>
+          {enableRouteIntro && (
+            <div className="space-y-0.5 pt-1">
+              <div className="flex items-center justify-between text-[10.5px]">
+                <label htmlFor={routeSecId} className="text-[var(--text-muted)]">
+                  轨迹动画时长
+                </label>
+                <span className="tabular-nums font-semibold text-orange-300">{routeIntroSec.toFixed(1)}s</span>
+              </div>
+              <input
+                id={routeSecId}
+                name="route_intro_sec"
+                type="range"
+                min={3.0}
+                max={10.0}
+                step={0.5}
+                value={routeIntroSec}
+                aria-valuetext={`${routeIntroSec.toFixed(1)} 秒`}
+                onChange={(e) => setRouteIntroSec(Number(e.target.value))}
+                style={{ '--attr-min': 3.0, '--attr-max': 10.0, '--control-value': routeIntroSec } as React.CSSProperties}
+                className="studio-slider"
+              />
+            </div>
+          )}
+        </div>
 
-        <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
-          <span className="text-[var(--text-secondary)]">拼接 3.2s 片尾骑行数据总结账单卡</span>
-          <input type="checkbox" checked={enableSummaryOutro} onChange={(e) => setEnableSummaryOutro(e.target.checked)} />
-        </label>
+        {/* Summary Card Position Radios (modern-web-guidance: forms 2-5 options -> radio buttons) */}
+        <fieldset className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/50 p-2 space-y-1.5">
+          <legend className="px-1 text-[10.5px] font-medium text-[var(--text-secondary)]">骑行数据概览卡位置</legend>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ['after_intro', '片头紧随轨迹'],
+                ['outro', '片尾总结卡'],
+                ['none', '不显示'],
+              ] as const
+            ).map(([val, label]) => {
+              const radioId = `${summaryRadioGroup}-${val}`;
+              return (
+                <label
+                  key={val}
+                  htmlFor={radioId}
+                  className={cn(
+                    'flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10.5px] cursor-pointer transition',
+                    summaryPosition === val
+                      ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-200 font-semibold'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                  )}
+                >
+                  <input
+                    id={radioId}
+                    type="radio"
+                    name={summaryRadioGroup}
+                    value={val}
+                    checked={summaryPosition === val}
+                    onChange={() => setSummaryPosition(val)}
+                    className="size-3"
+                  />
+                  <span>{label}</span>
+                </label>
+              );
+            })}
+          </div>
+          {summaryPosition !== 'outro' && (
+            <div className="space-y-0.5 pt-1">
+              <div className="flex items-center justify-between text-[10.5px]">
+                <label htmlFor={outroFadeId} className="text-[var(--text-muted)]">
+                  片尾画面 / HUD / 音轨同步渐暗时长
+                </label>
+                <span className="tabular-nums font-semibold text-sky-300">{outroFadeSec.toFixed(1)}s</span>
+              </div>
+              <input
+                id={outroFadeId}
+                name="outro_fade_sec"
+                type="range"
+                min={0.6}
+                max={4.0}
+                step={0.2}
+                value={outroFadeSec}
+                aria-valuetext={`${outroFadeSec.toFixed(1)} 秒渐暗`}
+                onChange={(e) => setOutroFadeSec(Number(e.target.value))}
+                style={
+                  {
+                    '--attr-min': 0.6,
+                    '--attr-max': 4.0,
+                    '--control-value': outroFadeSec,
+                    '--slider-fill-color': 'var(--accent-cyan)',
+                  } as React.CSSProperties
+                }
+                className="studio-slider"
+              />
+            </div>
+          )}
+        </fieldset>
 
         <label className="flex items-center justify-between text-[11.5px] cursor-pointer">
           <span className="text-[var(--text-secondary)]">
@@ -339,7 +591,7 @@ export function RenderExportPanel({
           <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
         </label>
 
-        {(enableRouteIntro || enableSummaryOutro || episode.video_mode === 'touring_story') && (
+        {(enableRouteIntro || summaryPosition !== 'none' || episode.video_mode === 'touring_story') && (
           <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
             <button
               type="button"
@@ -350,13 +602,16 @@ export function RenderExportPanel({
                   const r = await api.previewRouteIntro(episode.name, {
                     title: titleMain || episode.name,
                     subtitle: titleSub || undefined,
+                    duration_sec: routeIntroSec,
+                    summary_position: summaryPosition,
+                    use_basemap: true,
                   });
                   setRouteIntroLocal({
                     intro_png_rel: r.intro?.preview_png_rel,
                     outro_png_rel: r.outro?.preview_png_rel,
                   });
                   setRoutePreviewTs(Date.now());
-                  onToast('已生成 4s 轨迹开场与 3.2s 片尾账单卡预览', 'ok');
+                  onToast(`已生成 ${routeIntroSec.toFixed(1)}s 轨迹开场与数据概览卡预览`, 'ok');
                   await onRefresh();
                 } catch (e: any) {
                   onToast(e.message, 'err');
@@ -366,7 +621,7 @@ export function RenderExportPanel({
               }}
               className="w-full rounded-lg border border-rose-400/35 bg-rose-500/10 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/20 cursor-pointer"
             >
-              生成轨迹开场 / 片尾账单卡预览图
+              生成轨迹开场 / 数据概览卡预览图
             </button>
             {(routeIntroLocal?.intro_png_rel || routeIntroLocal?.outro_png_rel) && (
               <div className="grid grid-cols-2 gap-1.5">
@@ -433,6 +688,85 @@ export function RenderExportPanel({
           渲染 2K 终版 (final-vN)
         </button>
       </div>
+
+      {/* P1-4b Lossless Video (-c:v copy) Fast Audio-Only Remux */}
+      {episode.exports && episode.exports.length > 0 && (
+        <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/[0.06] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-200">
+              <Disc3 className="size-3.5 text-cyan-400" />
+              秒级仅换音轨无损重封装（-c:v copy）
+            </span>
+            <span className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-2 py-0.5 text-[10px] text-cyan-200">
+              视频流零重编码
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              aria-label="选择源成片版本"
+              value={remuxSource}
+              onChange={(e) => setRemuxSource(e.target.value)}
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 font-mono text-[10.5px] truncate"
+            >
+              {episode.exports.map((ex) => (
+                <option key={ex.filename} value={ex.filename}>
+                  {ex.filename} ({ex.size_mb}MB)
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="选择替换 BGM 曲目"
+              disabled={remuxDisableBgm}
+              value={remuxBgm}
+              onChange={(e) => setRemuxBgm(e.target.value)}
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-[10.5px] truncate disabled:opacity-45"
+            >
+              {bgmTracks.map((t) => (
+                <option key={t.filename} value={t.filename}>
+                  {t.title} — {t.artist}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={remuxDisableBgm}
+                onChange={(e) => setRemuxDisableBgm(e.target.checked)}
+              />
+              <span>输出纯破风无 BGM 版</span>
+            </label>
+            <button
+              type="button"
+              disabled={remuxBusy || !remuxSource}
+              onClick={async () => {
+                setRemuxBusy(true);
+                try {
+                  const r = await api.remuxAudio(episode.name, {
+                    source_export: remuxSource,
+                    bgm_filename: remuxDisableBgm ? undefined : remuxBgm || undefined,
+                    disable_bgm: remuxDisableBgm,
+                    bgm_auto_level: true,
+                  });
+                  onToast(
+                    `无损换曲完成：${r.remux.filename}（耗时 ${r.remux.elapsed_sec}s，已自动响度平衡）`,
+                    'ok'
+                  );
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setRemuxBusy(false);
+                }
+              }}
+              className="rounded-lg bg-cyan-500/90 hover:bg-cyan-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              {remuxBusy ? '无损重封装中…' : '秒级无损换曲 (vN+1)'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* One-Click 9:16 Vertical Highlight Derivative */}
       <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.06] p-3.5 space-y-3">

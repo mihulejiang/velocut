@@ -18,7 +18,19 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
-from pipeline import beat_sync, config, episode_store, hud_renderer, multicam, qa_publish, route_intro, telemetry, voiceover
+from pipeline import (
+    beat_sync,
+    config,
+    episode_store,
+    hud_renderer,
+    inspector,
+    multicam,
+    qa_publish,
+    renderer,
+    route_intro,
+    telemetry,
+    voiceover,
+)
 from pipeline.orchestrator import ORCHESTRATOR
 
 
@@ -93,6 +105,11 @@ WEB_DIR = WORKSPACE_ROOT / "web"
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("video/quicktime", ".mov")
 mimetypes.add_type("audio/mpeg", ".mp3")
+mimetypes.add_type("audio/wav", ".wav")
+mimetypes.add_type("audio/mp4", ".m4a")
+mimetypes.add_type("audio/flac", ".flac")
+mimetypes.add_type("audio/aac", ".aac")
+mimetypes.add_type("audio/ogg", ".ogg")
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -140,6 +157,9 @@ _ALLOWED_MEDIA_EXTENSIONS = frozenset(
         ".mp3",
         ".wav",
         ".m4a",
+        ".flac",
+        ".aac",
+        ".ogg",
         ".jpg",
         ".jpeg",
         ".png",
@@ -552,6 +572,42 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         try:
+            if path == "/api/bgm/upload":
+                qs = urllib.parse.parse_qs(parsed.query)
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0:
+                    raise ValueError("上传的音频内容为空")
+                max_body = beat_sync.MAX_BGM_UPLOAD_BYTES * (2 if "application/json" in ctype else 1)
+                if length > max_body:
+                    raise ValueError(f"音频文件超过大小上限（最大 {beat_sync.MAX_BGM_UPLOAD_BYTES // (1024 * 1024)} MB）")
+                raw_payload = self.rfile.read(length)
+                if "application/json" in ctype:
+                    import base64 as _b64
+
+                    jbody = json.loads(raw_payload.decode("utf-8"))
+                    up_filename = str(jbody.get("filename") or "").strip()
+                    up_title = jbody.get("title")
+                    up_artist = jbody.get("artist")
+                    up_license = jbody.get("license")
+                    b64_str = str(jbody.get("content_base64") or "").strip()
+                    raw_bytes = _b64.b64decode(b64_str, validate=True)
+                else:
+                    up_filename = (qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "").strip()
+                    up_title = (qs.get("title", [""])[0] or "").strip() or None
+                    up_artist = (qs.get("artist", [""])[0] or "").strip() or None
+                    up_license = (qs.get("license", [""])[0] or "").strip() or None
+                    raw_bytes = raw_payload
+                track = beat_sync.import_local_bgm_file(
+                    up_filename,
+                    raw_bytes,
+                    title=up_title,
+                    artist=up_artist,
+                    license_str=up_license,
+                )
+                self._send_json({"ok": True, "track": track, "catalog": beat_sync.list_bgm_catalog()}, HTTPStatus.CREATED)
+                return
+
             body = self._read_json_body()
 
             if path == "/api/episodes":
@@ -603,6 +659,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     target_dur = float(body.get("target_duration_sec", sl.get("actual_total_sec") or 92.0))
                     lock_drop = bool(body.get("lock_climax_to_drop", True))
                     climax_id = body.get("climax_shot_id") or None
+                    min_dur_raw = body.get("min_duration_sec")
+                    max_dur_raw = body.get("max_duration_sec")
+                    min_dur = float(min_dur_raw) if min_dur_raw not in (None, "") else None
+                    max_dur = float(max_dur_raw) if max_dur_raw not in (None, "") else None
                     media_inv = config.load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
                     beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir)
                     aligned = beat_sync.align_shotlist_to_beats(
@@ -611,6 +671,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         lock_climax_to_drop=lock_drop,
                         climax_shot_id=climax_id,
                         media_inventory=media_inv,
+                        min_duration_sec=min_dur,
+                        max_duration_sec=max_dur,
                     )
                     saved = episode_store.save_shotlist(ep_name, aligned)
                     self._send_json(
@@ -619,9 +681,46 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                             "shotlist": saved["shotlist"],
                             "beats": beats,
                             "drop_lock_report": aligned.get("drop_lock_report"),
+                            "duration_bounds_report": aligned.get("duration_bounds_report"),
                             "saved": saved,
                         }
                     )
+                    return
+
+                if sub == "/media/curation-scores":
+                    curation = inspector.build_clip_curation_scores(ep_name)
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "clip_curation"})
+                    self._send_json({"ok": True, "clip_curation": curation})
+                    return
+
+                if sub == "/audio/remux":
+                    source_export = str(body.get("source_export") or "").strip()
+                    if not source_export:
+                        raise ValueError("请指定源成片文件名（source_export）")
+                    disable_bgm = bool(body.get("disable_bgm", False))
+                    bgm_filename_raw = str(body.get("bgm_filename") or "").strip()
+                    bgm_filename: str | None = None
+                    if not disable_bgm and bgm_filename_raw:
+                        safe_bgm = _resolve_safe_path(config.BGM_DIR, bgm_filename_raw)
+                        if not safe_bgm or not safe_bgm.is_file():
+                            raise ValueError(f"非法或不存在的 BGM 曲目: {bgm_filename_raw}")
+                        bgm_filename = safe_bgm.name
+                    bgm_start_raw = body.get("bgm_start_sec")
+                    bgm_start = float(bgm_start_raw) if bgm_start_raw not in (None, "") else None
+                    bgm_base_raw = body.get("bgm_base_db")
+                    bgm_base = float(bgm_base_raw) if bgm_base_raw not in (None, "") else None
+                    bgm_auto_level = bool(body.get("bgm_auto_level", True))
+                    remux_res = renderer.remux_episode_audio(
+                        ep_name,
+                        source_export=source_export,
+                        bgm_filename=bgm_filename,
+                        bgm_start_sec=bgm_start,
+                        bgm_base_db=bgm_base,
+                        disable_bgm=disable_bgm,
+                        bgm_auto_level=bgm_auto_level,
+                    )
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "audio_remux"})
+                    self._send_json({"ok": True, "remux": remux_res}, HTTPStatus.CREATED)
                     return
 
                 if sub == "/export/vertical":
@@ -676,30 +775,72 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": True, "hud_sync": res})
                     return
 
+                if sub == "/hud/auto-sync-preview":
+                    clip_fnames = body.get("clip_filenames")
+                    if clip_fnames is not None and not isinstance(clip_fnames, list):
+                        raise ValueError("clip_filenames 必须为文件名列表")
+                    search_range = float(body.get("search_range_sec", 25.0))
+                    max_clips = int(body.get("max_clips", 4))
+                    res = telemetry.auto_estimate_hud_offset(
+                        ep_name,
+                        clip_filenames=clip_fnames,
+                        search_range_sec=search_range,
+                        max_clips=max_clips,
+                    )
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "hud_sync_assist"})
+                    self._send_json({"ok": True, "hud_sync_assist": res})
+                    return
+
                 if sub == "/hud/preview":
+                    st_ep = episode_store.get_episode_state(ep_name)
                     tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     sample_t = body.get("sample_t_sec")
                     bg_frame = _validate_bg_frame_path(ep_name, body.get("bg_frame_path"))
-                    hud_style = body.get("hud_style") or None
+                    hud_style = body.get("hud_style") or st_ep.get("hud_style") or None
+                    hud_scale = (
+                        float(body["hud_scale"])
+                        if body.get("hud_scale") is not None and body.get("hud_scale") != ""
+                        else float(st_ep.get("hud_scale", 1.0) or 1.0)
+                    )
+                    hud_opacity = (
+                        float(body["hud_opacity"])
+                        if body.get("hud_opacity") is not None and body.get("hud_opacity") != ""
+                        else float(st_ep.get("hud_opacity", 1.0) or 1.0)
+                    )
                     res = hud_renderer.render_hud_preview_png(
                         ep_name,
                         telemetry_file=tele_file,
                         sample_t_sec=(float(sample_t) if sample_t is not None and sample_t != "" else None),
                         bg_frame_path=bg_frame,
                         hud_style=hud_style,
+                        hud_scale=hud_scale,
+                        hud_opacity=hud_opacity,
                     )
                     self._send_json({"ok": True, "preview": res})
                     return
 
                 if sub == "/hud/gallery":
+                    st_ep = episode_store.get_episode_state(ep_name)
                     tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     sample_t = body.get("sample_t_sec")
                     bg_frame = _validate_bg_frame_path(ep_name, body.get("bg_frame_path"))
+                    hud_scale = (
+                        float(body["hud_scale"])
+                        if body.get("hud_scale") is not None and body.get("hud_scale") != ""
+                        else float(st_ep.get("hud_scale", 1.0) or 1.0)
+                    )
+                    hud_opacity = (
+                        float(body["hud_opacity"])
+                        if body.get("hud_opacity") is not None and body.get("hud_opacity") != ""
+                        else float(st_ep.get("hud_opacity", 1.0) or 1.0)
+                    )
                     res = hud_renderer.render_hud_theme_gallery(
                         ep_name,
                         telemetry_file=tele_file,
                         sample_t_sec=(float(sample_t) if sample_t is not None and sample_t != "" else None),
                         bg_frame_path=bg_frame,
+                        hud_scale=hud_scale,
+                        hud_opacity=hud_opacity,
                     )
                     self._send_json({"ok": True, "gallery": res})
                     return
@@ -718,17 +859,27 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/route-intro/preview":
+                    st_ep = episode_store.get_episode_state(ep_name)
                     ep_dir = episode_store.get_episode_dir(ep_name)
                     ri_dir = ep_dir / "02_work" / "route_intro"
+                    sum_pos = str(body.get("summary_position") or st_ep.get("summary_position") or "outro").strip().lower()
+                    intro_dur = float(
+                        body["duration_sec"]
+                        if body.get("duration_sec") is not None and body.get("duration_sec") != ""
+                        else float(st_ep.get("route_intro_sec", 6.5) or 6.5)
+                    )
+                    use_bm = bool(body.get("use_basemap", True))
                     intro_res = route_intro.render_route_intro_clip(
                         episode_name=ep_name,
                         width=1280,
                         height=720,
                         fps=24,
                         out_mp4=ri_dir / "intro_preview.mp4",
-                        duration_sec=float(body.get("duration_sec", 4.0)),
+                        duration_sec=intro_dur,
                         title=body.get("title"),
                         subtitle=body.get("subtitle"),
+                        use_basemap=use_bm,
+                        show_metrics=(sum_pos != "after_intro"),
                     )
                     outro_res = route_intro.render_summary_outro_clip(
                         episode_name=ep_name,
@@ -736,7 +887,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         height=720,
                         fps=24,
                         out_mp4=ri_dir / "outro_preview.mp4",
-                        duration_sec=3.2,
+                        duration_sec=3.75 if sum_pos == "after_intro" else 3.2,
+                        use_basemap=use_bm,
+                        heading_suffix="RIDE OVERVIEW" if sum_pos == "after_intro" else "RIDE SUMMARY",
                     )
                     ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "route_intro_preview"})
                     self._send_json({"ok": True, "intro": intro_res, "outro": outro_res})
@@ -846,6 +999,21 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 kwargs: Dict[str, Any] = {}
                 if "use_hud" in body and body["use_hud"] is not None:
                     kwargs["use_hud"] = bool(body["use_hud"])
+                if "hud_style" in body:
+                    raw_style = body["hud_style"]
+                    kwargs["hud_style"] = "" if raw_style is None else str(raw_style).strip()
+                if "hud_scale" in body and body["hud_scale"] is not None and body["hud_scale"] != "":
+                    kwargs["hud_scale"] = float(body["hud_scale"])
+                if "hud_opacity" in body and body["hud_opacity"] is not None and body["hud_opacity"] != "":
+                    kwargs["hud_opacity"] = float(body["hud_opacity"])
+                if "route_intro_sec" in body and body["route_intro_sec"] is not None and body["route_intro_sec"] != "":
+                    kwargs["route_intro_sec"] = float(body["route_intro_sec"])
+                if "summary_position" in body and body["summary_position"] is not None:
+                    kwargs["summary_position"] = str(body["summary_position"]).strip().lower()
+                if "outro_fade_sec" in body and body["outro_fade_sec"] is not None and body["outro_fade_sec"] != "":
+                    kwargs["outro_fade_sec"] = float(body["outro_fade_sec"])
+                if "disable_bgm" in body and body["disable_bgm"] is not None:
+                    kwargs["disable_bgm"] = bool(body["disable_bgm"])
                 if "telemetry_file" in body:
                     raw_tel = body["telemetry_file"]
                     if raw_tel is None or str(raw_tel).strip() == "":

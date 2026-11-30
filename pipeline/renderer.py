@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -423,6 +424,47 @@ def _build_bgm_duck_volume_expr(
     return f"{base_lin:.6f}*{'*'.join(factors)}"
 
 
+def _measure_bgm_slice_lufs(
+    bgm_file: Path,
+    start_sec: float,
+    duration_sec: float,
+    target_lufs: float = -14.0,
+    episode_name: str | None = None,
+) -> tuple[float | None, float]:
+    """测算 BGM 截取片段的 EBU R128 综合响度，并返回使 BGM 预对齐至 target_lufs 的前置增益（dB）。"""
+    _check_cancelled(episode_name)
+    cmd = [
+        FFMPEG_BIN,
+        "-hide_banner",
+        "-i",
+        str(bgm_file),
+        "-af",
+        (
+            f"atrim=start={max(0.0, start_sec):.3f}:duration={max(1.0, duration_sec):.4f},"
+            f"asetpts=PTS-STARTPTS,"
+            f"loudnorm=I={target_lufs:.1f}:TP=-1.0:LRA=7.0:print_format=json"
+        ),
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        stderr_out = _run_ffmpeg(cmd, "BGM 响度预测量失败", episode_name=episode_name)
+        m = re.search(r"\{\s*\"input_i\"[\s\S]*?\}", stderr_out)
+        if not m:
+            return None, 0.0
+        data = json.loads(m.group(0))
+        measured_i = float(data.get("input_i"))
+        if not math.isfinite(measured_i) or measured_i < -60.0 or measured_i > 0.0:
+            return None, 0.0
+        # 将高响度流行/EDM（如 -6 LUFS）与低响度氛围曲（如 -18 LUFS）预平衡到统一参考响度，
+        # 避免高响度曲目淹没骑行破风环境音或导致总混音被 Pass 2 过度压低
+        pre_gain = max(-14.0, min(8.0, target_lufs - measured_i))
+        return round(measured_i, 2), round(pre_gain, 2)
+    except Exception:
+        return None, 0.0
+
+
 def _two_pass_loudnorm(
     mix_raw_wav: Path,
     out_m4a: Path,
@@ -626,9 +668,17 @@ def render_episode(
     # 加载预设与视频模式参数
     video_mode = str(opts.get("video_mode") or state.get("video_mode") or shotlist.get("video_mode") or "safa_cinema")
     mode_meta = get_video_mode(video_mode)
-    hud_style = str(opts.get("hud_style") or mode_meta.get("hud_style") or "safa_minimal")
-    hud_scale = float(opts["hud_scale"]) if opts.get("hud_scale") is not None else None
-    hud_opacity = float(opts["hud_opacity"]) if opts.get("hud_opacity") is not None else None
+    hud_style = str(opts.get("hud_style") or state.get("hud_style") or mode_meta.get("hud_style") or "safa_minimal")
+    hud_scale = (
+        float(opts["hud_scale"])
+        if opts.get("hud_scale") is not None
+        else (float(state["hud_scale"]) if state.get("hud_scale") is not None else None)
+    )
+    hud_opacity = (
+        float(opts["hud_opacity"])
+        if opts.get("hud_opacity") is not None
+        else (float(state["hud_opacity"]) if state.get("hud_opacity") is not None else None)
+    )
     enable_route_intro = (
         bool(opts["enable_route_intro"])
         if opts.get("enable_route_intro") is not None
@@ -639,7 +689,11 @@ def render_episode(
         if opts.get("enable_summary_outro") is not None
         else bool(mode_meta.get("enable_summary_outro", False))
     )
-    disable_bgm = bool(opts.get("disable_bgm", False))
+    disable_bgm = (
+        bool(opts["disable_bgm"])
+        if opts.get("disable_bgm") is not None
+        else bool(state.get("disable_bgm", False))
+    )
     burn_subtitles = (
         bool(opts["burn_subtitles"])
         if opts.get("burn_subtitles") is not None
@@ -719,9 +773,13 @@ def render_episode(
     route_intro_included = False
     summary_outro_included = False
 
-    summary_position = str(opts.get("summary_position") or "outro").strip().lower()
-    summary_at_intro = bool(opts.get("enable_intro_summary")) or (enable_summary_outro and summary_position == "after_intro")
-    summary_at_outro = bool(enable_summary_outro and not summary_at_intro)
+    summary_position = str(opts.get("summary_position") or state.get("summary_position") or "outro").strip().lower()
+    if summary_position == "none":
+        summary_at_intro = False
+        summary_at_outro = False
+    else:
+        summary_at_intro = bool(opts.get("enable_intro_summary")) or (enable_summary_outro and summary_position == "after_intro")
+        summary_at_outro = bool(enable_summary_outro and not summary_at_intro)
 
     intro_transition = str(opts.get("intro_transition") or "dissolve_0.50s") if (enable_route_intro or summary_at_intro) else "cut"
     intro_xfade = _parse_xfade_transition(intro_transition) if (enable_route_intro or summary_at_intro) else None
@@ -730,11 +788,20 @@ def render_episode(
     outro_transition = str(opts.get("outro_transition") or "dissolve_0.50s") if summary_at_outro else "cut"
     outro_xfade = _parse_xfade_transition(outro_transition) if summary_at_outro else None
     use_basemap = bool(opts.get("use_basemap", True))
-    outro_fade_sec = float(opts.get("outro_fade_sec", 2.0))
+    outro_fade_sec = float(
+        opts["outro_fade_sec"]
+        if opts.get("outro_fade_sec") is not None
+        else (state.get("outro_fade_sec") if state.get("outro_fade_sec") is not None else 2.0)
+    )
+    intro_dur_actual = 0.0
 
     if enable_route_intro:
         _check_cancelled(episode_name)
-        intro_dur_req = float(opts.get("route_intro_sec", 4.5))
+        intro_dur_req = float(
+            opts["route_intro_sec"]
+            if opts.get("route_intro_sec") is not None
+            else (state.get("route_intro_sec") if state.get("route_intro_sec") is not None else 4.5)
+        )
         intro_title = opts.get("route_intro_title")
         intro_sub = opts.get("route_intro_subtitle")
         intro_fade_out = (intro_summary_xfade is None) if summary_at_intro else (intro_xfade is None)
@@ -1323,6 +1390,10 @@ def render_episode(
             bgm_file_path = BGM_DIR / cand.name
 
     mix_raw_wav = seg_dir / "mix_raw.wav"
+    target_lufs = float(audio_master.get("target_lufs", -14.0))
+    bgm_measured_lufs: float | None = None
+    bgm_pre_gain_db = 0.0
+    bgm_auto_level = bool(opts.get("bgm_auto_level", True))
     if bgm_file_path and bgm_file_path.is_file():
         bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
         bgm_base_db = float(
@@ -1330,9 +1401,14 @@ def render_episode(
             if opts.get("bgm_base_db") is not None
             else mode_meta.get("bgm_base_db", audio_master.get("bgm_base_db", -2.5))
         )
+        if bgm_auto_level:
+            bgm_measured_lufs, bgm_pre_gain_db = _measure_bgm_slice_lufs(
+                bgm_file_path, bgm_start, total_dur, target_lufs=target_lufs, episode_name=episode_name
+            )
+        effective_bgm_db = bgm_base_db + bgm_pre_gain_db
         fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
         fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
-        vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, bgm_base_db)
+        vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, effective_bgm_db)
 
         bgm_fc = (
             f"[1:a]atrim=start={bgm_start:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
@@ -1557,12 +1633,23 @@ def render_episode(
             extra_s = f"，{', '.join(hud_extra)}" if hud_extra else ""
             hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec:+.1f}s{extra_s}）"
 
+    intro_tag = f" · 含 {intro_dur_actual:.1f}s 动态底图轨迹开场" if (enable_route_intro and intro_dur_actual > 0) else ""
+    summary_tag = (
+        " · 含片头数据概览卡"
+        if summary_at_intro
+        else (" · 含片尾骑行账单卡" if summary_at_outro else f" · 片尾 {outro_fade_sec:.1f}s 平滑渐暗")
+    )
+    bgm_balance_tag = (
+        f"（BGM 预平衡 {bgm_measured_lufs:.1f} LUFS → 前置增益 {bgm_pre_gain_db:+.1f} dB）"
+        if bgm_measured_lufs is not None
+        else ""
+    )
     log_heading = f"Phase {'4' if mode == 'preview' else '5'}：渲染输出 `{out_mp4.name}`"
     log_body = (
         f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`，耗时 `{elapsed_sec}s`）\n"
         f"- **视频模式**：`{video_mode}`（{mode_meta.get('name', video_mode)}）"
-        f"{' · 含 4s GPS 轨迹开场' if route_intro_included else ''}"
-        f"{' · 含 3.2s 片尾账单卡' if summary_outro_included else ''}"
+        f"{intro_tag}"
+        f"{summary_tag}"
         f"{' · 含 SRT 字幕压制' if subtitles_burned else ''}"
         f"{' · 纯原声无 BGM' if disable_bgm else ''}\n"
         f"- **增量缓存**：`{'开启' if use_cache else '关闭'}`（命中 `{cache_hits}/{len(normalized_shots)}` 镜，`{cache_stats['hit_ratio_pct']}%`"
@@ -1571,7 +1658,7 @@ def render_episode(
         f"- **镜头与时长**：`{len(normalized_shots)}` 镜全 `1.0x` 原速（零假 ND），总时长 `{total_dur:.2f}s`\n"
         f"- **调色与 HUD**：日光预设 `{default_daylight}` / 落日预设 `{default_golden}`；"
         f"HUD `{hud_log_desc}`\n"
-        f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`，已线性归一至 `-14.0 LUFS`\n"
+        f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`{bgm_balance_tag}，已线性归一至 `-14.0 LUFS`\n"
         f"- **当前验收状态**：`{'待技术 QA 与用户闸门 2 审片' if mode == 'preview' else '待技术 QA 与用户终版验收'}`"
     )
     append_production_log(episode_name, log_heading, log_body)
@@ -1586,11 +1673,17 @@ def render_episode(
         "mode": mode,
         "video_mode": video_mode,
         "hud_style": hud_style,
+        "hud_scale": hud_scale,
+        "hud_opacity": hud_opacity,
+        "summary_position": summary_position,
+        "outro_fade_sec": outro_fade_sec,
         "custom_hud_mov": safe_rel_path(custom_hud_path) if (custom_hud_used and custom_hud_path is not None) else None,
         "route_intro_included": route_intro_included,
         "summary_outro_included": summary_outro_included,
         "subtitles_burned": subtitles_burned,
         "bgm_disabled": disable_bgm,
+        "bgm_measured_lufs": bgm_measured_lufs,
+        "bgm_pre_gain_db": bgm_pre_gain_db,
         "width": out_w,
         "height": out_h,
         "fps": fps,
@@ -1605,4 +1698,411 @@ def render_episode(
         "loudnorm_measured": loudnorm_measured,
         "cache_stats": cache_stats,
         "bgm": bgm_meta,
+    }
+
+
+def _probe_media_duration_and_audio(path: Path) -> tuple[float, bool, bool]:
+    """用 ffprobe 读取媒体文件的时长、视频流存在状态与音轨存在状态。"""
+    cmd = [
+        FFPROBE_BIN,
+        "-v",
+        "quiet",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        str(path),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise ValueError(f"无法解析源导出文件媒体信息：{path.name}")
+    data = json.loads(proc.stdout)
+    streams = data.get("streams", []) or []
+    fmt = data.get("format", {}) or {}
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    has_video = vstream is not None
+    has_audio = any(s.get("codec_type") == "audio" for s in streams)
+    dur_sec = float(
+        fmt.get("duration")
+        or (vstream.get("duration") if isinstance(vstream, dict) else 0.0)
+        or 0.0
+    )
+    return dur_sec, has_video, has_audio
+
+
+def remux_episode_audio(
+    episode_name: str,
+    source_export: str,
+    *,
+    bgm_filename: str | None = None,
+    bgm_start_sec: float | None = None,
+    bgm_base_db: float | None = None,
+    disable_bgm: bool = False,
+    bgm_auto_level: bool = True,
+    progress_cb: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
+    """无损视频拷贝（-c:v copy）快速换曲 / 纯原声重封装，严格递增版本号永不覆盖历史导出。"""
+    t0_remux = time.time()
+    _check_cancelled(episode_name)
+
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    raw_src = str(source_export or "").strip()
+    src_name = Path(raw_src).name
+    if (
+        not raw_src
+        or src_name != raw_src
+        or "/" in raw_src
+        or "\\" in raw_src
+        or ".." in raw_src
+        or "\x00" in raw_src
+    ):
+        raise ValueError(f"非法的源导出文件名：{source_export!r}")
+
+    export_dir = (ep_dir / "03_export").resolve()
+    src_mp4 = (export_dir / src_name).resolve()
+    if src_mp4.parent != export_dir:
+        raise ValueError(f"源导出文件越界（必须位于 03_export/ 内）：{source_export!r}")
+    if not src_mp4.is_file():
+        raise FileNotFoundError(f"源导出文件不存在：{src_name}")
+    if src_mp4.suffix.lower() != ".mp4":
+        raise ValueError(f"源导出文件必须为 .mp4 格式：{src_name}")
+
+    state = get_episode_state(episode_name)
+    raw_dir_path = Path(state.get("raw_dir") or (ep_dir / "00_raw" / "video"))
+    raw_dirs = [raw_dir_path]
+
+    emit_progress(progress_cb, 10, f"探测源成片 {src_name} 媒体流...")
+    duration_sec, has_video, has_src_audio = _probe_media_duration_and_audio(src_mp4)
+    if not has_video or duration_sec <= 0.1:
+        raise ValueError(f"源导出文件缺少有效视频流或时长异常：{src_name}")
+
+    # 匹配源导出前缀并严格递增版本号（绝不覆盖 source_export）
+    if src_name.startswith("final-"):
+        mode_prefix = "final"
+    elif src_name.startswith("preview-"):
+        mode_prefix = "preview"
+    else:
+        mode_prefix = "vertical"
+
+    export_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = next_version_path(export_dir, mode_prefix, ".mp4")
+    assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+
+    out_stem_tag = out_mp4.stem.replace("-", "_")
+    work_dir = ep_dir / "02_work" / f"remux_{out_stem_tag}"
+    assert_not_raw_write(work_dir, raw_dirs=raw_dirs)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. 查找或提取环境音干声（优先复用 02_work/segments_<stem>/ambient_mix.wav）
+    emit_progress(progress_cb, 25, "准备环境音轨与音频预设...")
+    src_stem_us = src_mp4.stem.replace("-", "_")
+    ambient_candidates = [
+        ep_dir / "02_work" / f"segments_{src_stem_us}" / "ambient_mix.wav",
+        ep_dir / "02_work" / f"segments_{src_mp4.stem}" / "ambient_mix.wav",
+        ep_dir / "02_work" / f"remux_{src_stem_us}" / "ambient_mix.wav",
+    ]
+    cached_ambient = next((p for p in ambient_candidates if p.is_file() and p.stat().st_size > 1024), None)
+
+    ambient_wav: Path | None = None
+    ambient_source = "source_export_audio"
+    if cached_ambient is not None:
+        ambient_source = "cached_ambient_stem"
+        copied_amb = work_dir / "ambient_mix.wav"
+        assert_not_raw_write(copied_amb, raw_dirs=raw_dirs)
+        shutil.copy2(cached_ambient, copied_amb)
+        ambient_wav = copied_amb
+    elif has_src_audio:
+        ambient_source = "source_export_audio"
+        extracted_wav = work_dir / "source_audio.wav"
+        assert_not_raw_write(extracted_wav, raw_dirs=raw_dirs)
+        _run_ffmpeg(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(src_mp4),
+                "-vn",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(extracted_wav),
+            ],
+            "从源导出文件提取音轨失败",
+            episode_name=episode_name,
+        )
+        ambient_wav = extracted_wav
+    else:
+        ambient_source = "none"
+        ambient_wav = None
+
+    if disable_bgm and ambient_wav is None:
+        raise ValueError(
+            "无法生成纯原声重封装：未找到缓存的环境音干声（ambient_mix.wav），且源导出文件不含可用音轨"
+        )
+
+    # 2. 解析音频配置、分镜单 BGM 元数据与目标曲目
+    shotlist, _ = load_shotlist(episode_name)
+    shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
+    bgm_meta = (shotlist or {}).get("bgm") or {}
+
+    audio_cfg = load_audio_profiles()
+    audio_master = audio_cfg.get("master", {})
+    audio_groups = audio_cfg.get("groups", {})
+    video_mode = str(state.get("video_mode") or (shotlist or {}).get("video_mode") or "safa_cinema")
+    mode_meta = get_video_mode(video_mode)
+
+    target_lufs = float(audio_master.get("target_lufs", -14.0))
+    target_tp = float(audio_master.get("target_tp", -1.0))
+    target_lra = float(audio_master.get("target_lra", 7.0))
+
+    bgm_file_path: Path | None = None
+    if not disable_bgm:
+        if bgm_filename is not None and str(bgm_filename).strip():
+            req_bgm = str(bgm_filename).strip()
+            cand_in_dir = BGM_DIR / Path(req_bgm).name
+            if cand_in_dir.is_file():
+                bgm_file_path = cand_in_dir
+            elif Path(req_bgm).is_file():
+                bgm_file_path = Path(req_bgm)
+            else:
+                raise FileNotFoundError(f"指定的 BGM 文件不存在：{req_bgm}")
+        elif bgm_meta.get("file"):
+            cand = Path(str(bgm_meta["file"]))
+            if cand.is_file():
+                bgm_file_path = cand
+            elif (BGM_DIR / cand.name).is_file():
+                bgm_file_path = BGM_DIR / cand.name
+
+    # 3. 混音构建 mix_raw.wav
+    _check_cancelled(episode_name)
+    mix_raw_wav = work_dir / "mix_raw.wav"
+    assert_not_raw_write(mix_raw_wav, raw_dirs=raw_dirs)
+    resolved_bgm_filename: str | None = None
+    bgm_measured_lufs: float | None = None
+    bgm_pre_gain_db = 0.0
+
+    if not disable_bgm and bgm_file_path is not None and bgm_file_path.is_file():
+        resolved_bgm_filename = bgm_file_path.name
+        eff_bgm_start = max(
+            0.0,
+            float(bgm_start_sec) if bgm_start_sec is not None else float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0),
+        )
+        eff_bgm_base_db = float(
+            bgm_base_db
+            if bgm_base_db is not None
+            else mode_meta.get("bgm_base_db", audio_master.get("bgm_base_db", -2.5))
+        )
+
+        if bgm_auto_level:
+            emit_progress(progress_cb, 42, f"预测量 BGM 响度：{resolved_bgm_filename}...")
+            bgm_measured_lufs, bgm_pre_gain_db = _measure_bgm_slice_lufs(
+                bgm_file_path, eff_bgm_start, duration_sec, target_lufs=target_lufs, episode_name=episode_name
+            )
+        effective_bgm_db = eff_bgm_base_db + bgm_pre_gain_db
+        fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
+        fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, duration_sec * 0.25))
+        vol_expr = (
+            _build_bgm_duck_volume_expr(shots, audio_groups, effective_bgm_db)
+            if (ambient_source == "cached_ambient_stem" and shots)
+            else f"{10.0 ** (effective_bgm_db / 20.0):.6f}"
+        )
+
+        emit_progress(progress_cb, 55, "混音合成新音轨（含渐入渐出与预平衡）...")
+        bgm_chain = (
+            f"atrim=start={eff_bgm_start:.3f}:duration={duration_sec:.4f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"apad=whole_dur={duration_sec:.4f},atrim=0:{duration_sec:.4f},"
+            f"volume='{vol_expr}':eval=frame,"
+            f"afade=t=in:st=0:d={fade_in_s:.3f},"
+            f"afade=t=out:st={max(0.0, duration_sec - fade_out_s):.3f}:d={fade_out_s:.3f}[bgm]"
+        )
+
+        if ambient_wav is not None:
+            # 无独立干声时，将源成片旧混音压低 -16dB 避免与新 BGM 冲突
+            amb_filter = (
+                "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+                if ambient_source == "cached_ambient_stem"
+                else "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-16.0dB"
+            )
+            fc = (
+                f"[1:a]{bgm_chain};"
+                f"[0:a]{amb_filter}[amb];"
+                f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+                f"atrim=0:{duration_sec:.4f}[mix]"
+            )
+            _run_ffmpeg(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(ambient_wav),
+                    "-i",
+                    str(bgm_file_path),
+                    "-filter_complex",
+                    fc,
+                    "-map",
+                    "[mix]",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(mix_raw_wav),
+                ],
+                "重封装混音失败",
+                episode_name=episode_name,
+            )
+        else:
+            _run_ffmpeg(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(bgm_file_path),
+                    "-filter_complex",
+                    f"[0:a]{bgm_chain}",
+                    "-map",
+                    "[bgm]",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(mix_raw_wav),
+                ],
+                "纯 BGM 音轨构建失败",
+                episode_name=episode_name,
+            )
+    else:
+        if ambient_wav is None:
+            raise ValueError("未指定有效 BGM 且源导出文件不含可用音轨，无法重封装")
+        mix_raw_wav = ambient_wav
+
+    # 4. 两遍 EBU R128 响度归一至 -14.0 LUFS / -1.0 dBTP
+    emit_progress(progress_cb, 72, "执行两遍 EBU R128 响度归一（-14.0 LUFS / -1.0 dBTP）...")
+    mix_norm_m4a = work_dir / "mix_norm.m4a"
+    loudnorm_measured = _two_pass_loudnorm(
+        mix_raw_wav,
+        mix_norm_m4a,
+        target_lufs=target_lufs,
+        target_tp=target_tp,
+        target_lra=target_lra,
+        raw_dirs=raw_dirs,
+        episode_name=episode_name,
+    )
+
+    # 5. 无损拷贝视频流 + 替换新音轨封装
+    _check_cancelled(episode_name)
+    emit_progress(progress_cb, 90, f"无损拷贝视频流并封装 {out_mp4.name}...")
+    mux_cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(src_mp4),
+        "-i",
+        str(mix_norm_m4a),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        str(out_mp4),
+    ]
+    assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+    _run_ffmpeg(mux_cmd, f"无损音轨重封装 {out_mp4.name} 失败", episode_name=episode_name)
+
+    size_mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
+    elapsed_sec = round(time.time() - t0_remux, 2)
+    try:
+        out_dur, _, _ = _probe_media_duration_and_audio(out_mp4)
+        final_dur = round(out_dur if out_dur > 0.1 else duration_sec, 3)
+    except Exception:
+        final_dur = round(duration_sec, 3)
+
+    # 6. 更新 episode_state.json 与 PRODUCTION_LOG.md
+    state["last_audio_remux"] = {
+        "export_filename": out_mp4.name,
+        "source_export": src_name,
+        "bgm_filename": resolved_bgm_filename,
+        "disable_bgm": bool(disable_bgm),
+        "ambient_source": ambient_source,
+        "elapsed_sec": elapsed_sec,
+        "updated_at": now_iso(),
+    }
+    if mode_prefix == "preview":
+        gates = state.setdefault("gates", {})
+        g2 = gates.setdefault(
+            "gate_2_preview",
+            {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
+        )
+        g2["version"] = out_mp4.name
+        if g2.get("status") != "approved":
+            g2["status"] = "pending_review"
+            g2["updated_at"] = now_iso()
+    elif mode_prefix == "final":
+        state["final_status"] = "pending_user_acceptance"
+        state["latest_final"] = out_mp4.name
+    save_episode_state(episode_name, state)
+
+    bgm_desc = (
+        "纯原声（关闭 BGM）"
+        if disable_bgm
+        else (resolved_bgm_filename or "未配置 BGM（沿用环境音）")
+    )
+    balance_note = (
+        f"（BGM 预平衡 {bgm_measured_lufs:.1f} LUFS → {bgm_pre_gain_db:+.1f} dB）"
+        if bgm_measured_lufs is not None
+        else ""
+    )
+    log_body = (
+        f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`，耗时 `{elapsed_sec}s`，视频流 `-c:v copy` 零重编码）\n"
+        f"- **基于版本**：`{src_name}` | **环境音来源**：`{ambient_source}`\n"
+        f"- **新音轨配置**：`{bgm_desc}`{balance_note}\n"
+        f"- **响度测量（Pass 1）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`，已线性归一至 `{target_lufs:.1f} LUFS / {target_tp:.1f} dBTP`"
+    )
+    append_production_log(episode_name, f"音频无损重封装 `{out_mp4.name}`", log_body)
+
+    emit_progress(progress_cb, 100, f"{out_mp4.name} 音频无损重封装完成（耗时 {elapsed_sec}s）")
+    return {
+        "filename": out_mp4.name,
+        "export_filename": out_mp4.name,
+        "abs_path": str(out_mp4.resolve()),
+        "rel_path": safe_rel_path(out_mp4),
+        "source_export": src_name,
+        "video_stream_copied": True,
+        "bgm_filename": resolved_bgm_filename,
+        "disable_bgm": bool(disable_bgm),
+        "bgm_measured_lufs": bgm_measured_lufs,
+        "bgm_pre_gain_db": bgm_pre_gain_db,
+        "loudnorm_measured": loudnorm_measured,
+        "size_mb": size_mb,
+        "duration_sec": final_dur,
+        "elapsed_sec": elapsed_sec,
+        "ambient_source": ambient_source,
     }

@@ -312,6 +312,13 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
             data.setdefault("telemetry_file", None)
             data.setdefault("use_hud", False)
+            data.setdefault("hud_style", None)
+            data.setdefault("hud_scale", 1.0)
+            data.setdefault("hud_opacity", 1.0)
+            data.setdefault("route_intro_sec", 6.5)
+            data.setdefault("summary_position", "outro")
+            data.setdefault("outro_fade_sec", 2.0)
+            data.setdefault("disable_bgm", False)
             data.setdefault("custom_hud_mov", None)
             data.setdefault("style_note", "")
             data.setdefault("created_at", _file_mtime_iso(ep_dir) or now_iso())
@@ -456,8 +463,15 @@ def update_episode_settings(
     telemetry_file: str | None = None,
     style_note: str | None = None,
     custom_hud_mov: str | None = None,
+    hud_style: str | None = None,
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
+    route_intro_sec: float | None = None,
+    summary_position: str | None = None,
+    outro_fade_sec: float | None = None,
+    disable_bgm: bool | None = None,
 ) -> dict[str, Any]:
-    """更新期次运行设置（HUD 开关、遥测文件、风格口径、自定义透明 HUD 视频）并落盘。"""
+    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、无 BGM 开关）并落盘。"""
     state = get_episode_state(episode_name)
     prev_hud = bool(state.get("use_hud", False))
     prev_mov = state.get("custom_hud_mov") or None
@@ -468,6 +482,50 @@ def update_episode_settings(
         state["use_hud"] = new_hud
         if new_hud != prev_hud:
             log_changes.append(f"- **启用 HUD**：`{prev_hud}` -> `{new_hud}`")
+
+    if hud_style is not None:
+        cleaned_style = str(hud_style).strip() or None
+        if cleaned_style != state.get("hud_style"):
+            log_changes.append(f"- **HUD 皮肤**：`{state.get('hud_style') or '默认'}` -> `{cleaned_style or '默认'}`")
+        state["hud_style"] = cleaned_style
+
+    if hud_scale is not None:
+        val_scale = round(max(0.6, min(1.8, float(hud_scale))), 2)
+        if val_scale != state.get("hud_scale"):
+            log_changes.append(f"- **HUD 缩放**：`{state.get('hud_scale', 1.0)}x` -> `{val_scale}x`")
+        state["hud_scale"] = val_scale
+
+    if hud_opacity is not None:
+        val_op = round(max(0.2, min(1.0, float(hud_opacity))), 2)
+        if val_op != state.get("hud_opacity"):
+            log_changes.append(f"- **HUD 不透明度**：`{int(round(float(state.get('hud_opacity', 1.0)) * 100))}%` -> `{int(round(val_op * 100))}%`")
+        state["hud_opacity"] = val_op
+
+    if route_intro_sec is not None:
+        val_intro = round(max(2.5, min(12.0, float(route_intro_sec))), 2)
+        if val_intro != state.get("route_intro_sec"):
+            log_changes.append(f"- **轨迹开场时长**：`{state.get('route_intro_sec', 6.5)}s` -> `{val_intro}s`")
+        state["route_intro_sec"] = val_intro
+
+    if summary_position is not None:
+        pos = str(summary_position).strip().lower()
+        if pos not in ("after_intro", "outro", "none"):
+            raise ValueError(f"不支持的数据卡位置：{pos}（可选 after_intro / outro / none）")
+        if pos != state.get("summary_position"):
+            log_changes.append(f"- **数据卡位置**：`{state.get('summary_position', 'outro')}` -> `{pos}`")
+        state["summary_position"] = pos
+
+    if outro_fade_sec is not None:
+        val_fade = round(max(0.6, min(4.5, float(outro_fade_sec))), 2)
+        if val_fade != state.get("outro_fade_sec"):
+            log_changes.append(f"- **片尾渐暗时长**：`{state.get('outro_fade_sec', 2.0)}s` -> `{val_fade}s`")
+        state["outro_fade_sec"] = val_fade
+
+    if disable_bgm is not None:
+        val_no_bgm = bool(disable_bgm)
+        if val_no_bgm != bool(state.get("disable_bgm", False)):
+            log_changes.append(f"- **纯破风无 BGM 模式**：`{bool(state.get('disable_bgm', False))}` -> `{val_no_bgm}`")
+        state["disable_bgm"] = val_no_bgm
 
     if telemetry_file is not None:
         state["telemetry_file"] = str(telemetry_file).strip() or None
@@ -867,6 +925,9 @@ def _summarize_beats(beats_raw: dict[str, Any] | None) -> dict[str, Any] | None:
         "selected_bgm_duration_sec": beats_raw.get("selected_bgm_duration_sec"),
         "selection_reason": beats_raw.get("selection_reason"),
         "drop_points": beats_raw.get("drop_points", []),
+        "breakdowns": beats_raw.get("breakdowns", []),
+        "silent_pauses": beats_raw.get("silent_pauses", []),
+        "natural_outro_sec": beats_raw.get("natural_outro_sec"),
         "beat_count": len(beats_list),
         "rms_1s_db": rms_list[:360],
     }
@@ -885,8 +946,10 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
 
     media_inventory = load_json(analysis_dir / "media_inventory.json", default=None)
     activity_raw = load_json(analysis_dir / "activity_metrics.json", default=None)
+    clip_curation = load_json(analysis_dir / "clip_curation.json", default=None)
     telemetry_summary = load_json(analysis_dir / "telemetry_summary.json", default=None)
     hud_sync = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+    hud_sync_assist = load_json(analysis_dir / "hud_sync_assist.json", default=None)
     beats_raw = load_json(analysis_dir / "beats.json", default=None)
     shotlist, shotlist_filename = load_shotlist(episode_name)
 
@@ -961,6 +1024,13 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
         "use_hud": bool(state.get("use_hud", False)),
+        "hud_style": state.get("hud_style") or None,
+        "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),
+        "hud_opacity": float(state.get("hud_opacity", 1.0) or 1.0),
+        "route_intro_sec": float(state.get("route_intro_sec", 6.5) or 6.5),
+        "summary_position": str(state.get("summary_position") or "outro"),
+        "outro_fade_sec": float(state.get("outro_fade_sec", 2.0) or 2.0),
+        "disable_bgm": bool(state.get("disable_bgm", False)),
         "custom_hud_mov": state.get("custom_hud_mov") or None,
         "style_note": state.get("style_note", ""),
         "created_at": state.get("created_at"),
@@ -979,8 +1049,11 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         ),
         "media_inventory": media_inventory,
         "activity_summary": _summarize_activity_metrics(activity_raw),
+        "clip_curation": clip_curation,
         "telemetry_summary": telemetry_summary,
         "hud_sync": hud_sync,
+        "hud_sync_assist": hud_sync_assist,
+        "last_audio_remux": state.get("last_audio_remux"),
         "voiceover_analysis": voiceover_analysis,
         "multicam_sync": multicam_sync,
         "subtitles_rel_path": subtitles_rel_path,

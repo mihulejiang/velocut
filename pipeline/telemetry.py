@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import struct
 import subprocess
 import sys
@@ -1184,3 +1185,512 @@ def verify_hud_sync_events(
 
     emit_progress(progress_cb, 100, "HUD 时间同步核验完成")
     return payload
+
+
+def _sanitize_clip_token(token: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(token or "").strip()).strip("._-")
+    return cleaned or "clip"
+
+
+def _resolve_clip_abs_path(clip: dict[str, Any], ep_dir: Path, state: dict[str, Any]) -> Path | None:
+    abs_raw = clip.get("abs_path")
+    if abs_raw:
+        p = Path(str(abs_raw))
+        if p.is_file():
+            return p
+    fn = str(clip.get("filename") or "").strip()
+    if fn:
+        if state.get("raw_dir"):
+            cand = Path(str(state["raw_dir"])) / fn
+            if cand.is_file():
+                return cand
+        cand_local = ep_dir / "00_raw" / "video" / fn
+        if cand_local.is_file():
+            return cand_local
+    return None
+
+
+def _extract_computer_crop(
+    clip_abs: Path,
+    video_t_sec: float,
+    out_jpg: Path,
+    raw_dirs: list[Path] | None = None,
+) -> Path | None:
+    """用 FFmpeg 抽取底部居中 26%×36% 车把/码表区域并高质量缩放至 640×640 JPEG。"""
+    assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    vf = (
+        "crop=w=max(2\\,trunc(iw*0.26/2)*2):h=max(2\\,trunc(ih*0.36/2)*2):"
+        "x=(iw-ow)/2:y=ih-oh,"
+        "scale=640:640:flags=lanczos:force_original_aspect_ratio=decrease,"
+        "pad=640:640:(ow-iw)/2:(oh-ih)/2:black"
+    )
+    cmd = [
+        FFMPEG_BIN,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{max(0.0, float(video_t_sec)):.3f}",
+        "-i",
+        str(clip_abs),
+        "-frames:v",
+        "1",
+        "-vf",
+        vf,
+        "-q:v",
+        "2",
+        str(out_jpg),
+    ]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 0:
+        return out_jpg
+    try:
+        if out_jpg.is_file():
+            out_jpg.unlink()
+    except OSError:
+        pass
+    return None
+
+
+def _sample_clip_motion_1hz(
+    clip_abs: Path,
+    start_sec: float,
+    duration_sec: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """轻量抽取 1 Hz 160x90 灰度帧差能量，返回 (sample_t_sec, motion_energy)。"""
+    w, h = 160, 90
+    cmd = [
+        FFMPEG_BIN,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{max(0.0, float(start_sec)):.3f}",
+        "-t",
+        f"{max(1.0, float(duration_sec)):.3f}",
+        "-i",
+        str(clip_abs),
+        "-vf",
+        f"fps=1,scale={w}:{h},format=gray",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
+
+    frame_bytes = w * h
+    if proc.returncode != 0 or len(proc.stdout) < frame_bytes * 2:
+        return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
+
+    n_frames = len(proc.stdout) // frame_bytes
+    arr = np.frombuffer(proc.stdout[: n_frames * frame_bytes], dtype=np.uint8).reshape((n_frames, h, w))
+    diffs = np.mean(np.abs(arr[1:].astype(np.float32) - arr[:-1].astype(np.float32)), axis=(1, 2)).astype(np.float64)
+    times = float(start_sec) + np.arange(len(diffs), dtype=np.float64) + 0.5
+    return times, diffs
+
+
+def _choose_motion_window_start(
+    duration_sec: float,
+    video_t_sec: float,
+    clip_base_t0: float,
+    t_rel_arr: np.ndarray,
+    spd_arr: np.ndarray,
+    win_dur: float,
+) -> float:
+    """在长片段中优先选择遥测速度变化最明显的 10–15s 窗口，提升 motion-vs-speed 相关信噪比。"""
+    if duration_sec <= win_dur + 0.25:
+        return 0.0
+    max_start = max(0.0, duration_sec - win_dur)
+    default_start = max(0.0, min(max_start, video_t_sec - win_dur * 0.5))
+    if len(t_rel_arr) < 2:
+        return default_start
+
+    t_min, t_max = float(t_rel_arr[0]), float(t_rel_arr[-1])
+    best_start = default_start
+    best_std = 0.0
+    probe_offsets = np.arange(0.5, win_dur, 1.0, dtype=np.float64)
+    cand_starts = np.arange(0.0, max_start + 0.01, 2.0, dtype=np.float64)
+    for st in cand_starts:
+        q_ts = clip_base_t0 + float(st) + probe_offsets
+        in_b = float(np.mean((q_ts >= t_min) & (q_ts <= t_max)))
+        if in_b < 0.5:
+            continue
+        spd_std = float(np.std(np.interp(q_ts, t_rel_arr, spd_arr)))
+        if spd_std > best_std:
+            best_std = spd_std
+            best_start = float(st)
+    return best_start if best_std >= 1.5 else default_start
+
+
+def _estimate_clip_motion_xcorr(
+    clip_abs: Path,
+    duration_sec: float,
+    video_t_sec: float,
+    clip_base_t0: float,
+    t_rel_arr: np.ndarray,
+    spd_arr: np.ndarray,
+    lags: np.ndarray,
+) -> dict[str, Any] | None:
+    """计算单条片段 1Hz 画面运动能量与 .fit 速度曲线在候选偏移上的互相关。"""
+    if duration_sec < 4.0 or len(t_rel_arr) < 2 or len(lags) == 0:
+        return None
+    win_dur = min(15.0, max(4.0, float(duration_sec)))
+    win_start = _choose_motion_window_start(duration_sec, video_t_sec, clip_base_t0, t_rel_arr, spd_arr, win_dur)
+    sample_ts, motion = _sample_clip_motion_1hz(clip_abs, win_start, win_dur)
+    if len(motion) < 5:
+        return None
+
+    # 3 点中值滤波去除单秒闪光/切景毛刺，同时无相移保留起步/刹停阶跃边缘
+    padded = np.pad(motion, 1, mode="edge")
+    motion = np.median(np.stack([padded[:-2], padded[1:-1], padded[2:]], axis=0), axis=0)
+
+    motion_std = float(np.std(motion))
+    if motion_std < 0.8:
+        return None
+
+    m_centered = motion - float(np.mean(motion))
+    m_norm = float(np.linalg.norm(m_centered))
+    if m_norm <= 1e-6:
+        return None
+
+    t_min, t_max = float(t_rel_arr[0]), float(t_rel_arr[-1])
+    lag_scores = np.full(len(lags), np.nan, dtype=np.float64)
+    lag_weights = np.zeros(len(lags), dtype=np.float64)
+    max_speed_std = 0.0
+
+    for idx, lag in enumerate(lags):
+        q_ts = clip_base_t0 + sample_ts + float(lag)
+        in_bounds_ratio = float(np.mean((q_ts >= t_min) & (q_ts <= t_max)))
+        if in_bounds_ratio < 0.5:
+            continue
+        spds = np.interp(q_ts, t_rel_arr, spd_arr)
+        s_std = float(np.std(spds))
+        if s_std > max_speed_std:
+            max_speed_std = s_std
+        if s_std < 1.5:
+            continue
+        s_centered = spds - float(np.mean(spds))
+        s_norm = float(np.linalg.norm(s_centered))
+        if s_norm <= 1e-6:
+            continue
+        corr = float(np.dot(m_centered, s_centered) / (m_norm * s_norm))
+        lag_scores[idx] = corr
+        lag_weights[idx] = min(1.0, s_std / 8.0) * float(len(motion))
+
+    valid_mask = ~np.isnan(lag_scores)
+    if not np.any(valid_mask):
+        return None
+
+    valid_indices = np.where(valid_mask)[0]
+    best_idx = int(valid_indices[int(np.argmax(lag_scores[valid_indices]))])
+    return {
+        "estimated_offset_sec": round(float(lags[best_idx]), 2),
+        "correlation_score": round(float(lag_scores[best_idx]), 3),
+        "motion_std": round(motion_std, 2),
+        "max_speed_std": round(max_speed_std, 2),
+        "lag_scores": lag_scores,
+        "lag_weights": lag_weights,
+    }
+
+
+def _telemetry_readout_at(points: list[dict[str, Any]], base_tel_t: float, offset_sec: float) -> dict[str, Any]:
+    tel_t = float(base_tel_t) + float(offset_sec)
+    s = lookup_telemetry_at(points, tel_t)
+    return {
+        "offset_sec": round(float(offset_sec), 2),
+        "telemetry_t_sec": round(tel_t, 2),
+        "speed_kmh": round(float(s.get("speed_kmh") or 0.0), 1),
+        "distance_km": round(float(s.get("distance_km") or 0.0), 2),
+        "elevation_m": round(float(s["elevation_m"]), 1) if s.get("elevation_m") is not None else None,
+        "grade_pct": round(float(s.get("grade_pct") or 0.0), 1),
+        "hr": int(s["hr"]) if s.get("hr") is not None else None,
+        "power": int(s["power"]) if s.get("power") is not None else None,
+        "cadence": int(s["cadence"]) if s.get("cadence") is not None else None,
+    }
+
+
+def auto_estimate_hud_offset(
+    episode_name: str,
+    *,
+    clip_filenames: list[str] | None = None,
+    search_range_sec: float = 25.0,
+    max_clips: int = 4,
+) -> dict[str, Any]:
+    """HUD 辅助校时：抽取代表性片段车把码表特写、估计 motion-vs-speed 偏移并生成候选 offset 对照表。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+    analysis_dir = ep_dir / "01_analysis"
+
+    media_inv_path = analysis_dir / "media_inventory.json"
+    if not media_inv_path.is_file():
+        raise FileNotFoundError("未找到素材盘点文件 01_analysis/media_inventory.json，请先执行素材盘点")
+    media_inv = load_json(media_inv_path, default=None)
+    all_clips = media_inv.get("clips") if isinstance(media_inv, dict) else None
+    if not isinstance(all_clips, list) or not all_clips:
+        raise ValueError("media_inventory.json 中 clips 为空，无法执行 HUD 辅助校时")
+
+    pts_cache = load_json(analysis_dir / "telemetry_points.json", default=None)
+    points: list[dict[str, Any]] = []
+    if isinstance(pts_cache, dict) and isinstance(pts_cache.get("points"), list):
+        points = pts_cache["points"]
+    elif state.get("telemetry_file") and Path(str(state["telemetry_file"])).is_file():
+        parsed = parse_telemetry_file(str(state["telemetry_file"]))
+        points = parsed["points"]
+    else:
+        raise FileNotFoundError("未找到已解析的遥测数据（telemetry_points.json / telemetry_file），请先解析遥测文件")
+
+    if not points:
+        raise ValueError("遥测轨迹点为空，无法执行 HUD 辅助校时")
+
+    search_range = max(1.0, float(search_range_sec))
+    max_clip_count = max(1, int(max_clips))
+
+    tel_start_epoch = points[0].get("epoch_sec")
+    tel_end_epoch = points[-1].get("epoch_sec")
+    if tel_end_epoch is None and tel_start_epoch is not None:
+        tel_end_epoch = float(tel_start_epoch) + float(points[-1].get("t_rel_sec") or 0.0)
+
+    # 1. 挑选代表性片段（优先 clip_filenames，否则在遥测 UTC 重叠且 >=5s 片段中均匀取早/中/晚）
+    chosen_clips: list[dict[str, Any]] = []
+    if clip_filenames:
+        lookup_by_key: dict[str, dict[str, Any]] = {}
+        for c in all_clips:
+            fn = str(c.get("filename") or "").strip()
+            cid = str(c.get("id") or "").strip()
+            if fn:
+                lookup_by_key[fn] = c
+            if cid:
+                lookup_by_key[cid] = c
+        seen_fn: set[str] = set()
+        for req in clip_filenames:
+            key = str(req or "").strip()
+            c = lookup_by_key.get(key)
+            if c is None:
+                continue
+            dedup_key = str(c.get("filename") or c.get("id") or "")
+            if dedup_key in seen_fn:
+                continue
+            seen_fn.add(dedup_key)
+            chosen_clips.append(c)
+            if len(chosen_clips) >= max_clip_count:
+                break
+        if not chosen_clips:
+            raise ValueError(f"指定的 clip_filenames 在 media_inventory.json 中未匹配到任何片段：{clip_filenames}")
+    else:
+        def _overlaps_tel(c: dict[str, Any], pad_sec: float) -> bool:
+            if tel_start_epoch is None or tel_end_epoch is None:
+                return True
+            ep = _parse_iso_epoch(c.get("creation_time"))
+            if ep is None:
+                return False
+            dur = max(0.0, float(c.get("duration_sec") or 0.0))
+            return (ep + dur) >= (float(tel_start_epoch) - pad_sec) and ep <= (float(tel_end_epoch) + pad_sec)
+
+        candidates = [
+            c for c in all_clips if float(c.get("duration_sec") or 0.0) >= 5.0 and _overlaps_tel(c, 0.0)
+        ]
+        if not candidates:
+            candidates = [
+                c for c in all_clips if float(c.get("duration_sec") or 0.0) >= 5.0 and _overlaps_tel(c, search_range)
+            ]
+        if not candidates:
+            candidates = [c for c in all_clips if float(c.get("duration_sec") or 0.0) >= 5.0]
+        if not candidates:
+            candidates = list(all_clips)
+
+        # 按拍摄时间（或原始顺序）排序以稳定覆盖早/中/晚骑行段
+        indexed_cands = list(enumerate(candidates))
+        indexed_cands.sort(
+            key=lambda pair: (
+                0 if _parse_iso_epoch(pair[1].get("creation_time")) is not None else 1,
+                _parse_iso_epoch(pair[1].get("creation_time")) or 0.0,
+                pair[0],
+            )
+        )
+        ordered = [pair[1] for pair in indexed_cands]
+        if len(ordered) <= max_clip_count:
+            chosen_clips = ordered
+        elif max_clip_count == 1:
+            chosen_clips = [ordered[len(ordered) // 2]]
+        else:
+            idxs = np.linspace(0, len(ordered) - 1, max_clip_count).round().astype(int)
+            seen_i: set[int] = set()
+            for ii in idxs:
+                idx_int = int(ii)
+                if idx_int not in seen_i:
+                    seen_i.add(idx_int)
+                    chosen_clips.append(ordered[idx_int])
+
+    # 2. 准备遥测数组与候选 lag 网格
+    t_rel_arr = np.array([float(p["t_rel_sec"]) for p in points], dtype=np.float64)
+    spd_arr = np.array([float(p.get("speed_kmh") or 0.0) for p in points], dtype=np.float64)
+    half_steps = int(round(search_range))
+    lags = np.arange(-half_steps, half_steps + 1, 1.0, dtype=np.float64)
+
+    sync_dir = ep_dir / "02_work" / "hud_sync_check"
+    clip_work_items: list[dict[str, Any]] = []
+    xcorr_results: list[dict[str, Any]] = []
+
+    for idx, clip in enumerate(chosen_clips, start=1):
+        clip_id = str(clip.get("id") or f"{idx:03d}")
+        clip_filename = str(clip.get("filename") or f"clip_{clip_id}.mp4")
+        creation_time = clip.get("creation_time")
+        dur = max(0.0, float(clip.get("duration_sec") or 0.0))
+        if dur >= 3.0:
+            video_t_sec = round(min(10.0, max(1.5, dur * 0.45)), 2)
+        elif dur > 0.2:
+            video_t_sec = round(dur * 0.5, 2)
+        else:
+            video_t_sec = 0.0
+        if dur > 0.2:
+            video_t_sec = min(video_t_sec, round(max(0.0, dur - 0.2), 2))
+
+        clip_epoch = _parse_iso_epoch(creation_time)
+        if clip_epoch is not None and tel_start_epoch is not None:
+            clip_base_t0 = float(clip_epoch) - float(tel_start_epoch)
+        else:
+            clip_base_t0 = 0.0
+        base_tel_t = clip_base_t0 + video_t_sec
+
+        clip_abs = _resolve_clip_abs_path(clip, ep_dir, state)
+        crop_rel_path: str | None = None
+        clip_xcorr: dict[str, Any] | None = None
+
+        if clip_abs is not None and clip_abs.is_file():
+            safe_cid = _sanitize_clip_token(clip_id)
+            t_int = int(round(video_t_sec))
+            crop_out = sync_dir / f"computer_crop_{safe_cid}_t{t_int}s.jpg"
+            saved_crop = _extract_computer_crop(clip_abs, video_t_sec, crop_out, raw_dirs=raw_dirs)
+            if saved_crop is not None:
+                crop_rel_path = safe_rel_path(saved_crop)
+
+            clip_xcorr = _estimate_clip_motion_xcorr(
+                clip_abs=clip_abs,
+                duration_sec=dur,
+                video_t_sec=video_t_sec,
+                clip_base_t0=clip_base_t0,
+                t_rel_arr=t_rel_arr,
+                spd_arr=spd_arr,
+                lags=lags,
+            )
+            if clip_xcorr is not None:
+                xcorr_results.append(clip_xcorr)
+
+        clip_work_items.append(
+            {
+                "clip_id": clip_id,
+                "clip_filename": clip_filename,
+                "creation_time": creation_time,
+                "video_t_sec": video_t_sec,
+                "base_tel_t": base_tel_t,
+                "crop_rel_path": crop_rel_path,
+                "xcorr": clip_xcorr,
+            }
+        )
+
+    # 3. 聚合全局最优偏移与置信度（信噪比低或恒速时安全回退至 0.0 / low）
+    suggested_offset_sec = 0.0
+    confidence = "low"
+    method = "visual_table_fallback"
+    global_corr_score = 0.0
+
+    if xcorr_results:
+        weighted_sum = np.zeros(len(lags), dtype=np.float64)
+        weight_total = np.zeros(len(lags), dtype=np.float64)
+        for xr in xcorr_results:
+            scores = xr["lag_scores"]
+            weights = xr["lag_weights"]
+            valid = (~np.isnan(scores)) & (weights > 0.0)
+            weighted_sum[valid] += scores[valid] * weights[valid]
+            weight_total[valid] += weights[valid]
+
+        valid_global = weight_total > 0.0
+        if np.any(valid_global):
+            global_scores = np.full(len(lags), -2.0, dtype=np.float64)
+            global_scores[valid_global] = weighted_sum[valid_global] / weight_total[valid_global]
+            best_idx = int(np.argmax(global_scores))
+            best_corr = float(global_scores[best_idx])
+            best_lag = float(lags[best_idx])
+            global_corr_score = round(best_corr, 3)
+
+            if best_corr >= 0.40:
+                suggested_offset_sec = round(best_lag, 2)
+                method = "motion_speed_xcorr_1hz"
+                agreeing = sum(
+                    1
+                    for xr in xcorr_results
+                    if xr["correlation_score"] >= 0.45 and abs(xr["estimated_offset_sec"] - best_lag) <= 2.0
+                )
+                strong_var = any(xr["max_speed_std"] >= 4.0 for xr in xcorr_results)
+                if best_corr >= 0.65 and (agreeing >= 2 or strong_var):
+                    confidence = "high"
+                else:
+                    confidence = "medium"
+            else:
+                suggested_offset_sec = 0.0
+                confidence = "low"
+                method = "motion_speed_xcorr_low_signal"
+
+    # 4. 为每条片段生成 0s、建议偏移及候选偏移对照表（含 [-15,-10,-5,0,+5,+10,+14,+15,+20] + suggested）
+    base_offsets = [-15, -10, -5, 0, 5, 10, 14, 15, 20]
+    sugg_int = int(round(suggested_offset_sec))
+    table_offsets = sorted(set(base_offsets + [sugg_int]))
+
+    clip_reports: list[dict[str, Any]] = []
+    for item in clip_work_items:
+        base_tel_t = item["base_tel_t"]
+        offset_table: list[dict[str, Any]] = []
+        for off in table_offsets:
+            rd = _telemetry_readout_at(points, base_tel_t, float(off))
+            offset_table.append(
+                {
+                    "offset_sec": int(off),
+                    "telemetry_t_sec": rd["telemetry_t_sec"],
+                    "speed_kmh": rd["speed_kmh"],
+                    "distance_km": rd["distance_km"],
+                    "elevation_m": rd["elevation_m"],
+                    "hr": rd["hr"],
+                }
+            )
+        xr = item["xcorr"]
+        clip_reports.append(
+            {
+                "clip_id": item["clip_id"],
+                "clip_filename": item["clip_filename"],
+                "creation_time": item["creation_time"],
+                "video_t_sec": item["video_t_sec"],
+                "crop_rel_path": item["crop_rel_path"],
+                "estimated_offset_sec": xr["estimated_offset_sec"] if xr is not None else None,
+                "correlation_score": xr["correlation_score"] if xr is not None else None,
+                "telemetry_at_zero": _telemetry_readout_at(points, base_tel_t, 0.0),
+                "telemetry_at_suggested": _telemetry_readout_at(points, base_tel_t, suggested_offset_sec),
+                "offset_table": offset_table,
+            }
+        )
+
+    report_path = analysis_dir / "hud_sync_assist.json"
+    result: dict[str, Any] = {
+        "episode_name": episode_name,
+        "generated_at": now_iso(),
+        "suggested_offset_sec": round(float(suggested_offset_sec), 2),
+        "confidence": confidence,
+        "method": method,
+        "correlation_score": global_corr_score,
+        "search_range_sec": round(search_range, 2),
+        "clips": clip_reports,
+        "report_rel_path": safe_rel_path(report_path),
+    }
+    save_json(report_path, result, raw_dirs=raw_dirs)
+    return result

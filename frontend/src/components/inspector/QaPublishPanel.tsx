@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
 import { api } from '../../api';
-import { StatusPill, StudioDialog } from '../ui';
+import { cn, StatusPill, StudioDialog } from '../ui';
 
 export function QaPublishPanel({
   episode,
@@ -45,6 +45,61 @@ export function QaPublishPanel({
           影院播放审片 →
         </button>
       </div>
+
+      {/* Latest QA & Visual Anomaly Summary */}
+      {latestExport?.qa_report && (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+              {latestExport.qa_report.passed === false ? (
+                <AlertTriangle className="size-3.5 text-rose-400" />
+              ) : (
+                <CheckCircle2 className="size-3.5 text-emerald-400" />
+              )}
+              技术与视觉异常 QA 质检
+            </span>
+            <StatusPill
+              status={latestExport.qa_report.passed === false ? 'failed' : 'completed'}
+              label={latestExport.qa_report.passed === false ? '未通过' : '全部达标'}
+            />
+          </div>
+          <div className="flex flex-wrap gap-2 tabular-nums text-[10.5px] text-[var(--text-secondary)]">
+            {latestExport.qa_report.loudness?.integrated_lufs != null && (
+              <span>响度 {latestExport.qa_report.loudness.integrated_lufs} LUFS</span>
+            )}
+            {latestExport.qa_report.loudness?.true_peak_dbfs != null && (
+              <span>· 峰值 {latestExport.qa_report.loudness.true_peak_dbfs} dBFS</span>
+            )}
+            {latestExport.qa_report.av_diff_sec != null && (
+              <span>· 音画差 {latestExport.qa_report.av_diff_sec}s</span>
+            )}
+          </div>
+          {Array.isArray(latestExport.qa_report.visual_anomalies) && latestExport.qa_report.visual_anomalies.length > 0 ? (
+            <div className="space-y-1 pt-1 border-t border-[var(--border-subtle)]">
+              {latestExport.qa_report.visual_anomalies.map((an, idx) => (
+                <div
+                  key={`${an.frame}-${idx}`}
+                  className={cn(
+                    'rounded-lg border px-2 py-1.5 text-[10.5px]',
+                    an.severity === 'error'
+                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                      : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                  )}
+                >
+                  <div className="font-semibold">
+                    [{an.severity === 'error' ? '阻断' : '提示'}] {an.frame} @ {an.time_sec}s
+                  </div>
+                  <div className="text-[10px] opacity-90">{an.message}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[10.5px] text-emerald-400/90">
+              视觉异常检测通过：未检出黑帧掉帧、片头缺瓦片黑块或严重过曝。
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Gate 2 */}
       <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-2.5">

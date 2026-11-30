@@ -60,12 +60,366 @@ def _parse_fps(rate_str: str | None) -> float:
         return 0.0
 
 
+def _find_black_grid_component(
+    gray: np.ndarray,
+) -> tuple[float, bool, bool, dict[str, Any]]:
+    """分析 4x4 网格中的纯黑均匀连通块，返回 (black_area_ratio, adjacent_textured, sharp_rect_discontinuity, details)。"""
+    h, w = gray.shape
+    row_edges = [int(round(r * h / 4.0)) for r in range(5)]
+    col_edges = [int(round(c * w / 4.0)) for c in range(5)]
+    is_black = np.zeros((4, 4), dtype=bool)
+    is_textured = np.zeros((4, 4), dtype=bool)
+
+    for r in range(4):
+        y0, y1 = row_edges[r], row_edges[r + 1]
+        for c in range(4):
+            x0, x1 = col_edges[c], col_edges[c + 1]
+            tile = gray[y0:y1, x0:x1]
+            if tile.size == 0:
+                continue
+            m = float(np.mean(tile))
+            s = float(np.std(tile))
+            is_black[r, c] = m < 2.5 and s < 1.5
+            is_textured[r, c] = m >= 12.0 and s >= 4.0
+
+    visited = np.zeros((4, 4), dtype=bool)
+    components: list[list[tuple[int, int]]] = []
+    for r in range(4):
+        for c in range(4):
+            if not is_black[r, c] or visited[r, c]:
+                continue
+            stack = [(r, c)]
+            visited[r, c] = True
+            comp: list[tuple[int, int]] = []
+            while stack:
+                cr, cc = stack.pop()
+                comp.append((cr, cc))
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    nr, nc = cr + dr, cc + dc
+                    if 0 <= nr < 4 and 0 <= nc < 4 and is_black[nr, nc] and not visited[nr, nc]:
+                        visited[nr, nc] = True
+                        stack.append((nr, nc))
+            components.append(comp)
+
+    if not components:
+        return 0.0, False, False, {}
+
+    comp = max(components, key=len)
+    grid_ratio = len(comp) / 16.0
+    if len(comp) < 3:
+        return grid_ratio, False, False, {}
+
+    rs = [rc[0] for rc in comp]
+    cs = [rc[1] for rc in comp]
+    r0, r1 = min(rs), max(rs)
+    c0, c1 = min(cs), max(cs)
+    bbox_cells = (r1 - r0 + 1) * (c1 - c0 + 1)
+    rect_fill = len(comp) / float(bbox_cells)
+
+    ref_y0, ref_y1 = row_edges[r0], row_edges[r1 + 1]
+    ref_x0, ref_x1 = col_edges[c0], col_edges[c1 + 1]
+
+    if rect_fill >= 0.75:
+        if c1 < 3:
+            strip = gray[ref_y0:ref_y1, ref_x1:w]
+            if strip.size > 0:
+                cm = strip.mean(axis=0)
+                cs_arr = strip.std(axis=0)
+                adv = 0
+                while adv < len(cm) and cm[adv] < 2.5 and cs_arr[adv] < 1.5:
+                    adv += 1
+                ref_x1 += adv
+        if c0 > 0:
+            strip = gray[ref_y0:ref_y1, 0:ref_x0]
+            if strip.size > 0:
+                cm = strip.mean(axis=0)
+                cs_arr = strip.std(axis=0)
+                adv = 0
+                while adv < len(cm) and cm[len(cm) - 1 - adv] < 2.5 and cs_arr[len(cm) - 1 - adv] < 1.5:
+                    adv += 1
+                ref_x0 -= adv
+        if r1 < 3:
+            strip = gray[ref_y1:h, ref_x0:ref_x1]
+            if strip.size > 0:
+                rm = strip.mean(axis=1)
+                rs_arr = strip.std(axis=1)
+                adv = 0
+                while adv < len(rm) and rm[adv] < 2.5 and rs_arr[adv] < 1.5:
+                    adv += 1
+                ref_y1 += adv
+        if r0 > 0:
+            strip = gray[0:ref_y0, ref_x0:ref_x1]
+            if strip.size > 0:
+                rm = strip.mean(axis=1)
+                rs_arr = strip.std(axis=1)
+                adv = 0
+                while adv < len(rm) and rm[len(rm) - 1 - adv] < 2.5 and rs_arr[len(rm) - 1 - adv] < 1.5:
+                    adv += 1
+                ref_y0 -= adv
+
+    refined_ratio = (
+        ((ref_y1 - ref_y0) * (ref_x1 - ref_x0)) / float(h * w)
+        if rect_fill >= 0.75
+        else grid_ratio
+    )
+    black_area_ratio = min(1.0, max(grid_ratio, refined_ratio))
+    if black_area_ratio < 0.20 or black_area_ratio >= 0.95:
+        return black_area_ratio, False, False, {}
+
+    comp_set = set(comp)
+    direct_neighbors: set[tuple[int, int]] = set()
+    for cr, cc in comp:
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = cr + dr, cc + dc
+            if 0 <= nr < 4 and 0 <= nc < 4 and (nr, nc) not in comp_set:
+                direct_neighbors.add((nr, nc))
+
+    adj_textured = any(is_textured[nr, nc] for nr, nc in direct_neighbors)
+    outside_mask = np.ones((h, w), dtype=bool)
+    if rect_fill >= 0.75:
+        outside_mask[ref_y0:ref_y1, ref_x0:ref_x1] = False
+    else:
+        for cr, cc in comp:
+            outside_mask[row_edges[cr]:row_edges[cr + 1], col_edges[cc]:col_edges[cc + 1]] = False
+    outside_pixels = gray[outside_mask]
+    outside_mean = float(np.mean(outside_pixels)) if outside_pixels.size > 0 else 0.0
+    outside_std = float(np.std(outside_pixels)) if outside_pixels.size > 0 else 0.0
+    if not adj_textured and outside_pixels.size > 0 and outside_mean >= 12.0 and outside_std >= 4.0:
+        adj_textured = True
+
+    sharp = False
+    if rect_fill >= 0.75:
+        pad = max(1, min(6, min(w, h) // 60))
+        band = max(4, min(20, min(w, h) // 16))
+        if ref_x1 < w - pad - 2:
+            in_b = gray[ref_y0:ref_y1, max(ref_x0, ref_x1 - pad - band):max(ref_x0 + 1, ref_x1 - pad)]
+            out_b = gray[ref_y0:ref_y1, min(w - 1, ref_x1 + pad):min(w, ref_x1 + pad + band)]
+            if in_b.size > 0 and out_b.size > 0 and float(np.mean(in_b)) < 2.5 and float(np.mean(out_b)) >= 10.0:
+                sharp = True
+        if not sharp and ref_x0 > pad + 2:
+            in_b = gray[ref_y0:ref_y1, min(ref_x1 - 1, ref_x0 + pad):min(ref_x1, ref_x0 + pad + band)]
+            out_b = gray[ref_y0:ref_y1, max(0, ref_x0 - pad - band):max(1, ref_x0 - pad)]
+            if in_b.size > 0 and out_b.size > 0 and float(np.mean(in_b)) < 2.5 and float(np.mean(out_b)) >= 10.0:
+                sharp = True
+        if not sharp and ref_y1 < h - pad - 2:
+            in_b = gray[max(ref_y0, ref_y1 - pad - band):max(ref_y0 + 1, ref_y1 - pad), ref_x0:ref_x1]
+            out_b = gray[min(h - 1, ref_y1 + pad):min(h, ref_y1 + pad + band), ref_x0:ref_x1]
+            if in_b.size > 0 and out_b.size > 0 and float(np.mean(in_b)) < 2.5 and float(np.mean(out_b)) >= 10.0:
+                sharp = True
+        if not sharp and ref_y0 > pad + 2:
+            in_b = gray[min(ref_y1 - 1, ref_y0 + pad):min(ref_y1, ref_y0 + pad + band), ref_x0:ref_x1]
+            out_b = gray[max(0, ref_y0 - pad - band):max(1, ref_y0 - pad), ref_x0:ref_x1]
+            if in_b.size > 0 and out_b.size > 0 and float(np.mean(in_b)) < 2.5 and float(np.mean(out_b)) >= 10.0:
+                sharp = True
+
+    return (
+        black_area_ratio,
+        adj_textured,
+        sharp,
+        {
+            "detector": "grid_4x4",
+            "black_cells": len(comp),
+            "grid_cells_total": 16,
+            "rect_fill": round(rect_fill, 3),
+            "adjacent_mean_luma": round(outside_mean, 2),
+            "adjacent_std_luma": round(outside_std, 2),
+        },
+    )
+
+
+def _find_black_vertical_strip(
+    gray: np.ndarray,
+) -> tuple[float, bool, bool, dict[str, Any]]:
+    """检测左右边缘连续纯黑竖条（宽度 >= 15%），捕捉局部底图瓦片缺失黑边。"""
+    _, w = gray.shape
+    col_mean = gray.mean(axis=0)
+    col_std = gray.std(axis=0)
+    pad = max(1, min(6, w // 60))
+    band = max(4, min(20, w // 16))
+
+    best: tuple[float, bool, bool, dict[str, Any]] = (0.0, False, False, {})
+
+    left_w = 0
+    while left_w < w and col_mean[left_w] < 2.5 and col_std[left_w] < 1.5:
+        left_w += 1
+    left_frac = left_w / float(w)
+    if 0.15 <= left_frac < 0.95:
+        strip = gray[:, :left_w]
+        adj_start = min(w - 1, left_w + pad)
+        adj_region = gray[:, adj_start:]
+        if (
+            strip.size > 0
+            and adj_region.size > 0
+            and float(np.mean(strip)) < 2.5
+            and float(np.std(strip)) < 1.5
+            and float(np.mean(adj_region)) >= 12.0
+            and float(np.std(adj_region)) >= 4.0
+        ):
+            in_band = gray[:, max(0, left_w - pad - band):max(1, left_w - pad)]
+            out_band = gray[:, adj_start:min(w, adj_start + band)]
+            sharp = (
+                in_band.size > 0
+                and out_band.size > 0
+                and float(np.mean(in_band)) < 2.5
+                and float(np.mean(out_band)) >= 10.0
+            )
+            best = (
+                left_frac,
+                True,
+                sharp,
+                {
+                    "detector": "left_vertical_strip",
+                    "strip_width_ratio": round(left_frac, 4),
+                    "strip_mean_luma": round(float(np.mean(strip)), 2),
+                    "adjacent_mean_luma": round(float(np.mean(adj_region)), 2),
+                    "adjacent_std_luma": round(float(np.std(adj_region)), 2),
+                },
+            )
+
+    right_w = 0
+    while right_w < w and col_mean[w - 1 - right_w] < 2.5 and col_std[w - 1 - right_w] < 1.5:
+        right_w += 1
+    right_frac = right_w / float(w)
+    if 0.15 <= right_frac < 0.95 and right_frac > best[0]:
+        rx0 = w - right_w
+        strip = gray[:, rx0:]
+        adj_end = max(1, rx0 - pad)
+        adj_region = gray[:, :adj_end]
+        if (
+            strip.size > 0
+            and adj_region.size > 0
+            and float(np.mean(strip)) < 2.5
+            and float(np.std(strip)) < 1.5
+            and float(np.mean(adj_region)) >= 12.0
+            and float(np.std(adj_region)) >= 4.0
+        ):
+            in_band = gray[:, min(w - 1, rx0 + pad):min(w, rx0 + pad + band)]
+            out_band = gray[:, max(0, adj_end - band):adj_end]
+            sharp = (
+                in_band.size > 0
+                and out_band.size > 0
+                and float(np.mean(in_band)) < 2.5
+                and float(np.mean(out_band)) >= 10.0
+            )
+            best = (
+                right_frac,
+                True,
+                sharp,
+                {
+                    "detector": "right_vertical_strip",
+                    "strip_width_ratio": round(right_frac, 4),
+                    "strip_mean_luma": round(float(np.mean(strip)), 2),
+                    "adjacent_mean_luma": round(float(np.mean(adj_region)), 2),
+                    "adjacent_std_luma": round(float(np.std(adj_region)), 2),
+                },
+            )
+
+    return best
+
+
+def detect_frame_visual_anomalies(
+    image_path: Path,
+    *,
+    time_sec: float,
+    total_duration_sec: float,
+) -> list[dict[str, Any]]:
+    """对单张 QA 截图执行自动化视觉异常检测（中段黑帧掉帧、片头缺瓦片黑块、严重过曝）。"""
+    path = Path(image_path)
+    if not path.is_file():
+        return []
+    try:
+        with Image.open(path) as im:
+            gray = np.asarray(im.convert("L"), dtype=np.float32)
+    except OSError:
+        return []
+    if gray.size == 0 or gray.ndim != 2:
+        return []
+
+    h, w = gray.shape
+    mean_luma = float(np.mean(gray))
+    std_luma = float(np.std(gray))
+    anomalies: list[dict[str, Any]] = []
+
+    # 1. 非渐入渐出中段黑帧掉帧检测（0.08 * dur <= t <= 0.92 * dur）
+    if total_duration_sec > 0.0 and (0.08 * total_duration_sec) <= time_sec <= (0.92 * total_duration_sec):
+        if mean_luma < 5.0:
+            anomalies.append(
+                {
+                    "type": "black_frame_dropout",
+                    "severity": "error",
+                    "frame": path.name,
+                    "time_sec": round(float(time_sec), 3),
+                    "message": (
+                        f"视频中段检测到黑帧掉帧（{path.name} @ {time_sec:.2f}s，"
+                        f"mean_luma={mean_luma:.2f} < 5.0）"
+                    ),
+                    "metrics": {
+                        "mean_luma": round(mean_luma, 2),
+                        "std_luma": round(std_luma, 2),
+                    },
+                }
+            )
+
+    # 2. 片头地图缺瓦片 / 纯黑矩形缺块检测（t <= 10.0s）
+    if time_sec <= 10.0 and h >= 16 and w >= 16:
+        g_ratio, g_adj, g_sharp, g_meta = _find_black_grid_component(gray)
+        s_ratio, s_adj, s_sharp, s_meta = _find_black_vertical_strip(gray)
+        grid_hit = g_ratio >= 0.20 and g_adj
+        strip_hit = s_ratio >= 0.15 and s_adj
+        if grid_hit or strip_hit:
+            eff_g_ratio = g_ratio if grid_hit else 0.0
+            eff_s_ratio = s_ratio if strip_hit else 0.0
+            black_area_ratio = max(eff_g_ratio, eff_s_ratio)
+            sharp = (g_sharp if grid_hit else False) or (s_sharp if strip_hit else False)
+            severity = "error" if (sharp and black_area_ratio >= 0.20) else "warning"
+            chosen_meta = s_meta if (strip_hit and eff_s_ratio >= eff_g_ratio) else g_meta
+            anomalies.append(
+                {
+                    "type": "missing_tile_or_black_block",
+                    "severity": severity,
+                    "frame": path.name,
+                    "time_sec": round(float(time_sec), 3),
+                    "message": (
+                        f"片头帧检测到疑似缺瓦片/纯黑矩形缺块（{path.name} @ {time_sec:.2f}s，"
+                        f"黑块占比 {black_area_ratio * 100.0:.1f}%）"
+                    ),
+                    "metrics": {
+                        "black_area_ratio": round(black_area_ratio, 4),
+                        "sharp_discontinuity": sharp,
+                        **chosen_meta,
+                    },
+                }
+            )
+
+    # 3. 严重过曝 / 高光裁切检测（> 45% 像素亮度 >= 252）
+    clipped_ratio = float(np.mean(gray >= 252.0))
+    if clipped_ratio > 0.45:
+        anomalies.append(
+            {
+                "type": "severe_overexposure",
+                "severity": "warning",
+                "frame": path.name,
+                "time_sec": round(float(time_sec), 3),
+                "message": (
+                    f"检测到严重过曝/高光裁切（{path.name} @ {time_sec:.2f}s，"
+                    f"{clipped_ratio * 100.0:.1f}% 像素亮度 >= 252）"
+                ),
+                "metrics": {
+                    "clipped_ratio": round(clipped_ratio, 4),
+                    "mean_luma": round(mean_luma, 2),
+                },
+            }
+        )
+
+    return anomalies
+
+
 def run_video_qa(
     episode_name: str,
     export_filename: str,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
-    """对 03_export/<export_filename> 执行 ffprobe 检验、EBU R128 响度实测与 6 点关键帧抽帧。"""
+    """对 03_export/<export_filename> 执行 ffprobe 检验、EBU R128 响度实测、6 点关键帧与片头帧抽帧及视觉异常检测。"""
     ep_dir = get_episode_dir(episode_name)
     if "/" in export_filename or "\\" in export_filename or ".." in export_filename:
         raise ValueError(f"非法导出文件名：{export_filename!r}")
@@ -139,7 +493,7 @@ def run_video_qa(
     lra_lu = _extract_float(r"LRA:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*LU")
     true_peak_dbfs = _extract_float(r"Peak:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dBFS")
 
-    emit_progress(progress_cb, 72, "抽取 6 个关键时间点 QA 截图...")
+    emit_progress(progress_cb, 72, "抽取 6 个关键时间点与片头检测帧 QA 截图并执行视觉异常检测...")
 
     stem_tag = video_path.stem.replace("-", "_")
     qa_dir = ep_dir / "02_work" / f"qa_{stem_tag}"
@@ -149,6 +503,8 @@ def run_video_qa(
     ratios = [0.04, 0.20, 0.38, 0.58, 0.78, 0.95]
     qa_frames: list[dict[str, Any]] = []
     black_frames: list[str] = []
+    visual_anomalies: list[dict[str, Any]] = []
+    standard_frame_count = 0
 
     for idx, r in enumerate(ratios, start=1):
         ts = round(max(0.1, min(max(0.1, v_dur - 0.15), v_dur * r)), 3)
@@ -177,6 +533,7 @@ def run_video_qa(
         )
         mean_luma = None
         if out_jpg.is_file():
+            standard_frame_count += 1
             try:
                 with Image.open(out_jpg) as im:
                     gray = np.asarray(im.convert("L"), dtype=np.float32)
@@ -185,6 +542,9 @@ def run_video_qa(
                         black_frames.append(out_jpg.name)
             except OSError:
                 pass
+            visual_anomalies.extend(
+                detect_frame_visual_anomalies(out_jpg, time_sec=ts, total_duration_sec=v_dur)
+            )
             qa_frames.append(
                 {
                     "index": idx,
@@ -194,6 +554,54 @@ def run_video_qa(
                     "mean_luma": mean_luma,
                 }
             )
+
+    # 额外抽取 1 张片头早期检测帧（t = min(2.5, duration * 0.05)），专检地图底图缺瓦片/黑块
+    intro_ts_raw = min(2.5, v_dur * 0.05) if v_dur > 0.0 else 0.1
+    intro_ts = round(max(0.1, min(max(0.1, v_dur - 0.15), intro_ts_raw)), 3)
+    intro_jpg = qa_dir / f"qa_intro_t{intro_ts:.1f}s.jpg"
+    assert_not_raw_write(intro_jpg, raw_dirs=raw_dirs)
+    subprocess.run(
+        [
+            FFMPEG_BIN,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{intro_ts:.3f}",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            str(intro_jpg),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if intro_jpg.is_file():
+        intro_mean_luma = None
+        try:
+            with Image.open(intro_jpg) as im:
+                gray_intro = np.asarray(im.convert("L"), dtype=np.float32)
+                intro_mean_luma = round(float(np.mean(gray_intro)), 1)
+        except OSError:
+            pass
+        visual_anomalies.extend(
+            detect_frame_visual_anomalies(intro_jpg, time_sec=intro_ts, total_duration_sec=v_dur)
+        )
+        qa_frames.append(
+            {
+                "index": 0,
+                "label": "intro_check",
+                "time_sec": intro_ts,
+                "name": intro_jpg.name,
+                "rel_path": safe_rel_path(intro_jpg),
+                "mean_luma": intro_mean_luma,
+            }
+        )
 
     warnings: list[str] = []
     av_ok = av_diff_sec <= 0.08
@@ -208,11 +616,16 @@ def run_video_qa(
     if not tp_ok:
         warnings.append(f"真峰值偏高：{true_peak_dbfs} dBFS（目标 <= -1.0 dBTP）")
 
-    frames_ok = len(qa_frames) == len(ratios) and not black_frames
+    frames_ok = standard_frame_count == len(ratios) and not black_frames
     if black_frames:
         warnings.append(f"检测到疑似黑帧：{', '.join(black_frames)}")
 
-    passed = bool(vs and as_ and av_ok and lufs_ok and tp_ok and frames_ok)
+    visual_errors = [a for a in visual_anomalies if a.get("severity") == "error"]
+    for anom in visual_errors:
+        warnings.append(str(anom.get("message") or f"视觉异常：{anom.get('type')}"))
+    visual_ok = len(visual_errors) == 0
+
+    passed = bool(vs and as_ and av_ok and lufs_ok and tp_ok and frames_ok and visual_ok)
 
     report = {
         "episode_name": episode_name,
@@ -221,6 +634,7 @@ def run_video_qa(
         "checked_at": now_iso(),
         "passed": passed,
         "warnings": warnings,
+        "visual_anomalies": visual_anomalies,
         "video": {
             "width": int(vs.get("width") or 0),
             "height": int(vs.get("height") or 0),

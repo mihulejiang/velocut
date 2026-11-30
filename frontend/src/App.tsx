@@ -479,6 +479,10 @@ export default function App() {
               onRefresh={async () => {
                 if (currentName) await loadEpisodeDetail(currentName);
               }}
+              onRefreshBgm={async () => {
+                const bgm = await api.getBgmCatalog();
+                setBgmTracks(bgm.tracks || []);
+              }}
               onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
               onOpenLightbox={(items, index) => setLightbox({ items, index })}
               onOpenTimeline={() => setViewMode('timeline')}

@@ -50,9 +50,21 @@ export const api = {
 
   updateEpisodeSettings: (
     name: string,
-    payload: { use_hud?: boolean; telemetry_file?: string; style_note?: string; custom_hud_mov?: string }
+    payload: {
+      use_hud?: boolean;
+      hud_style?: string;
+      hud_scale?: number;
+      hud_opacity?: number;
+      route_intro_sec?: number;
+      summary_position?: 'after_intro' | 'outro' | 'none';
+      outro_fade_sec?: number;
+      disable_bgm?: boolean;
+      telemetry_file?: string;
+      style_note?: string;
+      custom_hud_mov?: string;
+    }
   ) =>
-    apiRequest<{ ok: boolean; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(
+    apiRequest<{ ok: boolean; state?: any; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(
       `/api/episodes/${encodeURIComponent(name)}/settings`,
       { method: 'PUT', body: JSON.stringify(payload) }
     ),
@@ -74,7 +86,16 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
-  previewRouteIntro: (name: string, payload?: { title?: string; subtitle?: string; duration_sec?: number }) =>
+  previewRouteIntro: (
+    name: string,
+    payload?: {
+      title?: string;
+      subtitle?: string;
+      duration_sec?: number;
+      summary_position?: 'after_intro' | 'outro' | 'none';
+      use_basemap?: boolean;
+    }
+  ) =>
     apiRequest<{ ok: boolean; intro: any; outro: any }>(`/api/episodes/${encodeURIComponent(name)}/route-intro/preview`, {
       method: 'POST',
       body: JSON.stringify(payload || {}),
@@ -89,9 +110,21 @@ export const api = {
   alignShotlistBeats: (
     name: string,
     bgm_filename: string,
-    options?: { target_duration_sec?: number; lock_climax_to_drop?: boolean; climax_shot_id?: string }
+    options?: {
+      target_duration_sec?: number;
+      lock_climax_to_drop?: boolean;
+      climax_shot_id?: string;
+      min_duration_sec?: number;
+      max_duration_sec?: number;
+    }
   ) =>
-    apiRequest<{ ok: boolean; shotlist: ShotlistDoc; beats: any; drop_lock_report?: any }>(
+    apiRequest<{
+      ok: boolean;
+      shotlist: ShotlistDoc;
+      beats: any;
+      drop_lock_report?: any;
+      duration_bounds_report?: any;
+    }>(
       `/api/episodes/${encodeURIComponent(name)}/shotlist/align-beats`,
       {
         method: 'POST',
@@ -100,8 +133,32 @@ export const api = {
           target_duration_sec: options?.target_duration_sec,
           lock_climax_to_drop: options?.lock_climax_to_drop ?? true,
           climax_shot_id: options?.climax_shot_id,
+          min_duration_sec: options?.min_duration_sec,
+          max_duration_sec: options?.max_duration_sec,
         }),
       }
+    ),
+
+  buildClipCuration: (name: string) =>
+    apiRequest<{ ok: boolean; clip_curation: any }>(
+      `/api/episodes/${encodeURIComponent(name)}/media/curation-scores`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
+
+  remuxAudio: (
+    name: string,
+    payload: {
+      source_export: string;
+      bgm_filename?: string;
+      bgm_start_sec?: number;
+      bgm_base_db?: number;
+      disable_bgm?: boolean;
+      bgm_auto_level?: boolean;
+    }
+  ) =>
+    apiRequest<{ ok: boolean; remux: any }>(
+      `/api/episodes/${encodeURIComponent(name)}/audio/remux`,
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
 
   exportVertical: (
@@ -139,6 +196,33 @@ export const api = {
   getBgmCatalog: () => apiRequest<{ tracks: BgmTrack[]; total_tracks: number }>('/api/bgm'),
   analyzeBgm: (payload: { filename: string; episode_name?: string; target_duration_sec?: number }) =>
     apiRequest<{ ok: boolean; beats: any }>('/api/bgm/analyze', { method: 'POST', body: JSON.stringify(payload) }),
+  uploadBgm: async (
+    file: File,
+    meta?: { title?: string; artist?: string; license?: string }
+  ): Promise<{ ok: boolean; track: BgmTrack; catalog: { tracks: BgmTrack[]; total_tracks: number } }> => {
+    const params = new URLSearchParams({ filename: file.name });
+    if (meta?.title?.trim()) params.set('title', meta.title.trim());
+    if (meta?.artist?.trim()) params.set('artist', meta.artist.trim());
+    if (meta?.license?.trim()) params.set('license', meta.license.trim());
+    const res = await fetch(`/api/bgm/upload?${params.toString()}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+      },
+      body: file,
+    });
+    const text = await res.text();
+    let data: any = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+    return data;
+  },
 
   analyzeTelemetry: (name: string, telemetry_file: string) =>
     apiRequest<{ ok: boolean; telemetry_summary: any; telemetry_file: string }>(
@@ -156,15 +240,39 @@ export const api = {
       body: JSON.stringify({ offset_sec, events }),
     }),
 
-  previewHud: (name: string, payload: { telemetry_file?: string; sample_t_sec?: number; hud_style?: string }) =>
-    apiRequest<{ ok: boolean; preview: { rel_path: string; sample: any; width: number; height: number; hud_style?: string } }>(
-      `/api/episodes/${encodeURIComponent(name)}/hud/preview`,
-      { method: 'POST', body: JSON.stringify(payload) }
+  autoEstimateHudSync: (
+    name: string,
+    payload?: { clip_filenames?: string[]; search_range_sec?: number; max_clips?: number }
+  ) =>
+    apiRequest<{ ok: boolean; hud_sync_assist: any }>(
+      `/api/episodes/${encodeURIComponent(name)}/hud/auto-sync-preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
     ),
+
+  previewHud: (
+    name: string,
+    payload: {
+      telemetry_file?: string;
+      sample_t_sec?: number;
+      hud_style?: string;
+      hud_scale?: number;
+      hud_opacity?: number;
+    }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      preview: { rel_path: string; sample: any; width: number; height: number; hud_style?: string; hud_scale?: number; hud_opacity?: number };
+    }>(`/api/episodes/${encodeURIComponent(name)}/hud/preview`, { method: 'POST', body: JSON.stringify(payload) }),
 
   getHudThemes: () => apiRequest<{ themes: HudThemeMeta[] }>('/api/hud/themes'),
 
-  previewHudGallery: (name: string, payload?: { telemetry_file?: string; sample_t_sec?: number }) =>
+  previewHudGallery: (
+    name: string,
+    payload?: { telemetry_file?: string; sample_t_sec?: number; hud_scale?: number; hud_opacity?: number }
+  ) =>
     apiRequest<{
       ok: boolean;
       gallery: {

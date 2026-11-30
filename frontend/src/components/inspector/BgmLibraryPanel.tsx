@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Search } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Play, Search, Upload, VolumeX } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail } from '../../types';
 import { api, fmtTime, mediaUrl } from '../../api';
 import { cn } from '../ui';
@@ -9,16 +9,29 @@ export function BgmLibraryPanel({
   episode,
   bgmTracks,
   onRefresh,
+  onRefreshBgm,
   onToast,
 }: {
   episode: EpisodeDetail;
   bgmTracks: BgmTrack[];
   onRefresh: () => Promise<void>;
+  onRefreshBgm: () => Promise<void>;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
+  const uploadHeadingId = useId();
+  const fileInputId = useId();
+  const titleInputId = useId();
+  const artistInputId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [bgmSearch, setBgmSearch] = useState('');
   const [bgmScene, setBgmScene] = useState('all');
   const [auditionFile, setAuditionFile] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadArtist, setUploadArtist] = useState('');
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -43,12 +56,166 @@ export function BgmLibraryPanel({
     });
   }, [bgmTracks, bgmSearch, bgmScene]);
 
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setUploadStatus('请先选择一个本地音频文件（.mp3 / .wav / .m4a / .flac）');
+      fileInputRef.current?.focus();
+      return;
+    }
+    setUploading(true);
+    setUploadStatus('正在校验音轨、测算 BPM 并写入曲库…');
+    try {
+      const res = await api.uploadBgm(selectedFile, {
+        title: uploadTitle || undefined,
+        artist: uploadArtist || undefined,
+      });
+      setAuditionFile(res.track.filename);
+      setSelectedFile(null);
+      setUploadTitle('');
+      setUploadArtist('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setUploadStatus(`已导入「${res.track.title}」（${res.track.estimated_bpm} BPM · ${fmtTime(res.track.duration_sec)}）`);
+      onToast(`本地 BGM 导入成功：${res.track.title}`, 'ok');
+      await onRefreshBgm();
+    } catch (err: any) {
+      setUploadStatus(`导入失败：${err.message}`);
+      onToast(`导入失败：${err.message}`, 'err');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <>
+      {/* Pure Wind / No-BGM Mode Toggle */}
+      <label className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs cursor-pointer select-none">
+        <div className="min-w-0">
+          <div className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+            <VolumeX className="size-3.5 text-amber-400 shrink-0" />
+            <span>纯破风无 BGM 模式（发片套平台正版曲库）</span>
+          </div>
+          <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+            开启后渲染仅保留自然破风环境音，方便在抖音 / 小红书 / B站直接选用热门华语正版音乐
+          </div>
+        </div>
+        <span className="relative inline-flex items-center shrink-0">
+          <input
+            type="checkbox"
+            {...({ switch: '' } as any)}
+            role="switch"
+            aria-checked={Boolean(episode.disable_bgm)}
+            disabled={busy}
+            checked={Boolean(episode.disable_bgm)}
+            onChange={async (e) => {
+              setBusy(true);
+              try {
+                await api.updateEpisodeSettings(episode.name, { disable_bgm: e.target.checked });
+                onToast(e.target.checked ? '已切换为纯破风无 BGM 模式' : '已恢复 BGM 自动响度预平衡混音', 'ok');
+                await onRefresh();
+              } catch (err: any) {
+                onToast(err.message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="peer sr-only"
+          />
+          <span className="h-5 w-9 rounded-full bg-zinc-600/70 transition-colors peer-checked:bg-amber-500 peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-amber-400 after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+        </span>
+      </label>
+
+      {/* Local BGM Upload Form (modern-web-guidance: forms + visually-hidden file input) */}
+      <form
+        aria-labelledby={uploadHeadingId}
+        onSubmit={handleUploadSubmit}
+        className="rounded-xl border border-sky-500/25 bg-sky-500/[0.05] p-3 space-y-2"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span id={uploadHeadingId} className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-200">
+            <Upload className="size-3.5 text-sky-400" />
+            导入本地 BGM（.mp3 / .wav / .m4a / .flac）
+          </span>
+          <span className="text-[10px] text-[var(--text-muted)]">≤ 40MB · 自动测 BPM</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            id={fileInputId}
+            name="bgm_file"
+            type="file"
+            accept=".mp3,.wav,.m4a,.flac,.aac,.ogg,audio/*"
+            onChange={(e) => {
+              const f = e.target.files?.[0] || null;
+              setSelectedFile(f);
+              setUploadStatus('');
+              if (f && !uploadTitle) {
+                setUploadTitle(f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+              }
+            }}
+            className="visually-hidden"
+          />
+          <label
+            htmlFor={fileInputId}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-sky-400/45 bg-[var(--surface-0)] px-3 py-1.5 text-[11px] font-medium text-sky-200 hover:border-sky-400 cursor-pointer truncate flex-1"
+          >
+            <Upload className="size-3 shrink-0" />
+            <span className="truncate">{selectedFile ? selectedFile.name : '点击选择本地音频文件…'}</span>
+          </label>
+          <button
+            type="submit"
+            disabled={uploading}
+            className="rounded-lg bg-sky-500/90 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50 shrink-0 cursor-pointer"
+          >
+            {uploading ? '导入中…' : '上传入库'}
+          </button>
+        </div>
+
+        {selectedFile && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <div>
+              <label htmlFor={titleInputId} className="sr-only">
+                曲名
+              </label>
+              <input
+                id={titleInputId}
+                name="title"
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="曲名（可选）"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[11px]"
+              />
+            </div>
+            <div>
+              <label htmlFor={artistInputId} className="sr-only">
+                作者
+              </label>
+              <input
+                id={artistInputId}
+                name="artist"
+                type="text"
+                value={uploadArtist}
+                onChange={(e) => setUploadArtist(e.target.value)}
+                placeholder="作者 / 歌手（可选）"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[11px]"
+              />
+            </div>
+          </div>
+        )}
+
+        {uploadStatus && (
+          <div role="status" aria-live="polite" className="text-[10.5px] text-[var(--text-secondary)]">
+            {uploadStatus}
+          </div>
+        )}
+      </form>
+
       {auditionFile && (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold truncate">{auditionFile.replace(/_/g, ' ').replace('.mp3', '')}</span>
+            <span className="font-semibold truncate">{auditionFile.replace(/_/g, ' ').replace(/\.[^.]+$/, '')}</span>
             <button
               type="button"
               disabled={busy}
@@ -70,6 +237,35 @@ export function BgmLibraryPanel({
             </button>
           </div>
           <WaveSurferTrack audioUrl={mediaUrl(`assets/bgm/${auditionFile}`)} height={52} />
+          {episode.beats_summary && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">
+              {episode.beats_summary.bpm && (
+                <span className="rounded border border-[var(--border-subtle)] bg-[var(--surface-0)] px-1.5 py-0.5">
+                  {episode.beats_summary.bpm} BPM
+                </span>
+              )}
+              {Array.isArray(episode.beats_summary.drop_points) && episode.beats_summary.drop_points.length > 0 && (
+                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                  Drop {episode.beats_summary.drop_points[0]}s
+                </span>
+              )}
+              {Array.isArray(episode.beats_summary.breakdowns) && episode.beats_summary.breakdowns.length > 0 && (
+                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
+                  抒情段 {episode.beats_summary.breakdowns.length} 处
+                </span>
+              )}
+              {Array.isArray(episode.beats_summary.silent_pauses) && episode.beats_summary.silent_pauses.length > 0 && (
+                <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
+                  蓄力停顿 {episode.beats_summary.silent_pauses.length} 处
+                </span>
+              )}
+              {episode.beats_summary.natural_outro_sec != null && (
+                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                  自然收尾 {Number(episode.beats_summary.natural_outro_sec).toFixed(1)}s
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -504,6 +504,194 @@ class ContractsAndSafetyTests(unittest.TestCase):
             self.assertIsInstance(themes_body, dict)
             self.assertEqual(len(themes_body.get("themes", [])), 5)
 
+    def test_extended_episode_settings_and_hud_preview_scale_opacity(self) -> None:
+        ep_name = "ep_ext_settings"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir), use_hud=True)
+
+        with _LocalTestServer() as srv:
+            st, body = srv.request(
+                "PUT",
+                f"/api/episodes/{ep_name}/settings",
+                body={
+                    "hud_style": "safa_minimal",
+                    "hud_scale": 1.48,
+                    "hud_opacity": 0.75,
+                    "route_intro_sec": 7.5,
+                    "summary_position": "after_intro",
+                    "outro_fade_sec": 2.4,
+                    "disable_bgm": True,
+                },
+            )
+            self.assertEqual(st, 200, f"应成功保存扩展渲染设置，实际：{st} {body}")
+
+            st_get, detail = srv.request("GET", f"/api/episodes/{ep_name}")
+            self.assertEqual(st_get, 200)
+            self.assertIsInstance(detail, dict)
+            self.assertEqual(detail.get("hud_style"), "safa_minimal")
+            self.assertAlmostEqual(float(detail.get("hud_scale", 0)), 1.48, places=2)
+            self.assertAlmostEqual(float(detail.get("hud_opacity", 0)), 0.75, places=2)
+            self.assertAlmostEqual(float(detail.get("route_intro_sec", 0)), 7.5, places=1)
+            self.assertEqual(detail.get("summary_position"), "after_intro")
+            self.assertAlmostEqual(float(detail.get("outro_fade_sec", 0)), 2.4, places=1)
+            self.assertTrue(detail.get("disable_bgm"))
+
+            # 非法 summary_position 应返回 400
+            st_bad, _ = srv.request(
+                "PUT",
+                f"/api/episodes/{ep_name}/settings",
+                body={"summary_position": "invalid_pos"},
+            )
+            self.assertEqual(st_bad, 400)
+
+            # HUD 预览 API 应透传并应用 hud_scale / hud_opacity
+            st_prev, prev_body = srv.request(
+                "POST",
+                f"/api/episodes/{ep_name}/hud/preview",
+                body={"hud_style": "safa_minimal", "hud_scale": 1.48, "hud_opacity": 0.75},
+            )
+            self.assertEqual(st_prev, 200, f"HUD 预览应成功：{st_prev} {prev_body}")
+            prev_info = prev_body.get("preview", {})
+            self.assertAlmostEqual(float(prev_info.get("hud_scale", 0)), 1.48, places=2)
+            self.assertAlmostEqual(float(prev_info.get("hud_opacity", 0)), 0.75, places=2)
+
+    def test_local_bgm_upload_and_validation(self) -> None:
+        import io
+        import math
+        import struct
+        import wave
+
+        def _make_wav_bytes(duration_sec: float = 2.0, amp: float = 0.25) -> bytes:
+            sr = 22050
+            n = int(sr * duration_sec)
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                frames = bytearray()
+                for i in range(n):
+                    v = int(32767 * amp * math.sin(2.0 * math.pi * 440.0 * (i / sr)))
+                    frames.extend(struct.pack("<hh", v, v))
+                wf.writeframes(bytes(frames))
+            return buf.getvalue()
+
+        tmp_bgm = self.sandbox / "bgm_uploads"
+        tmp_bgm.mkdir(parents=True, exist_ok=True)
+        tmp_cat = tmp_bgm / "catalog.json"
+        tmp_cat.write_text(json.dumps({"schema_version": 1, "tracks": []}), encoding="utf-8")
+
+        wav_bytes = _make_wav_bytes(2.2, 0.3)
+
+        with (
+            mock.patch.object(config, "BGM_DIR", tmp_bgm),
+            mock.patch.object(beat_sync, "BGM_DIR", tmp_bgm),
+            mock.patch.object(beat_sync, "CATALOG_PATH", tmp_cat),
+            _LocalTestServer() as srv,
+        ):
+            # 1. 跨站 Origin 应被拦截 403
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5.0)
+            conn.request(
+                "POST",
+                "/api/bgm/upload?filename=evil.wav",
+                body=wav_bytes,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(wav_bytes)),
+                    "Origin": "https://evil.example",
+                    "Connection": "close",
+                },
+            )
+            self.assertEqual(conn.getresponse().status, 403)
+            conn.close()
+
+            # 2. 不支持扩展名应拒绝 400
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5.0)
+            conn.request(
+                "POST",
+                "/api/bgm/upload?filename=malware.exe",
+                body=b"not audio",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": "9",
+                    "Connection": "close",
+                },
+            )
+            self.assertEqual(conn.getresponse().status, 400)
+            conn.close()
+
+            # 3. 合法 WAV 上传应成功入库并返回 201
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10.0)
+            conn.request(
+                "POST",
+                "/api/bgm/upload?filename=ride_test.wav&title=RideTest&artist=Tester",
+                body=wav_bytes,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(wav_bytes)),
+                    "Connection": "close",
+                },
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            conn.close()
+            self.assertEqual(resp.status, 201, f"合法本地 WAV 上传应成功：{resp.status} {raw}")
+            payload = json.loads(raw)
+            self.assertTrue(payload.get("ok"))
+            self.assertEqual(payload["track"]["title"], "RideTest")
+            self.assertEqual(payload["track"]["artist"], "Tester")
+            self.assertEqual(payload["track"]["scene_id"], "user_local")
+            self.assertTrue((tmp_bgm / payload["track"]["filename"]).is_file())
+
+    def test_bgm_loudness_pre_balance_levels_loud_and_quiet_tracks(self) -> None:
+        import math
+        import struct
+        import wave
+
+        def _write_tone(path: Path, amp: float) -> None:
+            sr = 44100
+            n = sr * 3
+            with wave.open(str(path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                data = bytearray()
+                for i in range(n):
+                    v = int(32767 * amp * math.sin(2.0 * math.pi * 220.0 * (i / sr)))
+                    data.extend(struct.pack("<hh", v, v))
+                wf.writeframes(bytes(data))
+
+        loud_wav = self.sandbox / "loud.wav"
+        quiet_wav = self.sandbox / "quiet.wav"
+        _write_tone(loud_wav, 0.70)
+        _write_tone(quiet_wav, 0.06)
+
+        loud_i, loud_gain = renderer._measure_bgm_slice_lufs(loud_wav, 0.0, 3.0, target_lufs=-14.0)
+        quiet_i, quiet_gain = renderer._measure_bgm_slice_lufs(quiet_wav, 0.0, 3.0, target_lufs=-14.0)
+        self.assertIsNotNone(loud_i)
+        self.assertIsNotNone(quiet_i)
+        assert loud_i is not None and quiet_i is not None
+        self.assertGreater(loud_i, -10.0)
+        self.assertLess(loud_gain, -4.0, "高响度曲目应获得负向预平衡增益")
+        self.assertLess(quiet_i, -20.0)
+        self.assertGreater(quiet_gain, 4.0, "低响度曲目应获得正向预平衡增益")
+
+    def test_hud_scale_and_opacity_adjust_alpha_layer(self) -> None:
+        import numpy as np
+        from pipeline import hud_renderer
+
+        sample, coords, pr, elev = hud_renderer._demo_route_and_sample()
+        img_full = hud_renderer.render_hud_frame_image(
+            sample, coords, pr, 640, 360, hud_style="safa_minimal", elev_series=elev, hud_scale=1.0, hud_opacity=1.0
+        )
+        img_75 = hud_renderer.render_hud_frame_image(
+            sample, coords, pr, 640, 360, hud_style="safa_minimal", elev_series=elev, hud_scale=1.48, hud_opacity=0.75
+        )
+        max_a_full = int(np.array(img_full)[:, :, 3].max())
+        max_a_75 = int(np.array(img_75)[:, :, 3].max())
+        self.assertGreaterEqual(max_a_full, 240)
+        self.assertLessEqual(max_a_75, 196)
+        self.assertGreaterEqual(max_a_75, 175)
+
 
 if __name__ == "__main__":
     unittest.main()

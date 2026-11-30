@@ -118,6 +118,12 @@ export interface ShotlistDoc {
   target_fps?: number;
   actual_total_sec?: number;
   drop_lock_report?: DropLockReport;
+  duration_bounds_report?: {
+    min_duration_sec?: number | null;
+    max_duration_sec?: number | null;
+    actual_total_sec: number;
+    satisfied: boolean;
+  } | null;
   bgm?: {
     track?: string;
     artist?: string;
@@ -128,6 +134,70 @@ export interface ShotlistDoc {
     bgm_start_sec?: number;
   };
   shots: ShotItem[];
+}
+
+export interface ClipCurationItem {
+  clip_id: string;
+  filename: string;
+  duration_sec: number;
+  score: number;
+  curation_tier: 'highlight' | 'candidate' | 'skip_suggested' | string;
+  reasons: string[];
+  telemetry?: { matched?: boolean; avg_speed_kmh?: number | null; max_speed_kmh?: number | null };
+  audio?: { clean_ratio?: number | null; heavy_wind_ratio?: number | null };
+  visual?: {
+    mean_visual_diff?: number | null;
+    contact_sheet_analyzed?: boolean;
+    horizon_skew_deg?: number | null;
+    tilt_jitter_deg?: number | null;
+    dark_frame_ratio?: number | null;
+    overexposed_frame_ratio?: number | null;
+    mean_sharpness?: number | null;
+  };
+}
+
+export interface ClipCurationReport {
+  episode_name: string;
+  analyzed_at?: string;
+  clip_count: number;
+  highlight_count: number;
+  candidate_count: number;
+  skip_suggested_count: number;
+  clips: ClipCurationItem[];
+  per_clip_map?: Record<string, ClipCurationItem>;
+  report_rel_path?: string;
+}
+
+export interface HudSyncAssistClip {
+  clip_id: string;
+  clip_filename: string;
+  creation_time?: string | null;
+  video_t_sec: number;
+  crop_rel_path?: string | null;
+  estimated_offset_sec?: number | null;
+  correlation_score?: number | null;
+  telemetry_at_zero?: Record<string, any> | null;
+  telemetry_at_suggested?: Record<string, any> | null;
+  offset_table?: Array<{
+    offset_sec: number;
+    telemetry_t_sec?: number;
+    speed_kmh?: number | null;
+    distance_km?: number | null;
+    elevation_m?: number | null;
+    hr?: number | null;
+  }>;
+}
+
+export interface HudSyncAssistReport {
+  episode_name: string;
+  generated_at?: string;
+  suggested_offset_sec: number;
+  confidence: 'high' | 'medium' | 'low' | string;
+  method?: string;
+  correlation_score?: number;
+  search_range_sec?: number;
+  clips: HudSyncAssistClip[];
+  report_rel_path?: string;
 }
 
 export interface ExportRecord {
@@ -156,6 +226,15 @@ export interface ExportRecord {
       true_peak_dbfs?: number | null;
     };
     qa_frames?: Array<{ name?: string; label?: string; rel_path: string; time_sec?: number; mean_luma?: number }>;
+    warnings?: string[];
+    visual_anomalies?: Array<{
+      type: string;
+      severity: 'error' | 'warning' | string;
+      frame: string;
+      time_sec: number;
+      message: string;
+      metrics?: Record<string, any>;
+    }>;
   } | null;
 }
 
@@ -191,6 +270,13 @@ export interface EpisodeDetail {
   raw_dir?: string;
   telemetry_file?: string | null;
   use_hud?: boolean;
+  hud_style?: string | null;
+  hud_scale?: number;
+  hud_opacity?: number;
+  route_intro_sec?: number;
+  summary_position?: 'after_intro' | 'outro' | 'none' | string;
+  outro_fade_sec?: number;
+  disable_bgm?: boolean;
   custom_hud_mov?: string | null;
   style_note?: string;
   gates: {
@@ -206,8 +292,11 @@ export interface EpisodeDetail {
     per_clip_map?: Record<string, any>;
     per_clip?: Array<Record<string, any>> | Record<string, any>;
   } & Record<string, any>) | null;
+  clip_curation?: ClipCurationReport | null;
   telemetry_summary?: Record<string, any> | null;
   hud_sync?: Record<string, any> | null;
+  hud_sync_assist?: HudSyncAssistReport | null;
+  last_audio_remux?: Record<string, any> | null;
   voiceover_analysis?: Record<string, any> | null;
   multicam_sync?: Record<string, any> | null;
   subtitles_rel_path?: string | null;

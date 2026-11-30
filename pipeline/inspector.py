@@ -1069,3 +1069,435 @@ def auto_draft_shotlist(
         "active_overwritten": bool(active_written and backup_rel_path),
         "backup_json_rel_path": backup_rel_path,
     }
+
+
+def _find_clip_contact_sheets(cs_dir: Path, clip_id: str) -> list[Path]:
+    if not cs_dir.is_dir():
+        return []
+    found: list[Path] = []
+    for ext in (".jpg", ".jpeg", ".png"):
+        single = cs_dir / f"{clip_id}{ext}"
+        if single.is_file():
+            found.append(single)
+    if not found:
+        for ext in (".jpg", ".jpeg", ".png"):
+            parts = sorted(cs_dir.glob(f"{clip_id}_part*{ext}"), key=lambda p: p.name)
+            if parts:
+                found.extend(parts)
+                break
+    return found
+
+
+def _extract_contact_sheet_tiles(img: Image.Image) -> list[np.ndarray]:
+    """从 VeloCut 4x5 接触表提取各非空缩略帧（去除底部时间码黑框），兼容自定义分辨率接触表。"""
+    arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    h, w, _ = arr.shape
+    tiles: list[np.ndarray] = []
+
+    pad = 8
+    header_h = 40
+    tile_w, tile_h = 320, 180
+    if w >= tile_w + 2 * pad and h >= header_h + tile_h + 2 * pad and (w - pad) % (tile_w + pad) == 0 and (h - header_h - pad) % (tile_h + pad) == 0:
+        cols = (w - pad) // (tile_w + pad)
+        rows = (h - header_h - pad) // (tile_h + pad)
+        for r in range(rows):
+            for c in range(cols):
+                x0 = pad + c * (tile_w + pad)
+                y0 = header_h + pad + r * (tile_h + pad)
+                # 裁掉底部 28px 时间码标签框，避免文字直角干扰 Sobel 方向统计
+                tile = arr[y0 : y0 + tile_h - 28, x0 : x0 + tile_w]
+                # 跳过网格尾部未填充的深色画布背景 (14, 18, 24)
+                bg_diff = np.abs(tile.astype(np.int16) - np.array([14, 18, 24], dtype=np.int16))
+                if float(np.mean(bg_diff)) < 3.0 and float(np.std(tile)) < 2.5:
+                    continue
+                tiles.append(tile[::2, ::2])  # 2x 下采样至 ~160x76 提速
+    else:
+        # 通用接触表或单帧图：按中心有效区域切分 2x2（或整图）
+        margin_x = max(0, int(w * 0.04))
+        margin_y = max(0, int(h * 0.06))
+        cropped = arr[margin_y : max(margin_y + 8, h - margin_y), margin_x : max(margin_x + 8, w - margin_x)]
+        ch, cw, _ = cropped.shape
+        if cw >= 160 and ch >= 90:
+            step_x = max(1, cw // 160)
+            step_y = max(1, ch // 90)
+            tiles.append(cropped[::step_y, ::step_x])
+        elif cw >= 8 and ch >= 8:
+            tiles.append(cropped)
+    return tiles
+
+
+def _analyze_contact_sheet_quality(cs_paths: list[Path]) -> dict[str, Any]:
+    """仅用 numpy + PIL 分析接触表的曝光缺陷（过暗/过曝占比）、Sobel 梯度地平线偏斜与画面锐度。"""
+    default_out: dict[str, Any] = {
+        "analyzed": False,
+        "tile_count": 0,
+        "horizon_skew_deg": None,
+        "tilt_jitter_deg": None,
+        "dark_frame_ratio": None,
+        "overexposed_frame_ratio": None,
+        "mean_sharpness": None,
+    }
+    if not cs_paths:
+        return default_out
+
+    tiles: list[np.ndarray] = []
+    for p in cs_paths[:3]:
+        try:
+            with Image.open(p) as im:
+                tiles.extend(_extract_contact_sheet_tiles(im))
+        except OSError:
+            continue
+
+    if not tiles:
+        return default_out
+
+    dark_cnt = 0
+    over_cnt = 0
+    tile_tilts: list[float] = []
+    sharpness_vals: list[float] = []
+
+    for tile in tiles:
+        rgb = tile.astype(np.float32)
+        gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+        mean_luma = float(np.mean(gray))
+        dark_pix_ratio = float(np.mean(gray < 20.0))
+        bright_pix_ratio = float(np.mean(gray > 245.0))
+
+        if mean_luma < 32.0 or dark_pix_ratio > 0.65:
+            dark_cnt += 1
+        if mean_luma > 228.0 or bright_pix_ratio > 0.45:
+            over_cnt += 1
+
+        if gray.shape[0] < 4 or gray.shape[1] < 4:
+            continue
+
+        # 3x3 Sobel 梯度（零外部依赖，纯 numpy 向量化）
+        gx = (
+            -gray[:-2, :-2]
+            + gray[:-2, 2:]
+            - 2.0 * gray[1:-1, :-2]
+            + 2.0 * gray[1:-1, 2:]
+            - gray[2:, :-2]
+            + gray[2:, 2:]
+        )
+        gy = (
+            -gray[:-2, :-2]
+            - 2.0 * gray[:-2, 1:-1]
+            - gray[:-2, 2:]
+            + gray[2:, :-2]
+            + 2.0 * gray[2:, 1:-1]
+            + gray[2:, 2:]
+        )
+        mag = np.hypot(gx, gy)
+        sharpness_vals.append(float(np.mean(mag)))
+
+        thresh = max(35.0, float(np.percentile(mag, 85)))
+        strong = mag >= thresh
+        if int(np.sum(strong)) >= 12:
+            # 将边缘切线角按 90° 周期折叠至 [-45, +45]°：水平/竖直结构为 0°，持久相机倾斜产生非零有符号偏角
+            angles = np.degrees(np.arctan2(gx[strong], gy[strong]))
+            folded = ((angles + 45.0) % 90.0) - 45.0
+            weights = mag[strong]
+            w_sum = float(np.sum(weights))
+            if w_sum > 1e-6:
+                tile_tilts.append(float(np.sum(folded * weights) / w_sum))
+
+    n_tiles = len(tiles)
+    horizon_skew = round(abs(float(np.median(tile_tilts))), 2) if tile_tilts else 0.0
+    tilt_jitter = round(float(np.std(tile_tilts)), 2) if len(tile_tilts) >= 2 else 0.0
+    mean_sharpness = round(float(np.mean(sharpness_vals)), 2) if sharpness_vals else 0.0
+
+    return {
+        "analyzed": True,
+        "tile_count": n_tiles,
+        "horizon_skew_deg": horizon_skew,
+        "tilt_jitter_deg": tilt_jitter,
+        "dark_frame_ratio": round(dark_cnt / float(n_tiles), 3),
+        "overexposed_frame_ratio": round(over_cnt / float(n_tiles), 3),
+        "mean_sharpness": mean_sharpness,
+    }
+
+
+def build_clip_curation_scores(
+    episode_name: str,
+    progress_cb: Callable[[str, float], None] | None = None,
+) -> dict[str, Any]:
+    """综合遥测速度、音频纯净度、接触表地平线/曝光稳定性与片段时长，为期次全部素材生成精选评分与推荐分层。"""
+    from pipeline.telemetry import _parse_iso_epoch
+
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    analysis_dir = ep_dir / "01_analysis"
+    media_inv = load_json(analysis_dir / "media_inventory.json", default=None)
+    if not isinstance(media_inv, dict) or not media_inv.get("clips"):
+        raise FileNotFoundError("尚未生成 media_inventory.json，请先运行 inspect_episode_media")
+
+    activity = load_json(analysis_dir / "activity_metrics.json", default={}) or {}
+    activity_clips = activity.get("clips", {}) if isinstance(activity, dict) else {}
+    activity_by_name = {
+        str(v.get("filename", "")): v
+        for v in activity_clips.values()
+        if isinstance(v, dict) and v.get("filename")
+    }
+
+    tel_cache = load_json(analysis_dir / "telemetry_points.json", default=None)
+    tel_points = tel_cache.get("points", []) if isinstance(tel_cache, dict) else []
+    sync_info = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+    tel_offset_sec = (
+        float(sync_info.get("offset_sec", 0.0) or 0.0)
+        if isinstance(sync_info, dict) and sync_info.get("offset_sec") is not None
+        else 0.0
+    )
+
+    state = get_episode_state(episode_name)
+    raw_dir_val = state.get("raw_dir") or (media_inv.get("episode_config") or {}).get("raw_dir")
+    raw_dirs = [Path(raw_dir_val)] if raw_dir_val else None
+
+    # 预处理遥测时间轴（epoch_sec, speed_kmh）用于快速区间匹配
+    tel_epochs: np.ndarray | None = None
+    tel_speeds: np.ndarray | None = None
+    tel_p75_speed: float | None = None
+    if tel_points:
+        base_epoch = tel_points[0].get("epoch_sec")
+        ep_list: list[float] = []
+        sp_list: list[float] = []
+        for p in tel_points:
+            spd = p.get("speed_kmh")
+            if spd is None:
+                continue
+            p_ep = p.get("epoch_sec")
+            if p_ep is None and base_epoch is not None and p.get("t_rel_sec") is not None:
+                p_ep = float(base_epoch) + float(p["t_rel_sec"])
+            if p_ep is not None:
+                ep_list.append(float(p_ep))
+                sp_list.append(float(spd))
+        if ep_list:
+            tel_epochs = np.array(ep_list, dtype=np.float64)
+            tel_speeds = np.array(sp_list, dtype=np.float64)
+            moving_sp = tel_speeds[tel_speeds >= 5.0]
+            if len(moving_sp) >= 4:
+                tel_p75_speed = float(np.percentile(moving_sp, 75))
+
+    clips_raw: list[dict[str, Any]] = media_inv["clips"]
+
+    # 第一遍：先计算每段素材的遥测匹配速度，便于确定本场 Top 25% 高速阈值
+    clip_tel_stats: dict[str, tuple[float | None, float | None]] = {}
+    matched_avg_speeds: list[float] = []
+    for clip in clips_raw:
+        cid = str(clip.get("id") or Path(str(clip.get("filename", ""))).stem)
+        dur = float(clip.get("duration_sec") or 0.0)
+        avg_spd: float | None = None
+        max_spd: float | None = None
+        if tel_epochs is not None and tel_speeds is not None:
+            c_epoch = _parse_iso_epoch(clip.get("creation_time"))
+            if c_epoch is not None:
+                lo_ep = c_epoch + tel_offset_sec - 1.0
+                hi_ep = c_epoch + tel_offset_sec + max(1.0, dur) + 1.0
+                mask = (tel_epochs >= lo_ep) & (tel_epochs <= hi_ep)
+                if np.any(mask):
+                    seg_sp = tel_speeds[mask]
+                    avg_spd = round(float(np.mean(seg_sp)), 1)
+                    max_spd = round(float(np.max(seg_sp)), 1)
+                    matched_avg_speeds.append(avg_spd)
+        clip_tel_stats[cid] = (avg_spd, max_spd)
+
+    top25_speed_threshold: float | None = None
+    if len(matched_avg_speeds) >= 3:
+        top25_speed_threshold = float(np.percentile(matched_avg_speeds, 75))
+    elif tel_p75_speed is not None:
+        top25_speed_threshold = tel_p75_speed
+
+    cs_dir = analysis_dir / "contact_sheets"
+    scored_clips: list[dict[str, Any]] = []
+    total_n = len(clips_raw)
+
+    for idx, clip in enumerate(clips_raw, start=1):
+        cid = str(clip.get("id") or Path(str(clip.get("filename", ""))).stem)
+        fname = str(clip.get("filename", ""))
+        dur = float(clip.get("duration_sec") or 0.0)
+        emit_progress(progress_cb, idx / max(1, total_n + 1), f"素材精选评分 {idx}/{total_n}: {cid}")
+
+        score = 52.0
+        reasons: list[str] = []
+
+        # 1. 遥测速度匹配评分
+        avg_spd, max_spd = clip_tel_stats.get(cid, (None, None))
+        if avg_spd is not None and max_spd is not None:
+            if avg_spd < 8.0:
+                score -= 22.0
+                reasons.append(f"低速/停靠段（均速 {avg_spd:.1f} km/h）")
+            elif (
+                avg_spd >= 28.0
+                or max_spd >= 28.0
+                or (top25_speed_threshold is not None and avg_spd >= max(20.0, top25_speed_threshold))
+            ):
+                score += 20.0
+                reasons.append(f"高速破风高光（均速 {avg_spd:.1f} / 极速 {max_spd:.1f} km/h）")
+            elif avg_spd >= 16.0:
+                score += 6.0
+                reasons.append(f"稳定巡航速度（均速 {avg_spd:.1f} km/h）")
+
+        # 2. 音频纯净度与画面动态（activity_metrics.json）
+        act_info = activity_clips.get(cid) or activity_by_name.get(fname) or {}
+        aud_info = act_info.get("audio") or {}
+        aud_sum = aud_info.get("summary") or {}
+        win_cnt = int(aud_sum.get("window_count") or 0)
+        clean_win = int(aud_sum.get("clean_audio_windows") or 0)
+        heavy_win = int(aud_sum.get("heavy_wind_windows") or 0)
+        if win_cnt <= 0 and isinstance(aud_info.get("windows"), list) and aud_info["windows"]:
+            wins = aud_info["windows"]
+            win_cnt = len(wins)
+            clean_win = sum(1 for w in wins if w.get("audio_class") == "clean")
+            heavy_win = sum(1 for w in wins if w.get("audio_class") == "heavy_wind_noise")
+
+        clean_ratio: float | None = round(clean_win / float(win_cnt), 3) if win_cnt > 0 else None
+        heavy_wind_ratio: float | None = round(heavy_win / float(win_cnt), 3) if win_cnt > 0 else None
+
+        if clean_ratio is not None:
+            if clean_ratio >= 0.6:
+                score += 10.0
+                reasons.append(f"原声通透少风噪（纯净率 {int(round(clean_ratio * 100))}%）")
+            elif clean_ratio >= 0.25:
+                score += 4.0
+            elif heavy_wind_ratio is not None and heavy_wind_ratio >= 0.75 and clean_ratio == 0.0:
+                score -= 6.0
+                reasons.append("强风噪偏重（建议高通压风噪或 BGM 主导）")
+
+        vis_info = act_info.get("visual_motion") or {}
+        vis_sum = vis_info.get("summary") or {}
+        mean_vdiff_raw = vis_sum.get("mean_visual_diff")
+        if mean_vdiff_raw is None and isinstance(vis_info.get("intervals"), list) and vis_info["intervals"]:
+            vals = [float(iv.get("motion_score", iv.get("visual_diff", 0.0))) for iv in vis_info["intervals"]]
+            mean_vdiff_raw = float(np.mean(vals)) if vals else None
+        mean_vdiff: float | None = round(float(mean_vdiff_raw), 2) if mean_vdiff_raw is not None else None
+
+        if mean_vdiff is not None:
+            if mean_vdiff < 10.0:
+                score -= 15.0
+                reasons.append(f"画面静止/低动态（帧差 {mean_vdiff:.1f}）")
+            elif mean_vdiff >= 28.0:
+                score += 12.0
+                reasons.append(f"画面高速动感（帧差 {mean_vdiff:.1f}）")
+            elif mean_vdiff >= 16.0:
+                score += 5.0
+
+        low_motion_list = vis_sum.get("low_motion_intervals_lt12") or []
+        if dur > 0 and len(low_motion_list) / max(1.0, dur) >= 0.5:
+            score -= 10.0
+            reasons.append("停顿/低动感占比过高")
+
+        # 3. 接触表视觉倾斜/地平线稳定性与暗场/过曝缺陷分析
+        cs_paths = _find_clip_contact_sheets(cs_dir, cid)
+        cs_metrics = _analyze_contact_sheet_quality(cs_paths)
+        if cs_metrics["analyzed"]:
+            dark_r = float(cs_metrics["dark_frame_ratio"] or 0.0)
+            over_r = float(cs_metrics["overexposed_frame_ratio"] or 0.0)
+            bad_exp_r = min(1.0, dark_r + over_r)
+            skew_deg = float(cs_metrics["horizon_skew_deg"] or 0.0)
+            jitter_deg = float(cs_metrics["tilt_jitter_deg"] or 0.0)
+            sharp = float(cs_metrics["mean_sharpness"] or 0.0)
+
+            has_visual_defect = False
+            if bad_exp_r >= 0.45:
+                score -= 22.0
+                has_visual_defect = True
+                reasons.append(f"暗场/过曝帧占比高（{int(round(bad_exp_r * 100))}%）")
+            elif bad_exp_r >= 0.25:
+                score -= 10.0
+                has_visual_defect = True
+                reasons.append(f"局部曝光异常（{int(round(bad_exp_r * 100))}%）")
+
+            if skew_deg >= 14.0:
+                score -= 16.0
+                has_visual_defect = True
+                reasons.append(f"地平线明显倾斜（约 {skew_deg:.1f}°）")
+            elif skew_deg >= 9.0:
+                score -= 7.0
+                has_visual_defect = True
+                reasons.append(f"画面轻微倾斜（约 {skew_deg:.1f}°）")
+
+            if jitter_deg >= 10.0:
+                score -= 10.0
+                has_visual_defect = True
+                reasons.append(f"机位滚转晃动偏大（抖动 {jitter_deg:.1f}°）")
+
+            if sharp < 6.0:
+                score -= 18.0
+                has_visual_defect = True
+                reasons.append("画面模糊或疑似镜头遮挡")
+
+            if not has_visual_defect and bad_exp_r < 0.1 and skew_deg < 7.0 and sharp >= 12.0:
+                score += 8.0
+                reasons.append("构图平稳曝光通透")
+
+        # 4. 时长充足度与特殊画幅告警
+        if dur < 3.5:
+            score -= 22.0
+            reasons.append(f"过短片段（{dur:.1f}s < 3.5s）")
+        elif dur >= 8.0:
+            score += 4.0
+
+        if clip.get("is_360_insv"):
+            score -= 35.0
+            reasons.append("全景 .insv 素材需先重取景")
+        if clip.get("freeframe_suspected"):
+            score -= 15.0
+            reasons.append("疑似 FreeFrame 非标准画幅")
+
+        final_score = int(round(max(0.0, min(100.0, score))))
+        if final_score >= 70:
+            tier = "highlight"
+        elif final_score >= 45:
+            tier = "candidate"
+        else:
+            tier = "skip_suggested"
+
+        if not reasons:
+            reasons.append("常规可用骑行素材")
+
+        scored_clips.append(
+            {
+                "clip_id": cid,
+                "filename": fname,
+                "duration_sec": round(dur, 2),
+                "score": final_score,
+                "curation_tier": tier,
+                "reasons": reasons,
+                "telemetry": {
+                    "matched": avg_spd is not None,
+                    "avg_speed_kmh": avg_spd,
+                    "max_speed_kmh": max_spd,
+                },
+                "audio": {
+                    "clean_ratio": clean_ratio,
+                    "heavy_wind_ratio": heavy_wind_ratio,
+                },
+                "visual": {
+                    "mean_visual_diff": mean_vdiff,
+                    "contact_sheet_analyzed": cs_metrics["analyzed"],
+                    "horizon_skew_deg": cs_metrics["horizon_skew_deg"],
+                    "tilt_jitter_deg": cs_metrics["tilt_jitter_deg"],
+                    "dark_frame_ratio": cs_metrics["dark_frame_ratio"],
+                    "overexposed_frame_ratio": cs_metrics["overexposed_frame_ratio"],
+                    "mean_sharpness": cs_metrics["mean_sharpness"],
+                },
+            }
+        )
+
+    curation_path = analysis_dir / "clip_curation.json"
+    result: dict[str, Any] = {
+        "episode_name": episode_name,
+        "analyzed_at": now_iso(),
+        "clip_count": len(scored_clips),
+        "highlight_count": sum(1 for c in scored_clips if c["curation_tier"] == "highlight"),
+        "candidate_count": sum(1 for c in scored_clips if c["curation_tier"] == "candidate"),
+        "skip_suggested_count": sum(1 for c in scored_clips if c["curation_tier"] == "skip_suggested"),
+        "clips": scored_clips,
+        "per_clip_map": {c["clip_id"]: c for c in scored_clips},
+        "report_rel_path": safe_rel_path(curation_path),
+    }
+    save_json(curation_path, result, raw_dirs=raw_dirs)
+    emit_progress(progress_cb, 100, "素材精选与缺陷评分完成")
+    return result

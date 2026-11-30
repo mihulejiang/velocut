@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { Crosshair, Filter, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
 import type { EpisodeDetail, HudThemeMeta } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
@@ -8,7 +8,11 @@ export function MediaTelemetryPanel({
   episode,
   hudThemes,
   hudStyle,
+  hudScale,
+  hudOpacity,
   onHudStyleChange,
+  onHudScaleChange,
+  onHudOpacityChange,
   onRefresh,
   onRunAgent,
   onOpenLightbox,
@@ -17,12 +21,18 @@ export function MediaTelemetryPanel({
   episode: EpisodeDetail;
   hudThemes: HudThemeMeta[];
   hudStyle: string;
+  hudScale: number;
+  hudOpacity: number;
   onHudStyleChange: (style: string) => void;
+  onHudScaleChange: (scale: number) => void;
+  onHudOpacityChange: (opacity: number) => void;
   onRefresh: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
+  const hudScaleId = useId();
+  const hudOpacityId = useId();
   const [telePath, setTelePath] = useState('');
   const [customHudMov, setCustomHudMov] = useState('');
   const [offsetSec, setOffsetSec] = useState('0.0');
@@ -71,6 +81,9 @@ export function MediaTelemetryPanel({
   const teleSummary = episode.telemetry_summary?.summary || episode.telemetry_summary;
   const perClipMap = episode.activity_summary?.per_clip_map;
   const perClipRaw = episode.activity_summary?.per_clip;
+  const curation = episode.clip_curation;
+  const curationMap = curation?.per_clip_map;
+  const syncAssist = episode.hud_sync_assist;
 
   const handleToggleHud = async (next: boolean) => {
     setHudSettingBusy(true);
@@ -159,12 +172,51 @@ export function MediaTelemetryPanel({
         )}
       </div>
 
-      {/* Raw Clips Compact List */}
+      {/* Raw Clips Compact List + Intelligent Curation Scores (P1-5) */}
       <div>
-        <div className="mb-2 flex items-center justify-between text-xs">
-          <span className="font-semibold">原片技术规格与风噪</span>
-          <span className="tabular-nums text-[var(--text-muted)]">{clips.length} 段</span>
+        <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-semibold">原片技术规格与智能粗筛</span>
+            <span className="tabular-nums text-[var(--text-muted)]">{clips.length} 段</span>
+          </div>
+          <button
+            type="button"
+            disabled={busy || clips.length === 0}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await api.buildClipCuration(episode.name);
+                const c = r.clip_curation;
+                onToast(
+                  `智能粗筛完成：高光 ${c.highlight_count} · 候选 ${c.candidate_count} · 建议略过 ${c.skip_suggested_count}`,
+                  'ok'
+                );
+                await onRefresh();
+              } catch (e: any) {
+                onToast(e.message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-sky-400/35 bg-sky-500/12 px-2 py-0.5 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/20 disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <Filter className="size-2.5" />
+            智能粗筛打分
+          </button>
         </div>
+        {curation && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums">
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+              高光 {curation.highlight_count}
+            </span>
+            <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+              候选 {curation.candidate_count}
+            </span>
+            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300">
+              建议略过 {curation.skip_suggested_count}
+            </span>
+          </div>
+        )}
         <div className="space-y-1.5">
           {clips.map((c: any) => {
             const act =
@@ -172,35 +224,68 @@ export function MediaTelemetryPanel({
               (Array.isArray(perClipRaw)
                 ? perClipRaw.find((x: any) => String(x.clip_id) === String(c.id))
                 : perClipRaw?.[c.id]);
+            const cur =
+              curationMap?.[c.id] ??
+              curation?.clips?.find((x) => String(x.clip_id) === String(c.id) || x.filename === c.filename);
             const cleanRatio: number | undefined =
               act?.clean_ratio ??
               act?.clean_windows_ratio ??
               (act?.window_count ? act.clean_audio_windows / act.window_count : undefined);
+            const tierLabel =
+              cur?.curation_tier === 'highlight'
+                ? '高光'
+                : cur?.curation_tier === 'skip_suggested'
+                ? '略过'
+                : '候选';
             return (
               <div
                 key={c.filename}
-                className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px]"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px] space-y-1"
               >
-                <div className="min-w-0">
-                  <div className="font-mono font-medium text-[var(--text-primary)] truncate">{c.filename}</div>
-                  <div className="tabular-nums text-[10px] text-[var(--text-muted)]">
-                    {c.width}×{c.height} · {String(c.r_frame_rate || '24').split('/')[0]}fps ·{' '}
-                    {Number(c.duration_sec || 0).toFixed(1)}s
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono font-medium text-[var(--text-primary)] truncate">{c.filename}</div>
+                    <div className="tabular-nums text-[10px] text-[var(--text-muted)]">
+                      {c.width}×{c.height} · {String(c.r_frame_rate || '24').split('/')[0]}fps ·{' '}
+                      {Number(c.duration_sec || 0).toFixed(1)}s
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {cur && (
+                      <span
+                        title={cur.reasons?.join('；')}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-nums',
+                          cur.curation_tier === 'highlight'
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : cur.curation_tier === 'skip_suggested'
+                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                            : 'border-sky-500/35 bg-sky-500/10 text-sky-300'
+                        )}
+                      >
+                        {tierLabel} {cur.score}
+                      </span>
+                    )}
+                    <span
+                      title={cleanRatio !== undefined ? `原声干净窗口占比 ${Math.round(cleanRatio * 100)}%` : undefined}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-[10px]',
+                        cleanRatio === undefined
+                          ? 'border-zinc-500/30 bg-zinc-500/10 text-zinc-400'
+                          : cleanRatio > 0.5
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                          : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                      )}
+                    >
+                      {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
+                    </span>
                   </div>
                 </div>
-                <span
-                  title={cleanRatio !== undefined ? `原声干净窗口占比 ${Math.round(cleanRatio * 100)}%` : undefined}
-                  className={cn(
-                    'rounded-full border px-2 py-0.5 text-[10px] shrink-0',
-                    cleanRatio === undefined
-                      ? 'border-zinc-500/30 bg-zinc-500/10 text-zinc-400'
-                      : cleanRatio > 0.5
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                      : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                  )}
-                >
-                  {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
-                </span>
+                {cur?.reasons && cur.reasons.length > 0 && (
+                  <div className="text-[10px] text-[var(--text-muted)] truncate" title={cur.reasons.join(' · ')}>
+                    {cur.reasons.slice(0, 2).join(' · ')}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -315,6 +400,140 @@ export function MediaTelemetryPanel({
         )}
 
         <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+          {/* P0-3 Handlebar Bike-Computer Crop & Auto Offset Assist */}
+          <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/[0.05] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-200">
+                <Crosshair className="size-3 text-cyan-400" />
+                车把码表放大校时 & 自动预估偏移
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await api.autoEstimateHudSync(episode.name);
+                    const est = r.hud_sync_assist;
+                    setPreviewTs(Date.now());
+                    onToast(
+                      `码表辅助校时完成：预估 ${est.suggested_offset_sec >= 0 ? '+' : ''}${est.suggested_offset_sec}s（${est.confidence} 置信）`,
+                      'ok'
+                    );
+                    await onRefresh();
+                  } catch (e: any) {
+                    onToast(e.message, 'err');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-md bg-cyan-500/85 hover:bg-cyan-500 px-2 py-0.5 text-[10.5px] font-semibold text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+              >
+                抽取码表特写并预估
+              </button>
+            </div>
+            {syncAssist ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="text-[var(--text-secondary)] tabular-nums">
+                    建议偏移{' '}
+                    <strong className="text-cyan-300">
+                      {syncAssist.suggested_offset_sec >= 0 ? '+' : ''}
+                      {syncAssist.suggested_offset_sec}s
+                    </strong>{' '}
+                    · 置信度{' '}
+                    <span
+                      className={cn(
+                        'font-semibold',
+                        syncAssist.confidence === 'high'
+                          ? 'text-emerald-300'
+                          : syncAssist.confidence === 'medium'
+                          ? 'text-amber-300'
+                          : 'text-zinc-400'
+                      )}
+                    >
+                      {syncAssist.confidence === 'high' ? '高' : syncAssist.confidence === 'medium' ? '中' : '低(请看码表)'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOffsetSec(String(syncAssist.suggested_offset_sec));
+                      onToast(`已将预估偏移 ${syncAssist.suggested_offset_sec}s 填入校验框`, 'info');
+                    }}
+                    className="rounded border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/25 cursor-pointer shrink-0"
+                  >
+                    填入 offset
+                  </button>
+                </div>
+                {syncAssist.clips?.some((c) => c.crop_rel_path) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {syncAssist.clips
+                      .filter((c) => c.crop_rel_path)
+                      .map((c, idx, arr) => (
+                        <button
+                          key={c.clip_id}
+                          type="button"
+                          onClick={() =>
+                            onOpenLightbox(
+                              arr.map((x) => ({
+                                url: `${mediaUrl(x.crop_rel_path!)}?t=${previewTs}`,
+                                title: `${x.clip_filename} @ ${x.video_t_sec}s`,
+                                caption: `预估偏移 ${syncAssist.suggested_offset_sec}s · FIT 速度 ${
+                                  x.telemetry_at_suggested?.speed_kmh ?? '-'
+                                } km/h`,
+                              })),
+                              idx
+                            )
+                          }
+                          className="group relative overflow-hidden rounded-lg border border-white/10 bg-black text-start cursor-pointer"
+                        >
+                          <img
+                            src={`${mediaUrl(c.crop_rel_path!)}?t=${previewTs}`}
+                            alt={`${c.clip_filename} 码表特写`}
+                            width={180}
+                            height={180}
+                            className="w-full aspect-square object-cover group-hover:scale-105 transition duration-200"
+                          />
+                          <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-[9.5px] font-mono text-[var(--text-secondary)] truncate">
+                            {c.clip_id} · {c.video_t_sec}s · {c.telemetry_at_suggested?.speed_kmh ?? '-'}km/h
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                )}
+                {syncAssist.clips?.[0]?.offset_table && syncAssist.clips[0].offset_table.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      首镜 ({syncAssist.clips[0].clip_id} @ {syncAssist.clips[0].video_t_sec}s) 候选偏移 .fit 速度对照（点选填入）：
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {syncAssist.clips[0].offset_table.map((row) => (
+                        <button
+                          key={row.offset_sec}
+                          type="button"
+                          onClick={() => setOffsetSec(String(row.offset_sec))}
+                          className={cn(
+                            'rounded border px-1.5 py-0.5 tabular-nums text-[9.5px] cursor-pointer transition',
+                            Number(offsetSec) === row.offset_sec
+                              ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold'
+                              : 'border-[var(--border-subtle)] bg-[var(--surface-0)] text-[var(--text-secondary)] hover:border-cyan-400/50'
+                          )}
+                        >
+                          {row.offset_sec >= 0 ? `+${row.offset_sec}` : row.offset_sec}s: {row.speed_kmh ?? '-'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-[10px] text-[var(--text-muted)]">
+                自动抽取视频底部车把码表特写并结合运动曲线预估 .fit 时间差，辅助完成下方双事件点红线校验。
+              </div>
+            )}
+          </div>
+
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[var(--text-secondary)]">红线：至少 2 个视觉物理事件点核验 offset</span>
             <label className="inline-flex items-center gap-1.5">
@@ -412,11 +631,13 @@ export function MediaTelemetryPanel({
                     telemetry_file: telePath || undefined,
                     sample_t_sec: 16,
                     hud_style: hudStyle,
+                    hud_scale: hudScale,
+                    hud_opacity: hudOpacity,
                   });
                   setHudPreviewRel(r.preview.rel_path);
                   setPreviewTs(Date.now());
                   const label = hudThemes.find((t) => t.id === hudStyle)?.name || hudStyle;
-                  onToast(`已渲染「${label}」实景预览`, 'ok');
+                  onToast(`已渲染「${label}」实景预览（${hudScale.toFixed(2)}× · ${Math.round(hudOpacity * 100)}%）`, 'ok');
                 } catch (e: any) {
                   onToast(e.message, 'err');
                 } finally {
@@ -429,6 +650,94 @@ export function MediaTelemetryPanel({
             </button>
           </div>
 
+          {/* HUD Scale & Opacity Sliders (modern-web-guidance: slider) */}
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[var(--text-primary)]">HUD 尺寸与透明度微调</span>
+              <button
+                type="button"
+                disabled={hudSettingBusy}
+                onClick={async () => {
+                  setHudSettingBusy(true);
+                  try {
+                    await api.updateEpisodeSettings(episode.name, {
+                      hud_style: hudStyle,
+                      hud_scale: hudScale,
+                      hud_opacity: hudOpacity,
+                    });
+                    onToast(`已保存 HUD 参数：${hudStyle} · ${hudScale.toFixed(2)}× · ${Math.round(hudOpacity * 100)}%`, 'ok');
+                    await onRefresh();
+                  } catch (e: any) {
+                    onToast(e.message, 'err');
+                  } finally {
+                    setHudSettingBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="size-2.5" />
+                保存参数
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <label htmlFor={hudScaleId} className="text-[var(--text-secondary)]">
+                    字号与轨迹缩放
+                  </label>
+                  <span className="tabular-nums font-semibold text-orange-300">{hudScale.toFixed(2)}×</span>
+                </div>
+                <input
+                  id={hudScaleId}
+                  name="hud_scale"
+                  type="range"
+                  min={0.8}
+                  max={1.6}
+                  step={0.02}
+                  value={hudScale}
+                  aria-valuetext={`${hudScale.toFixed(2)} 倍缩放`}
+                  onChange={(e) => onHudScaleChange(Number(e.target.value))}
+                  style={
+                    {
+                      '--attr-min': 0.8,
+                      '--attr-max': 1.6,
+                      '--control-value': hudScale,
+                    } as React.CSSProperties
+                  }
+                  className="studio-slider"
+                />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <label htmlFor={hudOpacityId} className="text-[var(--text-secondary)]">
+                    不透明度
+                  </label>
+                  <span className="tabular-nums font-semibold text-sky-300">{Math.round(hudOpacity * 100)}%</span>
+                </div>
+                <input
+                  id={hudOpacityId}
+                  name="hud_opacity"
+                  type="range"
+                  min={0.3}
+                  max={1.0}
+                  step={0.05}
+                  value={hudOpacity}
+                  aria-valuetext={`${Math.round(hudOpacity * 100)}% 不透明度`}
+                  onChange={(e) => onHudOpacityChange(Number(e.target.value))}
+                  style={
+                    {
+                      '--attr-min': 0.3,
+                      '--attr-max': 1.0,
+                      '--control-value': hudOpacity,
+                      '--slider-fill-color': 'var(--accent-cyan)',
+                    } as React.CSSProperties
+                  }
+                  className="studio-slider"
+                />
+              </div>
+            </div>
+          </div>
+
           {/* 5-Theme HUD Comparison Gallery Trigger & Visual Grid */}
           <button
             type="button"
@@ -439,6 +748,8 @@ export function MediaTelemetryPanel({
                 const r = await api.previewHudGallery(episode.name, {
                   telemetry_file: telePath || undefined,
                   sample_t_sec: 16,
+                  hud_scale: hudScale,
+                  hud_opacity: hudOpacity,
                 });
                 setHudGallery(r.gallery.items || []);
                 setPreviewTs(Date.now());

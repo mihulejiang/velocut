@@ -547,15 +547,16 @@ def _render_theme_safa_minimal(
         cursor_x += col_step
 
     if fields.get("route_map", True) and len(projected_route) >= 2:
+        map_size = min(map_size, max(72, int(round(min(width, height) * 0.34))))
         if map_size != base_ms:
             scale_r = map_size / float(max(1, base_ms))
             map_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
         else:
             map_pts = projected_route
         map_img = _render_route_map_layer(map_pts, progress_ratio, map_size, track_color, done_color, accent)
-        mx = width - margin_x - map_size
-        my = height - margin_bottom - map_size + int(round(height * 0.008 * scale))
-        canvas.alpha_composite(map_img, dest=(mx, max(0, my)))
+        mx = max(0, min(width - map_size, width - margin_x - map_size))
+        my = max(0, min(height - map_size, height - margin_bottom - map_size + int(round(height * 0.008 * scale))))
+        canvas.alpha_composite(map_img, dest=(mx, my))
 
     return canvas
 
@@ -575,15 +576,27 @@ def _render_theme_velon_peloton(
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
 
+    layout = hud_config.get("layout") or {}
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    eff_scale = max(0.70, min(1.45, scale))
+    ref_h = min(height, int(round(width * 0.72)))
+
     margin_x = int(round(width * 0.032))
     margin_b = int(round(height * 0.038))
-    bar_h = max(78, int(round(height * 0.128)))
-    bar_w = width - 2 * margin_x
-    bx0 = margin_x
-    by0 = height - margin_b - bar_h
-    bx1 = bx0 + bar_w
-    by1 = by0 + bar_h
-    rad = max(10, bar_h // 9)
+    bar_h = max(52, int(round(ref_h * 0.128 * eff_scale)))
+    bar_h = min(bar_h, max(52, int(round(height * 0.24))))
+    max_bar_w = max(240, width - 2 * margin_x)
+    if eff_scale < 1.0:
+        bar_w = max(240, int(round(max_bar_w * (0.82 + 0.18 * eff_scale))))
+    else:
+        bar_w = max_bar_w
+    bx0 = max(margin_x, (width - bar_w) // 2)
+    by0 = max(0, height - margin_b - bar_h)
+    bx1 = min(width, bx0 + bar_w)
+    by1 = min(height, by0 + bar_h)
+    bar_w = max(1, bx1 - bx0)
+    bar_h = max(1, by1 - by0)
+    rad = min(bar_h // 2, max(7, bar_h // 9))
 
     spd = float(sample.get("speed_kmh") or 0.0)
     grd = float(sample.get("grade_pct") or 0.0)
@@ -604,19 +617,19 @@ def _render_theme_velon_peloton(
         radius=rad,
         fill=(9, 13, 22, 206),
         outline=(255, 255, 255, 36),
-        width=max(1, height // 720),
+        width=max(1, int(round((ref_h / 720.0) * max(1.0, eff_scale)))),
     )
     # 顶部高光细线
     draw.line([(bx0 + rad, by0 + 1), (bx1 - rad, by0 + 1)], fill=(255, 255, 255, 62), width=1)
     # 左侧车队/区间强调色条
-    stripe_w = max(5, width // 220)
+    stripe_w = max(4, int(round((width / 220.0) * eff_scale)))
     draw.rounded_rectangle([(bx0, by0), (bx0 + stripe_w + 4, by1)], radius=rad, fill=accent)
     draw.rectangle([(bx0 + stripe_w, by0 + 1), (bx0 + stripe_w + 6, by1 - 1)], fill=(9, 13, 22, 215))
 
-    f_big = _resolve_font("primary", max(32, int(round(bar_h * 0.56))), hud_config, ttc_index=2)
-    f_val = _resolve_font("primary", max(20, int(round(bar_h * 0.34))), hud_config, ttc_index=2)
-    f_lbl = _resolve_font("label", max(10, int(round(bar_h * 0.145))), hud_config, ttc_index=1)
-    f_tag = _resolve_font("mono", max(10, int(round(bar_h * 0.14))), hud_config, ttc_index=0)
+    f_big = _resolve_font("primary", max(22, int(round(bar_h * 0.56))), hud_config, ttc_index=2)
+    f_val = _resolve_font("primary", max(14, int(round(bar_h * 0.34))), hud_config, ttc_index=2)
+    f_lbl = _resolve_font("label", max(9, int(round(bar_h * 0.145))), hud_config, ttc_index=1)
+    f_tag = _resolve_font("mono", max(9, int(round(bar_h * 0.14))), hud_config, ttc_index=0)
 
     cx = bx0 + stripe_w + int(round(bar_w * 0.02))
     # 1. SPEED 区块
@@ -627,12 +640,13 @@ def _render_theme_velon_peloton(
     draw.text((cx, sy - sb[1]), spd_str, font=f_big, fill=(255, 255, 255, 252))
     draw.text((cx, sy + sh_txt + int(round(bar_h * 0.08))), "KM/H · LIVE", font=f_lbl, fill=(168, 180, 198, 210))
     # 底部细速度条
-    vbar_w = max(72, int(round(bar_w * 0.105)))
+    vbar_w = max(56, int(round(bar_w * 0.105 * min(1.25, eff_scale))))
+    vbar_h = max(3, int(round(4 * eff_scale)))
     vbar_y = by1 - int(round(bar_h * 0.11))
-    draw.rounded_rectangle([(cx, vbar_y), (cx + vbar_w, vbar_y + 4)], radius=2, fill=(42, 50, 66, 220))
+    draw.rounded_rectangle([(cx, vbar_y), (cx + vbar_w, vbar_y + vbar_h)], radius=max(1, vbar_h // 2), fill=(42, 50, 66, 220))
     draw.rounded_rectangle(
-        [(cx, vbar_y), (cx + max(8, int(round(vbar_w * min(1.0, spd / 65.0)))), vbar_y + 4)],
-        radius=2,
+        [(cx, vbar_y), (cx + max(8, int(round(vbar_w * min(1.0, spd / 65.0)))), vbar_y + vbar_h)],
+        radius=max(1, vbar_h // 2),
         fill=grd_col,
     )
     cx += max(sb[2] - sb[0], vbar_w) + int(round(bar_w * 0.026))
@@ -640,11 +654,16 @@ def _render_theme_velon_peloton(
     def _draw_div(x_pos: int) -> None:
         draw.line([(x_pos, by0 + int(bar_h * 0.18)), (x_pos, by1 - int(bar_h * 0.18))], fill=(255, 255, 255, 34), width=1)
 
-    # 右侧预留：路线小地图 + 彩色海拔剖面图
-    map_sz = int(round(bar_h * 0.84)) if len(projected_route) >= 2 else 0
-    elev_w = int(round(bar_w * 0.23)) if (elev_series and len(elev_series) >= 2) else 0
+    # 右侧预留：路线小地图 + 彩色海拔剖面图（避免放大时挤占数据格）
     right_pad = int(round(bar_w * 0.018))
-    right_zone_x = bx1 - right_pad - map_sz - (int(round(bar_w * 0.016)) if map_sz else 0) - elev_w
+    map_gap = int(round(bar_w * 0.016))
+    map_sz = min(int(round(bar_h * 0.84)), max(36, int(round(bar_w * 0.16)))) if len(projected_route) >= 2 else 0
+    raw_elev_w = int(round(bar_w * 0.23)) if (elev_series and len(elev_series) >= 2) else 0
+    rem_for_right = max(0, bx1 - right_pad - (map_sz + map_gap if map_sz else 0) - cx - int(round(bar_w * 0.18)))
+    elev_w = min(raw_elev_w, rem_for_right) if raw_elev_w > 0 else 0
+    if elev_w < 72:
+        elev_w = 0
+    right_zone_x = bx1 - right_pad - map_sz - (map_gap if (map_sz and elev_w) else 0) - elev_w
 
     # 2. 播报数据格：GRADE / POWER(+W/kg) / HR(+Zone) / CAD or DIST / ELEV
     cells: list[dict[str, Any]] = [
@@ -682,24 +701,36 @@ def _render_theme_velon_peloton(
         cells.append({"label": "CADENCE", "value": f"{int(cad)} rpm", "color": (235, 242, 250, 245), "pill": None})
     cells.append({"label": "ELEVATION", "value": f"{elev:.0f} m", "color": (235, 242, 250, 245), "pill": f"{dist:.1f} km", "pill_col": (148, 163, 184, 210)})
 
+    pill_pad_x = max(5, int(round(6 * eff_scale)))
+    pill_pad_y = max(2, int(round(3 * eff_scale)))
     avail_w = max(80, right_zone_x - cx - int(round(bar_w * 0.015)))
-    cell_w = max(92, min(int(round(bar_w * 0.135)), avail_w // max(1, min(len(cells), 4))))
+    base_cell_w = max(
+        int(round(92 * eff_scale)),
+        min(int(round(bar_w * 0.135 * min(1.28, eff_scale))), avail_w // max(1, min(len(cells), 4))),
+    )
+    div_gap = int(round(bar_w * 0.011))
 
     for cell in cells:
-        if cx + cell_w * 0.85 > right_zone_x:
+        lb_c = draw.textbbox((0, 0), cell["label"], font=f_lbl)
+        vb = draw.textbbox((0, 0), cell["value"], font=f_val)
+        req_w = max(lb_c[2] - lb_c[0], vb[2] - vb[0])
+        if cell.get("pill"):
+            pb_c = draw.textbbox((0, 0), str(cell["pill"]), font=f_tag)
+            req_w = max(req_w, (pb_c[2] - pb_c[0]) + pill_pad_x * 2)
+        step_w = max(base_cell_w, req_w + int(round(bar_w * 0.022)))
+        if cx + req_w + 6 > right_zone_x:
             break
-        _draw_div(cx - int(round(bar_w * 0.011)))
+        _draw_div(cx - div_gap)
         ly = by0 + int(round(bar_h * 0.17))
         vy = by0 + int(round(bar_h * 0.37))
         draw.text((cx, ly), cell["label"], font=f_lbl, fill=(148, 163, 184, 215))
-        vb = draw.textbbox((0, 0), cell["value"], font=f_val)
         draw.text((cx, vy - vb[1]), cell["value"], font=f_val, fill=cell["color"])
         if cell.get("pill"):
             pcol = cell.get("pill_col") or accent
             ptxt = str(cell["pill"])
             pb = draw.textbbox((0, 0), ptxt, font=f_tag)
-            pw = (pb[2] - pb[0]) + 12
-            ph = (pb[3] - pb[1]) + 6
+            pw = (pb[2] - pb[0]) + pill_pad_x * 2
+            ph = (pb[3] - pb[1]) + pill_pad_y * 2
             py = by1 - ph - int(round(bar_h * 0.10))
             # 预混合不透明深底色，防止 PIL 在 RGBA 画布上打穿玻璃底板形成透明洞
             pill_bg = (
@@ -708,30 +739,32 @@ def _render_theme_velon_peloton(
                 int(24 * 0.72 + pcol[2] * 0.28),
                 238,
             )
-            draw.rounded_rectangle([(cx, py), (cx + pw, py + ph)], radius=4, fill=pill_bg, outline=(pcol[0], pcol[1], pcol[2], 215), width=1)
-            draw.text((cx + 6, py + 3 - pb[1]), ptxt, font=f_tag, fill=(255, 255, 255, 248))
-        cx += cell_w
+            draw.rounded_rectangle(
+                [(cx, py), (cx + pw, py + ph)],
+                radius=max(3, int(round(4 * eff_scale))),
+                fill=pill_bg,
+                outline=(pcol[0], pcol[1], pcol[2], 215),
+                width=1,
+            )
+            draw.text((cx + pill_pad_x, py + pill_pad_y - pb[1]), ptxt, font=f_tag, fill=(255, 255, 255, 248))
+        cx += step_w
 
     # 3. 彩色坡度分级海拔剖面图
     if elev_w > 0 and elev_series:
-        elev_h = int(round(bar_h * 0.76))
+        elev_h = max(36, int(round(bar_h * 0.76)))
         elev_img = _draw_graded_elevation_widget(elev_series, progress_ratio, elev_w, elev_h, accent, show_backdrop=True)
-        ex = right_zone_x
-        ey = by0 + (bar_h - elev_h) // 2
+        ex = max(bx0, min(bx1 - elev_w, right_zone_x))
+        ey = max(0, min(height - elev_h, by0 + (bar_h - elev_h) // 2))
         canvas.alpha_composite(elev_img, dest=(ex, ey))
 
     # 4. 路线小地图
     if map_sz > 0:
-        proj_small = _project_route_coords(
-            [(p[0], p[1]) for p in projected_route], map_sz, pad=max(6, map_sz // 10)
-        ) if False else None
-        # 复用已投影坐标线性缩放到 map_sz
-        base_ms = max(72, int(round(height * float(hud_config.get("layout", {}).get("map_size_ratio", 0.135)))))
+        base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
         scale_r = map_sz / float(max(1, base_ms))
         scaled_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
         map_img = _render_route_map_layer(scaled_pts, progress_ratio, map_sz, (255, 255, 255, 115), accent, accent)
-        mx = bx1 - right_pad - map_sz
-        my = by0 + (bar_h - map_sz) // 2
+        mx = max(bx0, min(bx1 - map_sz, bx1 - right_pad - map_sz))
+        my = max(0, min(height - map_sz, by0 + (bar_h - map_sz) // 2))
         canvas.alpha_composite(map_img, dest=(mx, my))
 
     return canvas
@@ -751,13 +784,26 @@ def _render_theme_norcal_crit(
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
 
+    layout = hud_config.get("layout") or {}
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    eff_scale = max(0.70, min(1.45, scale))
+    ref_h = min(height, int(round(width * 0.72)))
+
     margin_x = int(round(width * 0.032))
     margin_b = int(round(height * 0.042))
-    card_w = max(250, int(round(width * 0.235)))
-    top_h = max(84, int(round(height * 0.132)))
-    sub_h = max(56, int(round(height * 0.088)))
-    gap = max(6, height // 110)
-    rad = max(10, height // 72)
+    card_w = max(175, int(round(width * 0.235 * eff_scale)))
+    card_w = min(card_w, max(175, int(round((width - 2 * margin_x) * 0.56))))
+    top_h = max(58, int(round(ref_h * 0.132 * eff_scale)))
+    sub_h = max(40, int(round(ref_h * 0.088 * eff_scale)))
+    gap = max(4, int(round((ref_h / 110.0) * eff_scale)))
+    max_total_h = max(110, height - 2 * margin_b)
+    if top_h + sub_h + gap > max_total_h:
+        shrink = max_total_h / float(max(1, top_h + sub_h + gap))
+        top_h = max(48, int(round(top_h * shrink)))
+        sub_h = max(34, int(round(sub_h * shrink)))
+        gap = max(3, int(round(gap * shrink)))
+    rad = min(sub_h // 2, max(7, int(round((ref_h / 72.0) * eff_scale))))
+    stroke_w = max(1, int(round((ref_h / 720.0) * max(1.0, eff_scale))))
 
     spd = float(sample.get("speed_kmh") or 0.0)
     grd = float(sample.get("grade_pct") or 0.0)
@@ -775,8 +821,8 @@ def _render_theme_norcal_crit(
     )
 
     x0 = margin_x
-    y_sub = height - margin_b - sub_h
-    y_top = y_sub - gap - top_h
+    y_sub = max(0, height - margin_b - sub_h)
+    y_top = max(0, y_sub - gap - top_h)
 
     # 主战术卡（功率 3s 或 速度主显 + 7 段 Z1–Z7 能量格）
     draw.rounded_rectangle(
@@ -784,23 +830,25 @@ def _render_theme_norcal_crit(
         radius=rad,
         fill=(9, 12, 20, 212),
         outline=(255, 255, 255, 42),
-        width=max(1, height // 720),
+        width=stroke_w,
     )
-    f_hero = _resolve_font("primary", max(34, int(round(top_h * 0.56))), hud_config, ttc_index=2)
-    f_sub_v = _resolve_font("primary", max(20, int(round(sub_h * 0.44))), hud_config, ttc_index=2)
-    f_lbl = _resolve_font("label", max(10, int(round(top_h * 0.145))), hud_config, ttc_index=1)
-    f_mono = _resolve_font("mono", max(10, int(round(top_h * 0.135))), hud_config, ttc_index=0)
+    f_hero = _resolve_font("primary", max(22, int(round(top_h * 0.56))), hud_config, ttc_index=2)
+    f_sub_v = _resolve_font("primary", max(14, int(round(sub_h * 0.44))), hud_config, ttc_index=2)
+    f_lbl = _resolve_font("label", max(9, int(round(top_h * 0.145))), hud_config, ttc_index=1)
+    f_mono = _resolve_font("mono", max(9, int(round(top_h * 0.135))), hud_config, ttc_index=0)
 
-    pad = max(12, card_w // 20)
+    pad = max(9, card_w // 20)
     hero_lbl = "POWER · 3S AVG" if has_pwr else "SPEED · CRIT PACE"
     hero_val = f"{int(pwr)}" if has_pwr else f"{spd:0.1f}"
     hero_unit = "W" if has_pwr else "KM/H"
 
     draw.text((x0 + pad, y_top + int(top_h * 0.11)), hero_lbl, font=f_lbl, fill=(148, 163, 184, 215))
     # 右上角区间胶囊（预混合深色不透明底，确保高亮清晰）
+    tag_px = max(5, int(round(7 * eff_scale)))
+    tag_py = max(2, int(round(3 * eff_scale)))
     pb = draw.textbbox((0, 0), z_lbl, font=f_mono)
-    pw_tag = (pb[2] - pb[0]) + 14
-    ph_tag = (pb[3] - pb[1]) + 6
+    pw_tag = (pb[2] - pb[0]) + tag_px * 2
+    ph_tag = (pb[3] - pb[1]) + tag_py * 2
     tx_tag = x0 + card_w - pad - pw_tag
     ty_tag = y_top + int(top_h * 0.095)
     tag_bg = (
@@ -811,17 +859,17 @@ def _render_theme_norcal_crit(
     )
     draw.rounded_rectangle(
         [(tx_tag, ty_tag), (tx_tag + pw_tag, ty_tag + ph_tag)],
-        radius=4,
+        radius=max(3, int(round(4 * eff_scale))),
         fill=tag_bg,
         outline=(z_col[0], z_col[1], z_col[2], 220),
         width=1,
     )
-    draw.text((tx_tag + 7, ty_tag + 3 - pb[1]), z_lbl, font=f_mono, fill=(255, 255, 255, 250))
+    draw.text((tx_tag + tag_px, ty_tag + tag_py - pb[1]), z_lbl, font=f_mono, fill=(255, 255, 255, 250))
 
     hb = draw.textbbox((0, 0), hero_val, font=f_hero)
     hy = y_top + int(top_h * 0.28)
     draw.text((x0 + pad, hy - hb[1]), hero_val, font=f_hero, fill=(255, 255, 255, 252))
-    draw.text((x0 + pad + (hb[2] - hb[0]) + 6, hy + (hb[3] - hb[1]) - int(top_h * 0.22)), hero_unit, font=f_lbl, fill=z_col)
+    draw.text((x0 + pad + (hb[2] - hb[0]) + max(4, int(round(6 * eff_scale))), hy + (hb[3] - hb[1]) - int(top_h * 0.22)), hero_unit, font=f_lbl, fill=z_col)
 
     # 峰值提示
     peak_txt = (
@@ -847,16 +895,16 @@ def _render_theme_norcal_crit(
         (239, 68, 68, 250),
         (217, 70, 239, 252),
     ]
-    seg_gap = 4
-    bar_total_w = card_w - 2 * pad
-    seg_w = (bar_total_w - seg_gap * 6) // 7
-    seg_h = max(5, top_h // 15)
+    seg_gap = max(2, int(round(4 * eff_scale)))
+    bar_total_w = max(28, card_w - 2 * pad)
+    seg_w = max(2, (bar_total_w - seg_gap * 6) // 7)
+    seg_h = max(4, top_h // 15)
     seg_y = y_top + top_h - pad // 2 - seg_h - 2
     for s_i in range(7):
         sx = x0 + pad + s_i * (seg_w + seg_gap)
         lit = (s_i + 1) <= z_idx
         fill_c = seg_colors[s_i] if lit else (38, 46, 62, 220)
-        draw.rounded_rectangle([(sx, seg_y), (sx + seg_w, seg_y + seg_h)], radius=2, fill=fill_c)
+        draw.rounded_rectangle([(sx, seg_y), (sx + seg_w, seg_y + seg_h)], radius=max(1, seg_h // 3), fill=fill_c)
 
     # 下排双副卡：左(速度 + 坡度) / 右(心率 + 踏频或距离)
     half_w = (card_w - gap) // 2
@@ -868,7 +916,7 @@ def _render_theme_norcal_crit(
             radius=rad,
             fill=(9, 12, 20, 204),
             outline=(255, 255, 255, 34),
-            width=max(1, height // 720),
+            width=stroke_w,
         )
 
     # 左副卡：速度或坡度
@@ -893,8 +941,17 @@ def _render_theme_norcal_crit(
     else:
         r_lbl, r_val, r_sub, r_dot = "DISTANCE", f"{dist:.1f}", "km", (56, 189, 248, 240)
 
-    draw.ellipse([(right_card[0] + pad, y_sub + int(sub_h * 0.18)), (right_card[0] + pad + 7, y_sub + int(sub_h * 0.18) + 7)], fill=r_dot)
-    draw.text((right_card[0] + pad + 11, y_sub + int(sub_h * 0.14)), r_lbl, font=f_lbl, fill=(148, 163, 184, 210))
+    dot_sz = max(5, int(round(7 * eff_scale)))
+    draw.ellipse(
+        [(right_card[0] + pad, y_sub + int(sub_h * 0.18)), (right_card[0] + pad + dot_sz, y_sub + int(sub_h * 0.18) + dot_sz)],
+        fill=r_dot,
+    )
+    draw.text(
+        (right_card[0] + pad + dot_sz + max(3, int(round(4 * eff_scale))), y_sub + int(sub_h * 0.14)),
+        r_lbl,
+        font=f_lbl,
+        fill=(148, 163, 184, 210),
+    )
     rb = draw.textbbox((0, 0), r_val, font=f_sub_v)
     draw.text((right_card[0] + pad, y_sub + int(sub_h * 0.44) - rb[1]), r_val, font=f_sub_v, fill=(255, 255, 255, 250))
     rsb = draw.textbbox((0, 0), r_sub, font=f_mono)
@@ -907,23 +964,30 @@ def _render_theme_norcal_crit(
 
     # 右下角：高反差磨砂绕圈路线小卡
     if len(projected_route) >= 2:
-        map_card_sz = max(110, int(round(height * 0.20)))
-        mx0 = width - margin_x - map_card_sz
-        my0 = height - margin_b - map_card_sz
+        max_map_w = max(72, width - 2 * margin_x - card_w - max(12, gap * 2))
+        map_card_sz = max(80, int(round(ref_h * 0.20 * eff_scale)))
+        map_card_sz = min(map_card_sz, max_map_w, max(80, height - 2 * margin_b))
+        mx0 = max(0, width - margin_x - map_card_sz)
+        my0 = max(0, height - margin_b - map_card_sz)
         draw.rounded_rectangle(
             [(mx0, my0), (mx0 + map_card_sz, my0 + map_card_sz)],
-            radius=rad,
+            radius=min(rad, map_card_sz // 2),
             fill=(9, 12, 20, 198),
             outline=(255, 255, 255, 38),
-            width=max(1, height // 720),
+            width=stroke_w,
         )
-        draw.text((mx0 + 10, my0 + 7), f"COURSE · {dist:.1f}KM", font=f_mono, fill=(168, 180, 198, 210))
-        inner_sz = map_card_sz - 22
-        base_ms = max(72, int(round(height * float(hud_config.get("layout", {}).get("map_size_ratio", 0.135)))))
+        m_pad_x = max(7, int(round(10 * eff_scale)))
+        m_pad_top = max(5, int(round(7 * eff_scale)))
+        hdr_h = max(14, int(round(18 * eff_scale)))
+        draw.text((mx0 + m_pad_x, my0 + m_pad_top), f"COURSE · {dist:.1f}KM", font=f_mono, fill=(168, 180, 198, 210))
+        inner_sz = max(36, map_card_sz - hdr_h - max(4, int(round(4 * eff_scale))))
+        base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
         scale_r = inner_sz / float(max(1, base_ms))
         scaled_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
         map_img = _render_route_map_layer(scaled_pts, progress_ratio, inner_sz, (255, 255, 255, 115), z_col, z_col)
-        canvas.alpha_composite(map_img, dest=(mx0 + 11, my0 + 18))
+        ix = max(0, min(width - inner_sz, mx0 + (map_card_sz - inner_sz) // 2))
+        iy = max(0, min(height - inner_sz, my0 + hdr_h))
+        canvas.alpha_composite(map_img, dest=(ix, iy))
 
     return canvas
 
@@ -942,6 +1006,11 @@ def _render_theme_alpine_arc(
 ) -> Image.Image:
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
+
+    layout = hud_config.get("layout") or {}
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    eff_scale = max(0.70, min(1.45, scale))
+    ref_h = min(height, int(round(width * 0.72)))
 
     margin_x = int(round(width * 0.036))
     margin_b = int(round(height * 0.042))
@@ -962,7 +1031,8 @@ def _render_theme_alpine_arc(
     grd_col = _grade_accent_color(grd)
 
     # 1. 左下 2x 超采样 240° 细几何速度弧
-    dial_sz = max(128, int(round(height * 0.215)))
+    dial_sz = max(92, int(round(ref_h * 0.215 * eff_scale)))
+    dial_sz = min(dial_sz, max(92, int(round(min(width * 0.30, height * 0.38)))))
     ss = 2
     ds = dial_sz * ss
     dial = Image.new("RGBA", (ds, ds), (0, 0, 0, 0))
@@ -970,7 +1040,7 @@ def _render_theme_alpine_arc(
     cx, cy = ds // 2, ds // 2
     r_outer = int(ds * 0.46)
     r_arc = int(ds * 0.40)
-    arc_w = max(8, ds // 24)
+    arc_w = max(6, ds // 24)
 
     # 深色半透明磨砂圆盘底 + 极细外圈
     ddraw.ellipse([(cx - r_outer, cy - r_outer), (cx + r_outer, cy + r_outer)], fill=(8, 12, 20, 182), outline=(255, 255, 255, 36), width=2)
@@ -982,10 +1052,12 @@ def _render_theme_alpine_arc(
     ddraw.arc(bbox_arc, start=start_deg, end=start_deg + sweep_total, fill=(255, 255, 255, 42), width=arc_w)
 
     # 细刻度线（0..70 km/h，每 10 一刻度）
+    tick_maj = max(6, int(round(ds * 0.032)))
+    tick_min = max(4, int(round(ds * 0.019)))
     for k in range(8):
         ang = math.radians(start_deg + (k / 7.0) * sweep_total)
-        r0 = r_arc - arc_w // 2 - 4
-        r1 = r0 - (10 if k % 2 == 0 else 6)
+        r0 = r_arc - arc_w // 2 - max(3, ds // 76)
+        r1 = r0 - (tick_maj if k % 2 == 0 else tick_min)
         ddraw.line(
             [(cx + r0 * math.cos(ang), cy + r0 * math.sin(ang)), (cx + r1 * math.cos(ang), cy + r1 * math.sin(ang))],
             fill=(255, 255, 255, 115 if k % 2 == 0 else 60),
@@ -998,7 +1070,7 @@ def _render_theme_alpine_arc(
     glow = Image.new("RGBA", (ds, ds), (0, 0, 0, 0))
     gdraw = ImageDraw.Draw(glow)
     gdraw.arc(bbox_arc, start=start_deg, end=end_deg, fill=(arc_col[0], arc_col[1], arc_col[2], 140), width=arc_w + 8)
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=6))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(3, int(round(6 * eff_scale)))))
     dial = Image.alpha_composite(dial, glow)
     ddraw = ImageDraw.Draw(dial)
     ddraw.arc(bbox_arc, start=start_deg, end=end_deg, fill=arc_col, width=arc_w)
@@ -1006,13 +1078,13 @@ def _render_theme_alpine_arc(
     # 弧端发光亮点
     tip_rad = math.radians(end_deg)
     tx, ty = cx + r_arc * math.cos(tip_rad), cy + r_arc * math.sin(tip_rad)
-    tr = max(6, arc_w // 2 + 2)
+    tr = max(5, arc_w // 2 + 2)
     ddraw.ellipse([(tx - tr, ty - tr), (tx + tr, ty + tr)], fill=(255, 255, 255, 252), outline=arc_col, width=2)
 
     # 居中超大速度数字 + KM/H + 底部距离
-    f_dspd = _resolve_font("primary", max(48, int(round(ds * 0.28))), hud_config, ttc_index=2)
-    f_dunit = _resolve_font("label", max(18, int(round(ds * 0.085))), hud_config, ttc_index=1)
-    f_dsub = _resolve_font("mono", max(16, int(round(ds * 0.075))), hud_config, ttc_index=0)
+    f_dspd = _resolve_font("primary", max(26, int(round(ds * 0.28))), hud_config, ttc_index=2)
+    f_dunit = _resolve_font("label", max(12, int(round(ds * 0.085))), hud_config, ttc_index=1)
+    f_dsub = _resolve_font("mono", max(11, int(round(ds * 0.075))), hud_config, ttc_index=0)
     spd_s = f"{spd:0.1f}"
     sb = ddraw.textbbox((0, 0), spd_s, font=f_dspd)
     ddraw.text((cx - (sb[2] - sb[0]) // 2, cy - (sb[3] - sb[1]) // 2 - int(ds * 0.05) - sb[1]), spd_s, font=f_dspd, fill=(255, 255, 255, 252))
@@ -1023,61 +1095,82 @@ def _render_theme_alpine_arc(
 
     dial_final = dial.resize((dial_sz, dial_sz), Image.Resampling.LANCZOS)
     dx0 = margin_x
-    dy0 = height - margin_b - dial_sz
+    dy0 = max(0, height - margin_b - dial_sz)
     canvas.alpha_composite(dial_final, dest=(dx0, dy0))
 
     # 2. 相邻悬浮坡度倾角 + 核心指标条
-    pitch_x = dx0 + dial_sz + int(round(width * 0.016))
-    pitch_w = max(170, int(round(width * 0.165)))
-    pitch_h = max(72, int(round(dial_sz * 0.56)))
-    pitch_y = height - margin_b - pitch_h - int(round(dial_sz * 0.08))
+    pitch_gap = max(8, int(round(width * 0.016 * min(1.25, eff_scale))))
+    pitch_x = dx0 + dial_sz + pitch_gap
+    pitch_h = max(52, int(round(dial_sz * 0.56)))
+    pitch_w = max(125, int(round(width * 0.165 * eff_scale)))
+    pitch_w = min(pitch_w, max(120, width - margin_x - pitch_x))
+    pitch_y = max(0, height - margin_b - pitch_h - int(round(dial_sz * 0.08)))
+    rad_p = min(pitch_h // 2, max(7, int(round(10 * eff_scale))))
     draw.rounded_rectangle(
         [(pitch_x, pitch_y), (pitch_x + pitch_w, pitch_y + pitch_h)],
-        radius=10,
+        radius=rad_p,
         fill=(9, 13, 22, 192),
         outline=(255, 255, 255, 38),
         width=1,
     )
-    f_val = _resolve_font("primary", max(20, int(round(pitch_h * 0.36))), hud_config, ttc_index=2)
-    f_lbl = _resolve_font("label", max(10, int(round(pitch_h * 0.16))), hud_config, ttc_index=1)
-    f_mono = _resolve_font("mono", max(10, int(round(pitch_h * 0.16))), hud_config, ttc_index=0)
+    f_val = _resolve_font("primary", max(14, int(round(pitch_h * 0.36))), hud_config, ttc_index=2)
+    f_lbl = _resolve_font("label", max(9, int(round(pitch_h * 0.16))), hud_config, ttc_index=1)
+    f_mono = _resolve_font("mono", max(9, int(round(pitch_h * 0.16))), hud_config, ttc_index=0)
 
     # 坡度倾角几何示意线（夸张 2.8x 角度便于肉眼一眼辨别上坡/下坡）
     ang_rad = math.radians(max(-28.0, min(28.0, -grd * 2.8)))
-    lx_c = pitch_x + 34
-    ly_c = pitch_y + pitch_h // 2 + 4
-    llen = 22
+    lx_c = pitch_x + int(round(pitch_h * 0.39))
+    ly_c = pitch_y + pitch_h // 2 + max(2, int(round(pitch_h * 0.045)))
+    llen = max(12, int(round(pitch_h * 0.25)))
+    dot_r = max(3, int(round(pitch_h * 0.046)))
     draw.line([(lx_c - llen, ly_c), (lx_c + llen, ly_c)], fill=(255, 255, 255, 42), width=1)
     draw.line(
         [(lx_c - llen * math.cos(ang_rad), ly_c - llen * math.sin(ang_rad)), (lx_c + llen * math.cos(ang_rad), ly_c + llen * math.sin(ang_rad))],
         fill=grd_col,
-        width=3,
+        width=max(2, int(round(3 * eff_scale))),
     )
-    draw.ellipse([(lx_c - 4, ly_c - 4), (lx_c + 4, ly_c + 4)], fill=(255, 255, 255, 245))
+    draw.ellipse([(lx_c - dot_r, ly_c - dot_r), (lx_c + dot_r, ly_c + dot_r)], fill=(255, 255, 255, 245))
 
-    tx_g = pitch_x + 68
-    draw.text((tx_g, pitch_y + 10), "SLOPE · ELEV", font=f_lbl, fill=(148, 163, 184, 215))
+    tx_g = pitch_x + int(round(pitch_h * 0.78))
+    draw.text((tx_g, pitch_y + int(round(pitch_h * 0.115))), "SLOPE · ELEV", font=f_lbl, fill=(148, 163, 184, 215))
     gb = draw.textbbox((0, 0), f"{grd:+.1f}%", font=f_val)
-    draw.text((tx_g, pitch_y + 26 - gb[1]), f"{grd:+.1f}%", font=f_val, fill=grd_col)
+    draw.text((tx_g, pitch_y + int(round(pitch_h * 0.30)) - gb[1]), f"{grd:+.1f}%", font=f_val, fill=grd_col)
     extra_s = f"{elev:.0f}m" + (f" · {int(pwr)}W" if pwr is not None else (f" · {int(hr)}bpm" if hr is not None else ""))
-    draw.text((tx_g, pitch_y + pitch_h - 19), extra_s, font=f_mono, fill=(215, 224, 236, 225))
+    draw.text((tx_g, pitch_y + pitch_h - max(12, int(round(pitch_h * 0.22)))), extra_s, font=f_mono, fill=(215, 224, 236, 225))
 
-    # 3. 右下：滚动海拔落差剖面 + 透明路线图
-    map_sz = max(76, int(round(height * 0.135))) if len(projected_route) >= 2 else 0
-    elev_w = int(round(width * 0.19)) if (elev_series and len(elev_series) >= 2) else 0
+    # 3. 右下：滚动海拔落差剖面 + 透明路线图（自适应余量防止与左侧倾角卡碰撞）
+    right_gap = max(8, int(round(14 * eff_scale)))
+    left_end = pitch_x + pitch_w + max(12, int(round(width * 0.015)))
+    avail_right = max(0, width - margin_x - left_end)
+
+    map_sz = max(58, int(round(ref_h * 0.135 * eff_scale))) if len(projected_route) >= 2 else 0
+    if map_sz > 0:
+        map_sz = min(map_sz, max(48, min(avail_right, height - 2 * margin_b)))
+        if avail_right < 48:
+            map_sz = 0
+
+    elev_w = max(96, int(round(width * 0.19 * eff_scale))) if (elev_series and len(elev_series) >= 2) else 0
+    if elev_w > 0:
+        rem_for_elev = avail_right - (map_sz + right_gap if map_sz else 0)
+        elev_w = min(elev_w, rem_for_elev)
+        if elev_w < 72:
+            elev_w = 0
+
     if elev_w > 0 and elev_series:
-        elev_h = max(62, int(round(dial_sz * 0.50)))
+        elev_h = max(46, int(round(dial_sz * 0.50)))
         elev_img = _draw_graded_elevation_widget(elev_series, progress_ratio, elev_w, elev_h, arc_col, show_backdrop=True)
-        ex = width - margin_x - (map_sz + 14 if map_sz else 0) - elev_w
-        ey = height - margin_b - elev_h - 6
-        canvas.alpha_composite(elev_img, dest=(max(0, ex), max(0, ey)))
+        ex = max(0, min(width - elev_w, width - margin_x - (map_sz + right_gap if map_sz else 0) - elev_w))
+        ey = max(0, min(height - elev_h, height - margin_b - elev_h - max(4, int(round(6 * eff_scale)))))
+        canvas.alpha_composite(elev_img, dest=(ex, ey))
 
     if map_sz > 0:
-        base_ms = max(72, int(round(height * float(hud_config.get("layout", {}).get("map_size_ratio", 0.135)))))
+        base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
         scale_r = map_sz / float(max(1, base_ms))
         scaled_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
         map_img = _render_route_map_layer(scaled_pts, progress_ratio, map_sz, (255, 255, 255, 115), arc_col, arc_col)
-        canvas.alpha_composite(map_img, dest=(width - margin_x - map_sz, height - margin_b - map_sz))
+        mx = max(0, min(width - map_sz, width - margin_x - map_sz))
+        my = max(0, min(height - map_sz, height - margin_b - map_sz))
+        canvas.alpha_composite(map_img, dest=(mx, my))
 
     return canvas
 
@@ -1096,6 +1189,10 @@ def _render_theme_vertical_pill(
     is_portrait = height > width
     canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
+    layout = hud_config.get("layout") or {}
+    scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
+    eff_scale = max(0.70, min(1.45, scale))
+
     spd = float(sample.get("speed_kmh") or 0.0)
     grd = float(sample.get("grade_pct") or 0.0)
     elev = float(sample.get("elevation_m") or 0.0)
@@ -1104,9 +1201,12 @@ def _render_theme_vertical_pill(
     grd_col = _grade_accent_color(grd)
     accent = (168, 85, 247, 250)  # 柔和霓虹紫点缀
 
-    # 2x 超采样绘制圆角磨砂悬浮胶囊
-    pill_w = int(round(width * (0.82 if is_portrait else 0.44)))
-    pill_h = max(56, int(round((width if is_portrait else height) * (0.095 if is_portrait else 0.092))))
+    # 2x 超采样绘制圆角磨砂悬浮胶囊（支持 hud_scale 均匀缩放并严守画幅安全边距）
+    max_pill_w = int(round(width * (0.94 if is_portrait else 0.90)))
+    pill_w = min(max_pill_w, max(240, int(round(width * (0.82 if is_portrait else 0.44) * eff_scale))))
+    base_h_ref = width if is_portrait else height
+    max_pill_h = int(round(base_h_ref * (0.145 if is_portrait else 0.16)))
+    pill_h = min(max_pill_h, max(42, int(round(base_h_ref * (0.095 if is_portrait else 0.092) * eff_scale))))
     ss = 2
     pw, ph = pill_w * ss, pill_h * ss
     pill = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
@@ -1115,19 +1215,19 @@ def _render_theme_vertical_pill(
     # 磨砂深色胶囊底 + 1px 银白高光描边
     pdraw.rounded_rectangle(
         [(2, 2), (pw - 3, ph - 3)],
-        radius=ph // 2,
+        radius=min(ph // 2, max(4, (pw - 5) // 2)),
         fill=(10, 14, 24, 196),
         outline=(255, 255, 255, 62),
         width=2,
     )
 
-    f_spd = _resolve_font("primary", max(38, int(round(ph * 0.48))), hud_config, ttc_index=2)
-    f_val = _resolve_font("primary", max(26, int(round(ph * 0.34))), hud_config, ttc_index=2)
-    f_lbl = _resolve_font("label", max(14, int(round(ph * 0.165))), hud_config, ttc_index=1)
+    f_spd = _resolve_font("primary", max(22, int(round(ph * 0.48))), hud_config, ttc_index=2)
+    f_val = _resolve_font("primary", max(16, int(round(ph * 0.34))), hud_config, ttc_index=2)
+    f_lbl = _resolve_font("label", max(10, int(round(ph * 0.165))), hud_config, ttc_index=1)
 
     cx = int(round(ph * 0.40))
     # 左侧状态呼吸发光小点
-    dot_r = max(6, ph // 14)
+    dot_r = max(5, ph // 14)
     pdraw.ellipse([(cx - dot_r, ph // 2 - dot_r), (cx + dot_r, ph // 2 + dot_r)], fill=accent)
     cx += dot_r * 2 + int(round(pw * 0.02))
 
@@ -1135,7 +1235,7 @@ def _render_theme_vertical_pill(
     spd_s = f"{spd:0.1f}"
     sb = pdraw.textbbox((0, 0), spd_s, font=f_spd)
     pdraw.text((cx, (ph - (sb[3] - sb[1])) // 2 - sb[1] - int(ph * 0.04)), spd_s, font=f_spd, fill=(255, 255, 255, 252))
-    cx += (sb[2] - sb[0]) + 8
+    cx += (sb[2] - sb[0]) + max(4, int(round(ph * 0.06)))
     ub = pdraw.textbbox((0, 0), "KM/H", font=f_lbl)
     pdraw.text((cx, ph // 2 + int(ph * 0.06) - ub[1]), "KM/H", font=f_lbl, fill=(180, 192, 210, 215))
     cx += (ub[2] - ub[0]) + int(round(pw * 0.04))
@@ -1159,33 +1259,41 @@ def _render_theme_vertical_pill(
         _, _, hc = _hr_zone_info(float(hr))
         chips.append(("HR", f"{int(hr)}", hc))
 
-    map_box = int(round(ph * 0.74)) if len(projected_route) >= 2 else 0
+    map_box = max(32, int(round(ph * 0.74))) if len(projected_route) >= 2 else 0
+    if map_box >= pw // 3:
+        map_box = 0
     right_limit = pw - int(round(ph * 0.32)) - map_box
-    chip_step = max(110, (right_limit - cx) // max(1, len(chips)))
+    chip_min = max(72, int(round(ph * 0.75)))
+    chip_step = max(chip_min, (right_limit - cx) // max(1, len(chips)))
 
     for lbl, val, col in chips:
-        if cx + 90 > right_limit:
-            break
-        _pdiv(cx - int(round(pw * 0.018)))
         lb = pdraw.textbbox((0, 0), lbl, font=f_lbl)
         vb = pdraw.textbbox((0, 0), val, font=f_val)
+        chip_w = max(lb[2] - lb[0], vb[2] - vb[0])
+        if cx + chip_w + 8 > right_limit:
+            break
+        _pdiv(cx - int(round(pw * 0.018)))
         pdraw.text((cx, int(ph * 0.18) - lb[1]), lbl, font=f_lbl, fill=(148, 163, 184, 215))
         pdraw.text((cx, int(ph * 0.48) - vb[1]), val, font=f_val, fill=col)
-        cx += chip_step
+        cx += max(chip_step, chip_w + int(round(pw * 0.036)))
 
     # 右端嵌入迷你路线矢量图
     if map_box > 0:
-        base_ms = max(72, int(round(height * float(hud_config.get("layout", {}).get("map_size_ratio", 0.135)))))
-        scale_r = (map_box // 2) / float(max(1, base_ms))
+        base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
+        mini_sz = max(16, map_box // 2)
+        scale_r = mini_sz / float(max(1, base_ms))
         scaled_pts = [(p[0] * scale_r, p[1] * scale_r) for p in projected_route]
-        mini_map = _render_route_map_layer(scaled_pts, progress_ratio, map_box // 2, (255, 255, 255, 115), accent, accent)
+        mini_map = _render_route_map_layer(scaled_pts, progress_ratio, mini_sz, (255, 255, 255, 115), accent, accent)
         mini_map_2x = mini_map.resize((map_box, map_box), Image.Resampling.LANCZOS)
-        pill.alpha_composite(mini_map_2x, dest=(pw - int(round(ph * 0.28)) - map_box, (ph - map_box) // 2))
+        mx_p = max(0, min(pw - map_box, pw - int(round(ph * 0.28)) - map_box))
+        my_p = max(0, min(ph - map_box, (ph - map_box) // 2))
+        pill.alpha_composite(mini_map_2x, dest=(mx_p, my_p))
 
     pill_final = pill.resize((pill_w, pill_h), Image.Resampling.LANCZOS)
     # 竖屏置于顶部安全区（避开顶部状态栏 8% 与底部文案/右侧按钮区，且不遮挡车把码表）；横屏居中于底部安全区
-    px = (width - pill_w) // 2
+    px = max(0, min(width - pill_w, (width - pill_w) // 2))
     py = int(round(height * 0.095)) if is_portrait else (height - int(round(height * 0.052)) - pill_h)
+    py = max(0, min(height - pill_h, py))
     canvas.alpha_composite(pill_final, dest=(px, py))
     return canvas
 
@@ -1287,8 +1395,12 @@ def _synthesize_road_backdrop(width: int, height: int) -> Image.Image:
     y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x = np.linspace(-1.0, 1.0, width, dtype=np.float32)[None, :]
     r = np.clip(22 + 58 * np.exp(-((y - 0.38) ** 2) / 0.04) * np.exp(-(x**2) / 0.8) + 12 * (1 - y), 0, 255)
-    g = np.clip(28 + 38 * np.exp(-((y - 0.42) ** 2) / 0.05) + 16 * (1 - y), 0, 255)
-    b = np.clip(42 + 44 * (1 - y) - 18 * np.maximum(0.0, y - 0.5), 0, 255)
+    g = np.broadcast_to(
+        np.clip(28 + 38 * np.exp(-((y - 0.42) ** 2) / 0.05) + 16 * (1 - y), 0, 255), (height, width)
+    )
+    b = np.broadcast_to(
+        np.clip(42 + 44 * (1 - y) - 18 * np.maximum(0.0, y - 0.5), 0, 255), (height, width)
+    )
     rgb = np.stack([r, g, b], axis=-1).astype(np.uint8)
     img = Image.fromarray(rgb, mode="RGB")
     draw = ImageDraw.Draw(img)
@@ -1478,10 +1590,12 @@ def render_hud_theme_gallery(
     width: int = 1280,
     height: int = 720,
     bg_frame_path: str | None = None,
+    hud_scale: float | None = None,
+    hud_opacity: float | None = None,
 ) -> dict[str, Any]:
     """一键在同张实景骑行画面上渲染全部 5 套 HUD 皮肤对比图，保存至 02_work/hud_overlay/themes/。"""
     ep_dir = get_episode_dir(episode_name)
-    hud_cfg = load_hud_config()
+    hud_cfg = _apply_hud_overrides(load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity)
     sample, route_coords, progress_ratio, elev_series, bg_img, is_demo, raw_dirs = _load_preview_context(
         episode_name=episode_name,
         telemetry_file=telemetry_file,

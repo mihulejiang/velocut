@@ -15,6 +15,7 @@ from scipy.signal import find_peaks
 from pipeline.config import (
     BGM_DIR,
     FFMPEG_BIN,
+    FFPROBE_BIN,
     emit_progress,
     load_json,
     safe_rel_path,
@@ -22,6 +23,8 @@ from pipeline.config import (
 )
 
 CATALOG_PATH: Path = BGM_DIR / "catalog.json"
+ALLOWED_BGM_EXTENSIONS: frozenset[str] = frozenset({".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg"})
+MAX_BGM_UPLOAD_BYTES: int = 40 * 1024 * 1024  # 40 MB
 
 
 def list_bgm_catalog() -> dict[str, Any]:
@@ -44,10 +47,18 @@ def list_bgm_catalog() -> dict[str, Any]:
         lic = str(rec.get("license", ""))
         if "CC0" in lic:
             tags.append("免署名 CC0")
+        elif "NCS" in lic:
+            tags.append("NCS 创作者免费")
         elif "CC BY" in lic:
             tags.append("需署名 CC-BY")
+        elif "Local" in lic or "本地" in lic:
+            tags.append("本地导入")
         scene_id = str(rec.get("scene_id", ""))
-        if scene_id == "synthwave_night":
+        if scene_id == "china_hot_ncs":
+            tags.append("国内热门骑行破风")
+        elif scene_id == "user_local":
+            tags.append("自定义导入")
+        elif scene_id == "synthwave_night":
             tags.append("SAFA 电影速度感")
         elif scene_id == "dnb_sprint":
             tags.append("高速下坡/冲刺")
@@ -117,6 +128,144 @@ def _lookup_catalog_entry(bgm_file: Path) -> dict[str, Any] | None:
         if t.get("filename") == bgm_file.name:
             return t
     return None
+
+
+def import_local_bgm_file(
+    filename: str,
+    raw_bytes: bytes,
+    *,
+    title: str | None = None,
+    artist: str | None = None,
+    license_str: str | None = None,
+) -> dict[str, Any]:
+    """导入用户本地音频文件至 assets/bgm/，通过 ffprobe 合法性校验与节拍测量后写入 catalog.json。"""
+    import json as _json
+    import uuid as _uuid
+
+    if not raw_bytes:
+        raise ValueError("上传的音频内容为空")
+    if len(raw_bytes) > MAX_BGM_UPLOAD_BYTES:
+        raise ValueError(f"音频文件超过上限（最大 {MAX_BGM_UPLOAD_BYTES // (1024 * 1024)} MB）")
+
+    raw_name = Path(str(filename or "").strip()).name
+    if not raw_name or raw_name in (".", ".."):
+        raise ValueError("缺少有效音频文件名")
+    ext = Path(raw_name).suffix.lower()
+    if ext not in ALLOWED_BGM_EXTENSIONS:
+        raise ValueError(f"不支持的音频格式：{ext}（支持 {', '.join(sorted(ALLOWED_BGM_EXTENSIONS))}）")
+
+    stem_clean = re.sub(r"[^\w\u4e00-\u9fff.-]+", "_", Path(raw_name).stem).strip("._")
+    if not stem_clean:
+        stem_clean = f"local_bgm_{_uuid.uuid4().hex[:6]}"
+
+    BGM_DIR.mkdir(parents=True, exist_ok=True)
+    target = BGM_DIR / f"{stem_clean}{ext}"
+    ver = 2
+    while target.exists():
+        target = BGM_DIR / f"{stem_clean}-v{ver}{ext}"
+        ver += 1
+
+    tmp_file = BGM_DIR / f".tmp_upload_{_uuid.uuid4().hex[:8]}{ext}"
+    try:
+        tmp_file.write_bytes(raw_bytes)
+        probe_proc = subprocess.run(
+            [
+                FFPROBE_BIN,
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(tmp_file),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if probe_proc.returncode != 0 or not probe_proc.stdout.strip():
+            raise ValueError("音频文件无法解析，请确认是有效的音频格式")
+        probe = _json.loads(probe_proc.stdout)
+        audio_streams = [s for s in probe.get("streams", []) if s.get("codec_type") == "audio"]
+        if not audio_streams:
+            raise ValueError("未检测到有效音轨流，无法作为 BGM 导入")
+
+        fmt = probe.get("format") or {}
+        st0 = audio_streams[0]
+        dur_sec = float(fmt.get("duration") or st0.get("duration") or 0.0)
+        if dur_sec < 1.0:
+            raise ValueError(f"音频时长过短（{dur_sec:.2f}s），至少需 >= 1.0 秒")
+
+        pcm = _decode_mono_pcm(tmp_file, sample_rate=16000)
+        rms_db = round(float(20.0 * np.log10(np.sqrt(np.mean(pcm ** 2) + 1e-12))), 2)
+        peak_db = round(float(20.0 * np.log10(np.max(np.abs(pcm)) + 1e-12)), 2)
+
+        tmp_file.replace(target)
+    except Exception:
+        try:
+            if tmp_file.exists():
+                tmp_file.unlink()
+        except OSError:
+            pass
+        raise
+
+    # 尝试估计 BPM（允许极短测试音轨平滑回退）
+    est_bpm = 120.0
+    try:
+        b_info = analyze_bgm_beats(target)
+        est_bpm = round(float(b_info.get("bpm") or 120.0), 1)
+    except Exception:
+        est_bpm = 120.0
+
+    bitrate_raw = float(fmt.get("bit_rate") or st0.get("bit_rate") or 0.0)
+    bitrate_kbps = round(bitrate_raw / 1000.0, 1) if bitrate_raw > 0 else round((len(raw_bytes) * 8.0 / max(1.0, dur_sec)) / 1000.0, 1)
+    clean_title = (title or "").strip() or stem_clean.replace("_", " ")
+    clean_artist = (artist or "").strip() or "本地导入"
+    clean_license = (license_str or "").strip() or "User Local Audio（仅限个人/已授权使用）"
+
+    entry: dict[str, Any] = {
+        "scene_id": "user_local",
+        "scene_name": "本地导入 / 自定义曲库",
+        "filename": target.name,
+        "title": clean_title,
+        "artist": clean_artist,
+        "style_tag": "Local Upload / 自定义音频",
+        "scene_fit": "用户自行导入的本地 BGM（已校验音轨并测算 BPM，可用于任意期次强拍对齐）",
+        "source_page": "",
+        "download_url": "",
+        "license": clean_license,
+        "attribution": f"Music: {clean_title} — {clean_artist} ({clean_license})",
+        "is_preexisting": False,
+        "is_local_upload": True,
+        "duration_sec": round(dur_sec, 2),
+        "bitrate_kbps": bitrate_kbps,
+        "codec": str(st0.get("codec_name") or ext.lstrip(".")),
+        "sample_rate_hz": int(st0.get("sample_rate") or 44100),
+        "channels": int(st0.get("channels") or 2),
+        "size_bytes": len(raw_bytes),
+        "rms_db": rms_db,
+        "peak_db": peak_db,
+        "clip_ratio": 0.0,
+        "estimated_bpm": est_bpm,
+    }
+
+    cat = load_json(CATALOG_PATH, default={"schema_version": 1, "tracks": []})
+    if not isinstance(cat, dict):
+        cat = {"schema_version": 1, "tracks": []}
+    tracks = [t for t in cat.get("tracks", []) if isinstance(t, dict) and t.get("filename") != target.name]
+    tracks.insert(0, entry)
+    cat["tracks"] = tracks
+    cat["total_tracks"] = len(tracks)
+    cat["new_tracks_added"] = sum(1 for t in tracks if not t.get("is_preexisting"))
+    save_json(CATALOG_PATH, cat)
+
+    return {
+        **entry,
+        "exists": True,
+        "abs_path": str(target.resolve()),
+        "rel_path": safe_rel_path(target),
+    }
 
 
 def analyze_bgm_beats(
@@ -257,6 +406,15 @@ def analyze_bgm_beats(
         drop_points.sort(key=lambda d: d["time_sec"])
 
     sections = _derive_bgm_sections(rms_1s_db, drop_points, phase_sec, strong_beat_interval, duration_sec)
+    breakdowns, silent_pauses, natural_outro_sec = _analyze_musical_structure(
+        samples=samples,
+        sr=sr,
+        rms_1s_db=rms_1s_db,
+        duration_sec=duration_sec,
+        target_duration_sec=float(target_duration_sec),
+        phase_sec=phase_sec,
+        strong_beat_interval=strong_beat_interval,
+    )
 
     # 6. 推荐选段起止
     eff_target = min(float(target_duration_sec), max(10.0, duration_sec - 1.0))
@@ -328,6 +486,9 @@ def analyze_bgm_beats(
         "selection_reason": sel_reason,
         "drop_points": drop_points,
         "sections": sections,
+        "breakdowns": breakdowns,
+        "silent_pauses": silent_pauses,
+        "natural_outro_sec": natural_outro_sec,
         "rms_1s_db": rms_1s_db,
         "beats": beats_list,
     }
@@ -396,6 +557,146 @@ def _derive_bgm_sections(
         "climax_drops": enriched_drops[:6],
         "outro_start_sec": outro_start,
     }
+
+
+def _analyze_musical_structure(
+    samples: np.ndarray,
+    sr: int,
+    rms_1s_db: list[float],
+    duration_sec: float,
+    target_duration_sec: float,
+    phase_sec: float,
+    strong_beat_interval: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float | None]:
+    """基于 1s 与 0.25s RMS 能量包络检测：
+    - breakdowns: 连续 >= 3s 且低于曲目活跃中位 RMS >= 4.0 dB 的舒缓呼吸段落
+    - silent_pauses: 高能爆发前 0.5s–3.0s、低于邻近 RMS >= 8.0 dB 的悬念静音停顿
+    - natural_outro_sec: target_duration_sec 附近 [max(30, T-15), T+20] 内的最佳自然收尾衰减点
+    """
+    breakdowns: list[dict[str, Any]] = []
+    silent_pauses: list[dict[str, Any]] = []
+    natural_outro_sec: float | None = None
+
+    if len(rms_1s_db) < 4:
+        return breakdowns, silent_pauses, natural_outro_sec
+
+    rms_arr = np.array(rms_1s_db, dtype=np.float64)
+    peak_1s = float(np.max(rms_arr))
+    active_floor = max(-55.0, peak_1s - 25.0)
+    active_vals = rms_arr[rms_arr >= active_floor]
+    active_median_db = float(np.median(active_vals)) if len(active_vals) >= 3 else float(np.median(rms_arr))
+
+    # 1. Breakdowns: 连续 >= 3s 且比活跃中位 RMS 低 >= 4.0 dB（排除纯数字静音 < -65 dB）
+    is_calm = (active_median_db - rms_arr >= 4.0) & (rms_arr > -65.0)
+    run_start: int | None = None
+    n_secs = len(rms_arr)
+    for sec in range(n_secs + 1):
+        in_run = sec < n_secs and bool(is_calm[sec])
+        if in_run:
+            if run_start is None:
+                run_start = sec
+        elif run_start is not None:
+            run_end = sec
+            run_dur = run_end - run_start
+            if run_dur >= 3:
+                seg_vals = rms_arr[run_start:run_end]
+                avg_db = float(np.mean(seg_vals))
+                drop_below = active_median_db - avg_db
+                if drop_below >= 4.0:
+                    breakdowns.append(
+                        {
+                            "start_sec": round(float(run_start), 2),
+                            "end_sec": round(min(duration_sec, float(run_end)), 2),
+                            "duration_sec": round(min(duration_sec, float(run_end)) - float(run_start), 2),
+                            "avg_db": round(avg_db, 2),
+                            "drop_below_median_db": round(drop_below, 2),
+                        }
+                    )
+            run_start = None
+
+    # 2. Silent pauses: 0.25s 分辨率下检测高能爆发前 0.5s–3.0s、低于邻近 RMS >= 8.0 dB 的悬念停顿
+    step_sec = 0.25
+    win_samples = max(1, int(round(sr * step_sec)))
+    n_bins = len(samples) // win_samples
+    if n_bins >= 16:
+        trimmed = samples[: n_bins * win_samples].reshape(n_bins, win_samples)
+        rms_q = np.sqrt(np.mean(trimmed.astype(np.float64) ** 2, axis=1) + 1e-12)
+        rms_q_db = 20.0 * np.log10(np.maximum(rms_q, 1e-6))
+
+        # 局部 ±5s（41 格 = 10.25s）75 分位参考能量：不受 0.5–3.0s 短暂停顿拖累
+        half_w = 20
+        local_ref = np.empty(n_bins, dtype=np.float64)
+        for i in range(n_bins):
+            lo = max(0, i - half_w)
+            hi = min(n_bins, i + half_w + 1)
+            local_ref[i] = float(np.percentile(rms_q_db[lo:hi], 75))
+
+        is_dip = (local_ref - rms_q_db) >= 8.0
+        dip_start: int | None = None
+        for b in range(n_bins + 1):
+            in_dip = b < n_bins and bool(is_dip[b])
+            if in_dip:
+                if dip_start is None:
+                    dip_start = b
+            elif dip_start is not None:
+                dip_end = b
+                dur_s = (dip_end - dip_start) * step_sec
+                if 0.5 <= dur_s <= 3.0 and dip_start >= 4 and dip_end <= n_bins - 4:
+                    before_slice = rms_q_db[max(0, dip_start - 8) : dip_start]
+                    after_slice = rms_q_db[dip_end : min(n_bins, dip_end + 12)]
+                    dip_slice = rms_q_db[dip_start:dip_end]
+                    before_db = float(np.mean(before_slice))
+                    after_db = float(np.mean(after_slice))
+                    adj_db = 0.5 * (before_db + after_db)
+                    dip_avg_db = float(np.mean(dip_slice))
+                    min_db = float(np.min(dip_slice))
+                    if (
+                        before_db > -45.0
+                        and (adj_db - dip_avg_db) >= 8.0
+                        and (after_db - dip_avg_db) >= 8.0
+                        and after_db >= active_median_db - 2.0
+                        and after_db >= before_db - 2.0
+                    ):
+                        silent_pauses.append(
+                            {
+                                "start_sec": round(dip_start * step_sec, 2),
+                                "end_sec": round(dip_end * step_sec, 2),
+                                "duration_sec": round(dur_s, 2),
+                                "min_db": round(min_db, 2),
+                            }
+                        )
+                dip_start = None
+
+    # 3. Natural outro: 在 [max(30, target_duration_sec - 15), target_duration_sec + 20] 内寻找 2–3s 能量骤降 >= 4.0 dB 的自然收尾点
+    win_lo = max(30.0, float(target_duration_sec) - 15.0)
+    win_hi = min(duration_sec - 2.0, float(target_duration_sec) + 20.0)
+    if win_hi >= win_lo and n_secs >= 6:
+        s_lo = max(3, int(math.ceil(win_lo)))
+        s_hi = min(n_secs - 2, int(math.floor(win_hi)))
+        best_score = -1e9
+        best_sec: float | None = None
+        grid = max(0.2, float(strong_beat_interval or 0.8))
+
+        for s in range(s_lo, s_hi + 1):
+            before_3s = float(np.mean(rms_arr[max(0, s - 3) : s]))
+            before_2s = float(np.mean(rms_arr[max(0, s - 2) : s]))
+            after_2s = float(np.mean(rms_arr[s : min(n_secs, s + 2)]))
+            after_3s = float(np.mean(rms_arr[s : min(n_secs, s + 3)]))
+            drop_db = max(before_3s - after_3s, before_2s - after_2s, before_3s - after_2s)
+            if drop_db >= 4.0 and max(before_3s, before_2s) >= active_median_db - 6.0:
+                score = drop_db - 0.15 * abs(float(s) - float(target_duration_sec))
+                if score > best_score:
+                    best_score = score
+                    best_sec = float(s)
+
+        if best_sec is not None:
+            q_sec = round(phase_sec + round((best_sec - phase_sec) / grid) * grid, 3)
+            if win_lo <= q_sec <= min(duration_sec, float(target_duration_sec) + 20.0):
+                natural_outro_sec = q_sec
+            else:
+                natural_outro_sec = round(best_sec, 3)
+
+    return breakdowns, silent_pauses, natural_outro_sec
 
 
 def _score_climax_shot(shot: dict[str, Any], idx: int, total_shots: int) -> float:
@@ -485,7 +786,7 @@ def _quantize_pass(
             if max_clip_d and max_clip_d > 0 and (start_sec + out_dur_sec > max_clip_d - 0.05):
                 max_frames = max(fps, int(math.floor((max_clip_d - 0.05 - start_sec) * fps)))
                 clamped_nf: int | None = None
-                step_idx = int(math.floor((timeline_in + max_frames / float(fps)) / grid))
+                step_idx = int(round((timeline_in + max_frames / float(fps)) / grid))
                 while step_idx >= 1:
                     cand_target = step_idx * grid
                     raw_cand_nf = int(round((cand_target - timeline_in) * fps))
@@ -522,18 +823,174 @@ def _quantize_pass(
     return round(prev_out, 3), total_frames
 
 
+def _enforce_duration_bounds(
+    shots: list[dict[str, Any]],
+    fps: int,
+    grid: float,
+    clip_max_dur: dict[str, float],
+    min_duration_sec: float | None,
+    max_duration_sec: float | None,
+    min_shot_sec: float,
+    max_shot_sec: float,
+    locked_target_idx: int | None = None,
+) -> tuple[float, int, int, bool]:
+    """在强拍网格步长（grid）上迭代微调各镜时长，使总时长落入 [min_duration_sec, max_duration_sec]，
+    严格遵守每个素材的原始 duration_sec、单镜 [min_shot_sec, max_shot_sec] 与 1.0x 原速红线。
+
+    返回 (actual_total_sec, total_frames, steps_applied, pre_drop_touched)。
+    """
+    if not shots:
+        return 0.0, 0, 0, False
+
+    eff_min_shot = max(float(min_shot_sec), grid, 1.0)
+    eff_max_shot = max(float(max_shot_sec), eff_min_shot)
+    tol = 1e-3
+    steps_applied = 0
+    pre_drop_touched = False
+
+    def _current_total() -> tuple[float, int]:
+        return _quantize_pass(shots, fps, grid, clip_max_dur=clip_max_dur)
+
+    total_sec, total_frames = _current_total()
+
+    # 优先调整 Drop 锁定镜头及其之后的镜头，尽量保持高潮撞 Drop 不偏移；耗尽后再调整前序镜头
+    if locked_target_idx is not None and 0 < locked_target_idx < len(shots):
+        tiers: list[list[int]] = [
+            list(range(locked_target_idx, len(shots))),
+            list(range(locked_target_idx - 1, -1, -1)),
+        ]
+    else:
+        tiers = [list(range(len(shots)))]
+
+    max_iters = max(40, len(shots) * 24)
+    for _ in range(max_iters):
+        need_expand = min_duration_sec is not None and total_sec < float(min_duration_sec) - tol
+        need_shrink = max_duration_sec is not None and total_sec > float(max_duration_sec) + tol
+        if not need_expand and not need_shrink:
+            break
+
+        if need_expand:
+            # 若扩大一拍会越过 max_duration_sec，停止避免反向超界
+            if max_duration_sec is not None and (total_sec + grid) > float(max_duration_sec) + tol:
+                break
+            progressed = False
+            for tier_indices in tiers:
+                # 优先拉长当前较短的镜头，使节奏均匀
+                order = sorted(
+                    tier_indices,
+                    key=lambda idx: (float(shots[idx]["end_sec"]) - float(shots[idx]["start_sec"]), idx),
+                )
+                for idx in order:
+                    s = shots[idx]
+                    st = float(s["start_sec"])
+                    en = float(s["end_sec"])
+                    cur_dur = en - st
+                    new_dur = cur_dur + grid
+                    if new_dur > eff_max_shot + 1e-6:
+                        continue
+                    max_clip_d = clip_max_dur.get(str(s.get("filename", ""))) or clip_max_dur.get(str(s.get("clip_id", "")))
+                    new_st = st
+                    new_en = st + new_dur
+                    if max_clip_d and max_clip_d > 0:
+                        limit_end = max_clip_d - 0.06 - (1.5 / float(fps))
+                        if new_en > limit_end + 1e-6:
+                            # 尝试向左回退 start_sec 以利用片段前段余量，预留整帧量化缓冲且严格不超 EOF
+                            shifted_st = limit_end - new_dur
+                            if shifted_st < -1e-6:
+                                continue
+                            new_st = max(0.0, shifted_st)
+                            new_en = new_st + new_dur
+                            if new_en > max_clip_d - 0.05 + 1e-6:
+                                continue
+
+                    old_st, old_en = s["start_sec"], s["end_sec"]
+                    s["start_sec"] = round(new_st, 3)
+                    s["end_sec"] = round(new_en, 3)
+                    cand_total, cand_frames = _current_total()
+                    if cand_total > total_sec + 1e-3 and (
+                        max_duration_sec is None or cand_total <= float(max_duration_sec) + tol
+                    ):
+                        total_sec, total_frames = cand_total, cand_frames
+                        steps_applied += 1
+                        if locked_target_idx is not None and idx < locked_target_idx:
+                            pre_drop_touched = True
+                        progressed = True
+                        break
+                    else:
+                        s["start_sec"], s["end_sec"] = old_st, old_en
+                        total_sec, total_frames = _current_total()
+                if progressed:
+                    break
+            if not progressed:
+                break
+
+        elif need_shrink:
+            # 若缩短一拍会跌破 min_duration_sec，停止避免反向超界
+            if min_duration_sec is not None and (total_sec - grid) < float(min_duration_sec) - tol:
+                break
+            progressed = False
+            for tier_indices in tiers:
+                # 优先缩短当前较长的镜头，保持节奏均衡
+                order = sorted(
+                    tier_indices,
+                    key=lambda idx: (-(float(shots[idx]["end_sec"]) - float(shots[idx]["start_sec"])), -idx),
+                )
+                for idx in order:
+                    s = shots[idx]
+                    st = float(s["start_sec"])
+                    en = float(s["end_sec"])
+                    cur_dur = en - st
+                    new_dur = cur_dur - grid
+                    if new_dur < eff_min_shot - 1e-6:
+                        continue
+
+                    old_en = s["end_sec"]
+                    s["end_sec"] = round(st + new_dur, 3)
+                    cand_total, cand_frames = _current_total()
+                    if cand_total < total_sec - 1e-3 and (
+                        min_duration_sec is None or cand_total >= float(min_duration_sec) - tol
+                    ):
+                        total_sec, total_frames = cand_total, cand_frames
+                        steps_applied += 1
+                        if locked_target_idx is not None and idx < locked_target_idx:
+                            pre_drop_touched = True
+                        progressed = True
+                        break
+                    else:
+                        s["end_sec"] = old_en
+                        total_sec, total_frames = _current_total()
+                if progressed:
+                    break
+            if not progressed:
+                break
+
+    return total_sec, total_frames, steps_applied, pre_drop_touched
+
+
 def align_shotlist_to_beats(
     shotlist: dict[str, Any],
     beats: dict[str, Any],
     lock_climax_to_drop: bool = True,
     climax_shot_id: str | None = None,
     media_inventory: dict[str, Any] | None = None,
+    min_duration_sec: float | None = None,
+    max_duration_sec: float | None = None,
+    min_shot_sec: float = 2.0,
+    max_shot_sec: float = 12.0,
 ) -> dict[str, Any]:
     """将分镜单所有镜头的出点/帧数按 target_fps 整帧量化至 strong_beat_interval_sec 网格，
-    并可选将高潮镜头入点精确锁定撞击音乐主 Drop 第一拍。
+    可选将高潮镜头入点精确锁定撞击音乐主 Drop 第一拍，并可选按 [min_duration_sec, max_duration_sec]
+    在强拍网格步长上迭代收敛总时长（严格遵守素材 EOF 与单镜时长上下界）。
 
     强制保持 speed=1.0 与 digital_nd=False，切点误差严格控制在 <= 1000/(2*fps) ms。
     """
+    if (
+        min_duration_sec is not None
+        and max_duration_sec is not None
+        and float(min_duration_sec) > float(max_duration_sec)
+    ):
+        raise ValueError(f"min_duration_sec ({min_duration_sec}) 不能大于 max_duration_sec ({max_duration_sec})")
+
     aligned = copy.deepcopy(shotlist)
     fps = int(aligned.get("target_fps", 24) or 24)
     aligned["target_fps"] = fps
@@ -575,7 +1032,10 @@ def align_shotlist_to_beats(
         for c in media_inventory.get("clips", []):
             d_val = float(c.get("duration_sec", 0.0) or 0.0)
             if d_val > 0:
-                clip_max_dur[str(c.get("filename", ""))] = d_val
+                if c.get("filename"):
+                    clip_max_dur[str(c["filename"])] = d_val
+                if c.get("id"):
+                    clip_max_dur[str(c["id"])] = d_val
 
     shots = aligned.get("shots", []) or []
     total_sec, total_frames = _quantize_pass(shots, fps, grid, clip_max_dur=clip_max_dur)
@@ -585,6 +1045,8 @@ def align_shotlist_to_beats(
         "locked": False,
         "reason": "未开启或未检测到有效音乐 Drop",
     }
+    locked_target_idx: int | None = None
+    locked_target_drop: dict[str, Any] | None = None
 
     if lock_climax_to_drop and len(shots) >= 3 and isinstance(beats, dict):
         sections = beats.get("sections") or _derive_bgm_sections(
@@ -683,6 +1145,8 @@ def align_shotlist_to_beats(
                 # 标记命中的高潮镜
                 for i, s in enumerate(shots):
                     s["drop_locked"] = (i == target_idx and abs(err_to_drop_ms) <= 120.0)
+                locked_target_idx = target_idx if abs(err_to_drop_ms) <= 120.0 else None
+                locked_target_drop = target_drop if locked_target_idx is not None else None
                 drop_lock_report = {
                     "enabled": True,
                     "locked": abs(err_to_drop_ms) <= 120.0,
@@ -699,7 +1163,41 @@ def align_shotlist_to_beats(
                     ),
                 }
 
+    # 可选总时长上下界收敛（在强拍网格步长上迭代扩/缩，绝不越过素材 EOF）
+    if (min_duration_sec is not None or max_duration_sec is not None) and shots:
+        total_sec, total_frames, _steps_applied, pre_drop_touched = _enforce_duration_bounds(
+            shots=shots,
+            fps=fps,
+            grid=grid,
+            clip_max_dur=clip_max_dur,
+            min_duration_sec=min_duration_sec,
+            max_duration_sec=max_duration_sec,
+            min_shot_sec=min_shot_sec,
+            max_shot_sec=max_shot_sec,
+            locked_target_idx=locked_target_idx,
+        )
+        if pre_drop_touched and locked_target_idx is not None and locked_target_drop is not None:
+            new_in = float(shots[locked_target_idx]["timeline_in_sec"])
+            err_to_drop_ms = round((new_in - locked_target_drop["tl_sec"]) * 1000.0, 1)
+            is_still_locked = abs(err_to_drop_ms) <= 120.0
+            for i, s in enumerate(shots):
+                s["drop_locked"] = (i == locked_target_idx and is_still_locked)
+            drop_lock_report["locked"] = is_still_locked
+            drop_lock_report["actual_in_sec"] = round(new_in, 3)
+            drop_lock_report["error_ms"] = err_to_drop_ms
+
+    tol = 1e-3
+    ok_min = (min_duration_sec is None) or (total_sec >= float(min_duration_sec) - tol)
+    ok_max = (max_duration_sec is None) or (total_sec <= float(max_duration_sec) + tol)
+    duration_bounds_report: dict[str, Any] = {
+        "min_duration_sec": round(float(min_duration_sec), 3) if min_duration_sec is not None else None,
+        "max_duration_sec": round(float(max_duration_sec), 3) if max_duration_sec is not None else None,
+        "actual_total_sec": total_sec,
+        "satisfied": bool(ok_min and ok_max),
+    }
+
     aligned["actual_total_sec"] = total_sec
     aligned["total_frames"] = total_frames
     aligned["drop_lock_report"] = drop_lock_report
+    aligned["duration_bounds_report"] = duration_bounds_report
     return aligned
