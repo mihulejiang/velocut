@@ -263,6 +263,34 @@ export interface BgmTrack {
   exists?: boolean;
 }
 
+/** 期次关联的骑迹（VeloTrace）活动。 */
+export interface VelotraceLink {
+  activity_id: string;
+  name: string;
+  start_time?: string | null;
+  web_url?: string | null;
+  gpx_file: string;
+  imported_at: string;
+}
+
+export interface VelotraceStatus {
+  base_url: string | null;
+  link_configured: boolean;
+  import_configured: boolean;
+}
+
+export interface VelotraceActivitySummary {
+  activity_id: string;
+  name: string;
+  start_time?: string | null;
+  start_date?: string | null;
+  distance_km: number;
+  elevation_gain_m?: number | null;
+  web_url?: string | null;
+  gps_point_count: number;
+  sensors: string[];
+}
+
 export interface EpisodeDetail {
   name: string;
   video_mode?: string;
@@ -279,6 +307,7 @@ export interface EpisodeDetail {
   disable_bgm?: boolean;
   custom_hud_mov?: string | null;
   style_note?: string;
+  velotrace?: VelotraceLink | null;
   gates: {
     gate_1_shotlist: GateRecord;
     gate_2_preview: GateRecord;

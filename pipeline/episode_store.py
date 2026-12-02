@@ -1023,6 +1023,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "video_mode_meta": video_mode_meta,
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
+        "velotrace": state.get("velotrace") or None,
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,
         "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),

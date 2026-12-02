@@ -40,3 +40,11 @@ episodes/*/01_analysis/multicam_sync.json
 # Runtime logs
 *.log
 .studio_server.pid
+
+# Local secrets (VeloTrace API key etc.) — see .env.example
+.env
+.env.*
+!.env.example
+
+# Rides imported from VeloTrace (personal GPS tracks)
+episodes/*/01_analysis/velotrace/

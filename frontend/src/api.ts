@@ -1,4 +1,4 @@
-import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, VideoModeMeta } from './types';
+import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, VelotraceActivitySummary, VelotraceLink, VelotraceStatus, VideoModeMeta } from './types';
 
 export function mediaUrl(relPath: string): string {
   if (!relPath) return '';
@@ -223,6 +223,19 @@ export const api = {
     }
     return data;
   },
+
+  getVelotraceStatus: () => apiRequest<VelotraceStatus>('/api/velotrace/status'),
+
+  getVelotraceActivity: (ref: string) =>
+    apiRequest<{ ok: boolean; activity: VelotraceActivitySummary }>(
+      `/api/velotrace/activities/${encodeURIComponent(ref)}`
+    ),
+
+  importVelotrace: (name: string, activity: string) =>
+    apiRequest<{ ok: boolean; velotrace: VelotraceLink; summary: VelotraceActivitySummary; reused: boolean }>(
+      `/api/episodes/${encodeURIComponent(name)}/velotrace-import`,
+      { method: 'POST', body: JSON.stringify({ activity }) }
+    ),
 
   analyzeTelemetry: (name: string, telemetry_file: string) =>
     apiRequest<{ ok: boolean; telemetry_summary: any; telemetry_file: string }>(

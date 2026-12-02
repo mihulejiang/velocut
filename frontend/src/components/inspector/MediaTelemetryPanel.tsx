@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Crosshair, Filter, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
-import type { EpisodeDetail, HudThemeMeta } from '../../types';
+import { Crosshair, ExternalLink, Filter, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
+import type { EpisodeDetail, HudThemeMeta, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
 
@@ -34,6 +34,8 @@ export function MediaTelemetryPanel({
   const hudScaleId = useId();
   const hudOpacityId = useId();
   const [telePath, setTelePath] = useState('');
+  const [vtStatus, setVtStatus] = useState<VelotraceStatus | null>(null);
+  const [vtRef, setVtRef] = useState('');
   const [customHudMov, setCustomHudMov] = useState('');
   const [offsetSec, setOffsetSec] = useState('0.0');
   const [syncEvents, setSyncEvents] = useState([
@@ -52,6 +54,27 @@ export function MediaTelemetryPanel({
   useEffect(() => {
     setTelePath(episode.telemetry_file || '');
   }, [episode.name, episode.telemetry_file]);
+
+  useEffect(() => {
+    api.getVelotraceStatus().then(setVtStatus).catch(() => setVtStatus(null));
+  }, []);
+
+  const importFromVelotrace = async (ref: string) => {
+    setBusy(true);
+    try {
+      const r = await api.importVelotrace(episode.name, ref);
+      onToast(
+        r.reused ? `骑迹轨迹未变化，沿用 ${r.velotrace.gpx_file.split('/').pop()}` : `已从骑迹导入：${r.summary.name}`,
+        'ok'
+      );
+      setVtRef('');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     setCustomHudMov(episode.custom_hud_mov || '');
@@ -354,6 +377,58 @@ export function MediaTelemetryPanel({
             </div>
           </div>
         </div>
+
+        {episode.velotrace ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px]">
+            <span className="min-w-0 truncate text-[var(--text-secondary)]">
+              骑迹活动：<span className="text-[var(--text-primary)]">{episode.velotrace.name}</span>
+              {episode.velotrace.start_time ? ` · ${episode.velotrace.start_time.slice(0, 10)}` : ''}
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              {episode.velotrace.web_url && (
+                <a
+                  href={episode.velotrace.web_url}
+                  target="_blank"
+                  rel="noopener"
+                  className="inline-flex items-center gap-1 text-sky-300 hover:underline"
+                >
+                  在骑迹中查看
+                  <ExternalLink className="size-3" />
+                </a>
+              )}
+              {vtStatus?.import_configured && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => importFromVelotrace(episode.velotrace!.activity_id)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
+                >
+                  重新导入
+                </button>
+              )}
+            </span>
+          </div>
+        ) : (
+          vtStatus?.import_configured && (
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={vtRef}
+                onChange={(e) => setVtRef(e.target.value)}
+                placeholder="骑迹活动 ID 或链接"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                disabled={busy || !vtRef.trim()}
+                onClick={() => importFromVelotrace(vtRef.trim())}
+                className="rounded-lg border border-sky-500/50 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/10 disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                从骑迹导入
+              </button>
+            </div>
+          )
+        )}
 
         <div className="flex gap-1.5">
           <input

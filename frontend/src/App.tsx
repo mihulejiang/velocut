@@ -28,6 +28,8 @@ import type {
   HealthResponse,
   LogEntry,
   PresetsBundle,
+  VelotraceActivitySummary,
+  VelotraceStatus,
   VideoModeMeta,
 } from './types';
 import { api } from './api';
@@ -70,6 +72,7 @@ export default function App() {
     name: '',
     raw_dir: '',
     telemetry_file: '',
+    velotrace_activity: '',
     use_hud: false,
     video_mode: 'safa_cinema',
     style_note: 'SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR + 零假 ND）',
@@ -139,6 +142,29 @@ export default function App() {
   useEffect(() => {
     bootstrap();
   }, [bootstrap]);
+
+  // 骑迹（VeloTrace）活动页跳转过来时带 ?velotrace_activity=<id>：预填新建期次
+  const [velotraceStatus, setVelotraceStatus] = useState<VelotraceStatus | null>(null);
+  const [velotracePreview, setVelotracePreview] = useState<VelotraceActivitySummary | null>(null);
+  useEffect(() => {
+    api.getVelotraceStatus().then(setVelotraceStatus).catch(() => setVelotraceStatus(null));
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('velotrace_activity');
+    if (!ref) return;
+    params.delete('velotrace_activity');
+    const rest = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    setNewEpForm((f) => ({ ...f, velotrace_activity: ref }));
+    setNewEpOpen(true);
+    api
+      .getVelotraceActivity(ref)
+      .then(({ activity }) => {
+        setVelotracePreview(activity);
+        const safeName = `${activity.start_date || ''}_${activity.name}`.replace(/[\\/\x00]|\.\./g, '-').replace(/^_/, '');
+        setNewEpForm((f) => ({ ...f, name: f.name || safeName }));
+      })
+      .catch((e: any) => toast(`读取骑迹活动失败：${e.message}`, 'err'));
+  }, [toast]);
 
   useEffect(() => {
     if (currentName) loadEpisodeDetail(currentName);
@@ -608,9 +634,24 @@ export default function App() {
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await api.createEpisode(newEpForm);
+              const { velotrace_activity: vtRaw, ...createPayload } = newEpForm;
+              const vtRef = velotraceStatus?.import_configured ? vtRaw.trim() : '';
+              await api.createEpisode(vtRef ? { ...createPayload, telemetry_file: '' } : createPayload);
               setNewEpOpen(false);
               toast(`已创建期次 ${newEpForm.name}`, 'ok');
+              if (vtRaw.trim() && !vtRef) {
+                toast('未配置骑迹 API Key，期次未关联骑迹活动', 'info');
+              }
+              if (vtRef) {
+                try {
+                  const r = await api.importVelotrace(newEpForm.name, vtRef);
+                  toast(`已关联骑迹活动：${r.summary.name}（${r.summary.gps_point_count} 个轨迹点）`, 'ok');
+                } catch (err: any) {
+                  toast(`期次已创建，但骑迹导入失败：${err.message}`, 'err');
+                }
+              }
+              setVelotracePreview(null);
+              setNewEpForm((f) => ({ ...f, velotrace_activity: '' }));
               await bootstrap();
               setCurrentName(newEpForm.name);
             } catch (err: any) {
@@ -641,15 +682,42 @@ export default function App() {
             />
           </label>
           <label className="block space-y-1 text-xs">
-            <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>
+            <span className="text-[var(--text-secondary)]">
+              可选：骑迹活动 ID 或链接
+              {velotraceStatus && !velotraceStatus.import_configured && (
+                <span className="ms-1 text-[var(--text-muted)]">（未配置 VELOTRACE_URL / VELOTRACE_API_KEY，无法导入）</span>
+              )}
+            </span>
             <input
               type="text"
-              value={newEpForm.telemetry_file}
-              onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
-              placeholder="/Users/.../ride.fit"
+              value={newEpForm.velotrace_activity}
+              onChange={(e) => {
+                setVelotracePreview(null);
+                setNewEpForm({ ...newEpForm, velotrace_activity: e.target.value });
+              }}
+              placeholder="http://localhost:8080/activity/…"
               className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
             />
+            {velotracePreview && (
+              <span className="block text-[11px] text-[var(--text-muted)]">
+                {velotracePreview.name} · {velotracePreview.start_date} · {velotracePreview.distance_km} km ·{' '}
+                {velotracePreview.gps_point_count} 个轨迹点
+                {velotracePreview.sensors.length ? ` · ${velotracePreview.sensors.join(' / ')}` : ''}
+              </span>
+            )}
           </label>
+          {!(newEpForm.velotrace_activity.trim() && velotraceStatus?.import_configured) && (
+            <label className="block space-y-1 text-xs">
+              <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>
+              <input
+                type="text"
+                value={newEpForm.telemetry_file}
+                onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
+                placeholder="/Users/.../ride.fit"
+                className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+              />
+            </label>
+          )}
           <div className="space-y-1.5 text-xs">
             <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
             <div className="grid grid-cols-2 gap-1.5">

@@ -29,6 +29,7 @@ from pipeline import (
     renderer,
     route_intro,
     telemetry,
+    velotrace_link,
     voiceover,
 )
 from pipeline.orchestrator import ORCHESTRATOR
@@ -481,6 +482,20 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/velotrace/status":
+                self._send_json(velotrace_link.status())
+                return
+
+            m_vt = re.match(r"^/api/velotrace/activities/([^/]+)$", path)
+            if m_vt:
+                try:
+                    pkg = velotrace_link.fetch_ride_package(urllib.parse.unquote(m_vt.group(1)))
+                except velotrace_link.VeloTraceError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                    return
+                self._send_json({"ok": True, "activity": velotrace_link.summarize_package(pkg)})
+                return
+
             if path == "/api/episodes":
                 eps = episode_store.list_episodes()
                 for ep in eps:
@@ -642,6 +657,15 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if m_ep:
                 ep_name = urllib.parse.unquote(m_ep.group(1))
                 sub = m_ep.group(2)
+
+                if sub == "/velotrace-import":
+                    try:
+                        result = velotrace_link.import_into_episode(ep_name, body.get("activity"))
+                    except velotrace_link.VeloTraceError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                        return
+                    self._send_json({"ok": True, **result})
+                    return
 
                 if sub == "/shotlist/align-beats":
                     bgm_filename = str(body.get("bgm_filename", "")).strip()
