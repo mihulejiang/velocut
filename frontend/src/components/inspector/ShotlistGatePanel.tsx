@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Plus, Save, ShieldCheck, Star, Trash2, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Plus, Save, ShieldCheck, Star, Trash2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types';
 import { api, fmtTime } from '../../api';
 import { cn, StatusPill } from '../ui';
+import { RawClipPreview } from './RawClipPreview';
 
 const TRANSITIONS: Array<[string, string]> = [
   ['beat_cut', '踩点硬切'],
@@ -42,6 +43,7 @@ export function ShotlistGatePanel({
   const [maxDurSec, setMaxDurSec] = useState('');
   const [gate1Comment, setGate1Comment] = useState('');
   const [busy, setBusy] = useState(false);
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
 
   useEffect(() => {
     if (episode.shotlist) {
@@ -56,6 +58,14 @@ export function ShotlistGatePanel({
   }, [episode.name, episode.video_mode, episode.shotlist_filename, episode.shotlist?.shots?.length]);
 
   const clips = episode.media_inventory?.clips || [];
+  const curationByFile = new Map(
+    (episode.clip_curation?.clips || []).map((c: any) => [String(c.filename), c] as [string, any])
+  );
+  const TIER_STYLE: Record<string, [string, string]> = {
+    highlight: ['高光', 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'],
+    candidate: ['备选', 'bg-sky-500/10 text-sky-300 border-sky-400/25'],
+    skip_suggested: ['建议跳过', 'bg-rose-500/15 text-rose-300 border-rose-400/30'],
+  };
   const shots = draft?.shots || [];
   const totalShotDur = shots.reduce((s, x) => s + Math.max(0, Number(x.end_sec) - Number(x.start_sec)), 0);
   const hardCutRatio = shots.length
@@ -84,6 +94,7 @@ export function ShotlistGatePanel({
     next.shots.splice(to, 0, item);
     setDraft(next);
     setDirty(true);
+    setPreviewIdx(null);
   };
 
   const addShot = () => {
@@ -311,6 +322,18 @@ export function ShotlistGatePanel({
                   <span className="tabular-nums rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-bold text-orange-300">
                     {shot.shot_id}
                   </span>
+                  {(() => {
+                    const cur = curationByFile.get(shot.filename);
+                    const style = cur ? TIER_STYLE[cur.curation_tier] : undefined;
+                    return style ? (
+                      <span
+                        title={(cur.reasons || []).join('；')}
+                        className={cn('rounded border px-1 py-[1px] text-[9.5px] font-semibold', style[1])}
+                      >
+                        {style[0]} {cur.score}
+                      </span>
+                    ) : null;
+                  })()}
                   {shot.drop_locked && (
                     <span className="rounded bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
                       ⚡Drop
@@ -331,6 +354,18 @@ export function ShotlistGatePanel({
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewIdx(previewIdx === idx ? null : idx)}
+                    aria-label={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
+                    title={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
+                    className={cn(
+                      'p-1 cursor-pointer',
+                      previewIdx === idx ? 'text-sky-300' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    {previewIdx === idx ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                  </button>
                   <button
                     type="button"
                     onClick={() => moveShot(idx, -1)}
@@ -355,6 +390,7 @@ export function ShotlistGatePanel({
                       next.shots.splice(idx, 1);
                       setDraft(next);
                       setDirty(true);
+                      setPreviewIdx(null);
                     }}
                     aria-label="删除镜头"
                     className="p-1 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
@@ -393,6 +429,30 @@ export function ShotlistGatePanel({
                   className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-[10.5px]"
                 />
               </div>
+
+              {previewIdx === idx && (
+                <RawClipPreview
+                  episodeName={episode.name}
+                  filename={shot.filename}
+                  startSec={Number(shot.start_sec)}
+                  endSec={Number(shot.end_sec)}
+                  onSetIn={(sec) => {
+                    if (sec >= Number(shot.end_sec)) {
+                      onToast('入点必须早于出点', 'err');
+                      return;
+                    }
+                    updateShot(idx, { start_sec: sec });
+                  }}
+                  onSetOut={(sec) => {
+                    if (sec <= Number(shot.start_sec)) {
+                      onToast('出点必须晚于入点', 'err');
+                      return;
+                    }
+                    updateShot(idx, { end_sec: sec });
+                  }}
+                  onToast={onToast}
+                />
+              )}
 
               <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
                 <select

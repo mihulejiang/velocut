@@ -224,6 +224,15 @@ export const api = {
     return data;
   },
 
+  rawClipUrl: (name: string, filename: string) =>
+    `/api/episodes/${encodeURIComponent(name)}/raw-clip?file=${encodeURIComponent(filename)}`,
+
+  makeRawClipProxy: (name: string, file: string) =>
+    apiRequest<{ ok: boolean; rel_path: string }>(`/api/episodes/${encodeURIComponent(name)}/raw-clip/proxy`, {
+      method: 'POST',
+      body: JSON.stringify({ file }),
+    }),
+
   getVelotraceStatus: () => apiRequest<VelotraceStatus>('/api/velotrace/status'),
 
   getVelotraceActivity: (ref: string) =>

@@ -26,6 +26,7 @@ from pipeline import (
     inspector,
     multicam,
     qa_publish,
+    raw_preview,
     renderer,
     route_intro,
     telemetry,
@@ -554,6 +555,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         pk["markdown_rel_path"] = pk["md_rel_path"]
                     self._send_json(detail)
                     return
+                if sub == "/raw-clip":
+                    fname = urllib.parse.parse_qs(parsed.query).get("file", [""])[0]
+                    self._serve_file(raw_preview.resolve_raw_clip(ep_name, fname), allow_range=True)
+                    return
                 if sub == "/shotlist":
                     sl, fn = episode_store.load_shotlist(ep_name)
                     self._send_json({"shotlist": sl, "filename": fn})
@@ -571,6 +576,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_json({"error": f"Unknown GET endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
         except FileNotFoundError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
@@ -657,6 +664,11 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if m_ep:
                 ep_name = urllib.parse.unquote(m_ep.group(1))
                 sub = m_ep.group(2)
+
+                if sub == "/raw-clip/proxy":
+                    proxy = raw_preview.ensure_preview_proxy(ep_name, body.get("file"))
+                    self._send_json({"ok": True, "rel_path": config.safe_rel_path(proxy)})
+                    return
 
                 if sub == "/velotrace-import":
                     try:

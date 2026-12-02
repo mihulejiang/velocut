@@ -37,8 +37,8 @@
 
 | 智能体 | 核心模块 | 阶段与产出 |
 | :--- | :--- | :--- |
-| **MediaTelemetryInspector** | `pipeline/inspector.py`, `pipeline/telemetry.py` | Phase 0：原片只读 `ffprobe` 体检（自动跳过 `.lrv`）、FreeFrame 检测、风噪/动态分析、缩略图接触表、`.fit`/`.gpx` 解析 |
-| **VisualDirector** | `pipeline/inspector.py`, `pipeline/episode_store.py` | Phase 1：数据 + 接触表双维挑高光，生成 4 幕全原速分镜单并触发 **强制闸门 1（分镜审批）** |
+| **MediaTelemetryInspector** | `pipeline/inspector.py`, `pipeline/telemetry.py` | Phase 0：原片只读 `ffprobe` 体检（自动跳过 `.lrv`）、FreeFrame 检测、风噪/动态分析、缩略图接触表、`.fit`/`.gpx` 解析；体检后自动粗筛素材（高光 / 备选 / 建议跳过），启用 HUD 时自动预估校时偏移（仅作参考，仍须 ≥2 事件点人工核验） |
+| **VisualDirector** | `pipeline/inspector.py`, `pipeline/episode_store.py` | Phase 1：数据 + 接触表双维挑高光，生成 4 幕全原速分镜单（剔除建议跳过的废片、优先高光；BGM 舒缓段与悬念停顿处切到呼吸过渡混音，片长向音乐自然收尾点收束）并触发 **强制闸门 1（分镜审批）** |
 | **MusicBeatArchitect** | `pipeline/beat_sync.py` | Phase 2：匹配 `assets/bgm/` 曲库、检测强拍与 Drop 结构、整帧拍点量化（目标误差 `≤ ±20ms`） |
 | **RenderHudEngineer** | `pipeline/hud_renderer.py`, `pipeline/renderer.py` | Phase 3–5：≥2 视觉事件点 HUD 校时、先调色后叠透明 HUD、通透 HDR 调色、EBU R128 混音，渲染递增 `-vN` 成片 |
 | **QualityAssuranceReviewer** | `pipeline/qa_publish.py` | Phase 4–5：`ffprobe` + 响度复核 + 6 帧抽检，触发 **强制闸门 2（预览验收）**；终版阶段生成封面、CC-BY 发布文案与 `.fcpxml` |
@@ -47,7 +47,7 @@
 
 - **前端技术栈**：React 19 + React Flow（`@xyflow/react`）+ Tailwind CSS v4 + WaveSurfer.js + TypeScript（Vite 构建产物位于 `web/`）。
 - **后端服务**：Python 原生 HTTP 服务，提供 REST API、SSE 实时运行日志与 HTTP Range 音视频流播放。
-- **核心交互**：多智能体 DAG 画布、Inspector 抽屉、接触表大图看片、分镜单可视编辑、16 首合规 CC-BY / CC0 曲库试听、HUD 皮肤画廊对比与双事件点 `offset_sec` 校准、一键导出发布包及 `02_work/` 历史缓存安全清理。
+- **核心交互**：多智能体 DAG 画布、Inspector 抽屉、接触表大图看片、分镜单可视编辑（卡片内只读预览原片、一键设为入点/出点、试看本镜；浏览器解码不了时自动生成 `02_work/preview_proxy/` H.264 预览代理）、16 首合规 CC-BY / CC0 曲库试听、HUD 皮肤画廊对比与双事件点 `offset_sec` 校准、一键导出发布包及 `02_work/` 历史缓存安全清理。
 
 ### 5. 通透 HDR 调色与 EBU R128 音频混音
 

@@ -87,6 +87,7 @@ if stage == "stage1_analyze_and_draft":
 请执行：
 1. 使用 python3 调用 pipeline.episode_store（如期次不存在则 create_episode(..., video_mode='{video_mode}', use_hud={use_hud})；如已存在则按需同步 video_mode/use_hud/custom_hud_mov 设置），随后调用 pipeline.inspector.inspect_episode_media('{episode_name}') 完成原片只读 ffprobe 体检、FreeFrame 检测、风噪/动态分析及接触表生成。
 2. 如提供了遥测文件，调用 pipeline.telemetry.analyze_episode_telemetry('{episode_name}', '{telemetry_file}') 输出遥测摘要与双事件点同步候选。
+3. 调用 pipeline.inspector.build_clip_curation_scores('{episode_name}') 自动粗筛素材（highlight / candidate / skip_suggested）；如启用 HUD 且已解析遥测，再调用 pipeline.telemetry.auto_estimate_hud_offset('{episode_name}') 预估校时偏移（仅供参考，仍须 ≥2 事件点人工核验）。两步失败只记警告，不阻断体检。
 {mode_extra_prompt}
 核查产物文件已生成并返回结构化体检摘要。""",
             "schema": {

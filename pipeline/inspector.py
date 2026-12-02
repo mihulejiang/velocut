@@ -681,6 +681,53 @@ def inspect_episode_media(
     }
 
 
+def _apply_music_structure(
+    draft: dict[str, Any],
+    beats: dict[str, Any],
+    bgm_start_sec: float,
+    outro_target_sec: float | None,
+) -> dict[str, Any]:
+    """按 BGM 乐段结构调整自动草稿的混音分组：舒缓段与悬念停顿处切到"呼吸过渡"，让破风/环境声浮上来。
+
+    只在生成草稿时调用，不改用户已审批分镜；人声口播与末镜收尾分组保持不变。
+    """
+    breakdowns = [
+        (float(b["start_sec"]) - bgm_start_sec, float(b["end_sec"]) - bgm_start_sec)
+        for b in beats.get("breakdowns") or []
+        if isinstance(b, dict) and b.get("start_sec") is not None and b.get("end_sec") is not None
+    ]
+    pauses = [
+        float(p.get("start_sec", p.get("time_sec", 0.0))) - bgm_start_sec
+        for p in beats.get("silent_pauses") or []
+        if isinstance(p, dict) and (p.get("start_sec") is not None or p.get("time_sec") is not None)
+    ]
+    shots = draft.get("shots") or []
+    breathing: list[str] = []
+    for idx, shot in enumerate(shots):
+        if idx == len(shots) - 1 or shot.get("audio_group") in ("voiceover", "finale_sunset"):
+            continue
+        t_in = shot.get("timeline_in_sec")
+        t_out = shot.get("timeline_out_sec")
+        if t_in is None or t_out is None or float(t_out) <= float(t_in):
+            continue
+        t_in, t_out = float(t_in), float(t_out)
+        overlap = sum(max(0.0, min(t_out, b_end) - max(t_in, b_start)) for b_start, b_end in breakdowns)
+        in_breakdown = overlap >= 0.5 * (t_out - t_in)
+        has_pause = any(t_in <= p < t_out for p in pauses)
+        if in_breakdown or has_pause:
+            shot["audio_group"] = "clean_239"
+            reason = "BGM 舒缓段" if in_breakdown else "BGM 悬念停顿"
+            shot["notes"] = f"{shot.get('notes', '')} [{reason}：呼吸过渡，凸显破风与环境声]".strip()
+            breathing.append(str(shot.get("shot_id")))
+    return {
+        "breakdown_count": len(breakdowns),
+        "silent_pause_count": len(pauses),
+        "breathing_shots": breathing,
+        "natural_outro_target_sec": outro_target_sec,
+        "actual_total_sec": draft.get("actual_total_sec"),
+    }
+
+
 def auto_draft_shotlist(
     episode_name: str,
     target_duration_sec: float | None = None,
@@ -716,6 +763,28 @@ def auto_draft_shotlist(
     if not valid_clips:
         raise ValueError("没有可用于编排分镜的有效平面视频素材")
 
+    # 读取自动粗筛结果：剔除建议跳过的废片（剩余不足 3 段时保留），高光素材排序加权
+    curation = load_json(analysis_dir / "clip_curation.json", default=None)
+    curation_by_file: dict[str, dict[str, Any]] = {}
+    if isinstance(curation, dict):
+        for item in curation.get("clips", []) or []:
+            if isinstance(item, dict) and item.get("filename"):
+                curation_by_file[str(item["filename"])] = item
+    curation_report: dict[str, Any] = {"applied": bool(curation_by_file), "skipped_files": [], "kept_skip_suggested": False}
+    if curation_by_file:
+        kept = [
+            c
+            for c in valid_clips
+            if (curation_by_file.get(str(c["filename"])) or {}).get("curation_tier") != "skip_suggested"
+        ]
+        if len(kept) >= 3:
+            curation_report["skipped_files"] = [
+                str(c["filename"]) for c in valid_clips if c not in kept
+            ]
+            valid_clips = kept
+        elif len(kept) < len(valid_clips):
+            curation_report["kept_skip_suggested"] = True
+
     # 确定主体帧率与目标分辨率
     fps_vals = [int(round(float(c.get("fps") or _parse_fps(c.get("avg_frame_rate")) or 24))) for c in valid_clips]
     target_fps = max(set(fps_vals), key=fps_vals.count) if fps_vals else 24
@@ -740,7 +809,27 @@ def auto_draft_shotlist(
                 episode_dir=ep_dir,
             )
 
+    # 旧版 beats.json 没有乐段结构（breakdowns / silent_pauses / natural_outro_sec）时按原曲目重新分析
+    if isinstance(beats_data, dict) and "breakdowns" not in beats_data and beats_data.get("file"):
+        if Path(str(beats_data["file"])).is_file():
+            beats_data = analyze_bgm_beats(
+                Path(str(beats_data["file"])), target_duration_sec=eff_target_dur, episode_dir=ep_dir
+            )
+
     grid = float((beats_data or {}).get("strong_beat_interval_sec") or 0.8)
+    bgm_start_tl = float(
+        (beats_data or {}).get("selected_bgm_start_sec")
+        if (beats_data or {}).get("selected_bgm_start_sec") is not None
+        else (beats_data or {}).get("phase_sec", 0.0) or 0.0
+    )
+    # 音乐自然收尾点落在目标时长附近时，以它为片长目标，让片尾跟着音乐自然收束
+    outro_target_sec: float | None = None
+    raw_outro = (beats_data or {}).get("natural_outro_sec")
+    if raw_outro is not None and eff_mode != "voiceover_guide":
+        outro_tl = float(raw_outro) - bgm_start_tl
+        if 0.75 * eff_target_dur <= outro_tl <= 1.35 * eff_target_dur:
+            outro_target_sec = round(outro_tl, 3)
+            eff_target_dur = outro_target_sec
     clip_angle_map = (mc_sync or {}).get("clip_angle_map", {}) if isinstance(mc_sync, dict) else {}
     vo_per_clip = (vo_analysis or {}).get("per_clip", {}) if isinstance(vo_analysis, dict) else {}
 
@@ -851,6 +940,13 @@ def auto_draft_shotlist(
                 }
             )
 
+    _CURATION_BONUS = {"highlight": 15.0, "candidate": 0.0, "skip_suggested": -15.0}
+    for cand in candidates:
+        cur = curation_by_file.get(str(cand["filename"])) or {}
+        cand["curation_tier"] = cur.get("curation_tier")
+        cand["curation_score"] = cur.get("score")
+        cand["curation_bonus"] = _CURATION_BONUS.get(str(cur.get("curation_tier")), 0.0)
+
     emit_progress(progress_cb, 65, f"按「{mode_meta['name']}」节奏编排分镜并对齐强拍...")
 
     # 多机位模式：尽量交替排布 cam_a 与副机位/无人机空镜，并依据声纹/时间同步 offset_sec 精确对齐副机位窗口
@@ -929,9 +1025,16 @@ def auto_draft_shotlist(
         for b_idx, idxs in enumerate(buckets):
             b_cands = [candidates[int(i)] for i in idxs]
             if b_idx == 2 or eff_mode == "voiceover_guide":
-                b_cands.sort(key=lambda x: -(x["motion_score"] + x["clean_ratio"] * 30.0 + (40.0 if x.get("is_voiceover") else 0.0)))
+                b_cands.sort(
+                    key=lambda x: -(
+                        x["motion_score"]
+                        + x["clean_ratio"] * 30.0
+                        + (40.0 if x.get("is_voiceover") else 0.0)
+                        + x.get("curation_bonus", 0.0)
+                    )
+                )
             else:
-                b_cands.sort(key=lambda x: -x["motion_score"])
+                b_cands.sort(key=lambda x: -(x["motion_score"] + x.get("curation_bonus", 0.0)))
             chosen = sorted(b_cands[:per_bucket], key=lambda x: (x["clip_order"], x["start_sec"]))
             selected.extend(chosen)
 
@@ -951,6 +1054,7 @@ def auto_draft_shotlist(
         "group_multicam": ["Act1 集结发车", "Act2 集团拉扯", "Act3 多机位超车", "Act4 冲线收尾"],
         "touring_story": ["晨光出发", "正午攀爬", "午后巡航", "落日归途"],
     }
+    _TIER_LABEL = {"highlight": "高光", "candidate": "备选", "skip_suggested": "建议跳过"}
     act_names = act_map_by_mode.get(eff_mode, ["Act1 晨光出发", "Act2 提速追风", "Act3 巡航呼吸", "Act4 高潮收尾"])
     shots: list[dict[str, Any]] = []
     total_picks = len(final_picks)
@@ -1003,7 +1107,8 @@ def auto_draft_shotlist(
             "transition_in": trans_in,
             "audio_group": audio_group,
             "hud_enabled": bool(state.get("use_hud", mode_meta.get("default_use_hud", False))),
-            "notes": f"{angle_tag}{'口播人声段' if p.get('is_voiceover') else '高动态骑行片段'}（动态 {p['motion_score']}）{tel_note}{sync_note}",
+            "notes": f"{angle_tag}{'口播人声段' if p.get('is_voiceover') else '高动态骑行片段'}（动态 {p['motion_score']}）{tel_note}{sync_note}"
+            + (f" [粗筛 {_TIER_LABEL.get(p['curation_tier'], p['curation_tier'])} {p['curation_score']}分]" if p.get("curation_tier") else ""),
         }
         if p.get("multicam_synced"):
             shot_item["multicam_synced"] = True
@@ -1028,9 +1133,17 @@ def auto_draft_shotlist(
 
     lock_drop = bool(mode_meta.get("lock_climax_to_drop", True))
     if isinstance(beats_data, dict):
-        draft = align_shotlist_to_beats(draft, beats_data, lock_climax_to_drop=lock_drop, media_inventory=media_inv)
+        bounds: dict[str, float] = {}
+        if outro_target_sec is not None:
+            bounds = {"min_duration_sec": outro_target_sec - grid, "max_duration_sec": outro_target_sec + grid}
+        draft = align_shotlist_to_beats(
+            draft, beats_data, lock_climax_to_drop=lock_drop, media_inventory=media_inv, **bounds
+        )
+        draft["music_structure_report"] = _apply_music_structure(draft, beats_data, bgm_start_tl, outro_target_sec)
     else:
         draft = align_shotlist_to_beats(draft, {"strong_beat_interval_sec": grid}, lock_climax_to_drop=False)
+
+    draft["curation_report"] = curation_report
 
     draft_json_path = analysis_dir / "shotlist_draft.json"
     draft_md_path = analysis_dir / "shotlist_draft.md"

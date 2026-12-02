@@ -412,6 +412,25 @@ class MultiAgentOrchestrator:
                     self._emit_log(episode_name, run_id, agent_id, f"同步体检遥测文件: {tele_file}")
                     tele_res = telemetry.analyze_episode_telemetry(episode_name, tele_file, progress_cb=cb)
                     artifacts.append("01_analysis/telemetry_summary.json")
+                # 体检后自动粗筛：给每段素材打分分层，供视觉编导跳过废片、优先高光
+                curation_res = None
+                if options.get("run_curation", True):
+                    try:
+                        self._emit_log(episode_name, run_id, agent_id, "自动粗筛：综合遥测速度、风噪、地平线与曝光为素材打分...")
+                        curation_res = inspector.build_clip_curation_scores(episode_name)
+                        artifacts.append("01_analysis/clip_curation.json")
+                    except Exception as exc:  # 粗筛失败不阻断体检
+                        self._emit_log(episode_name, run_id, agent_id, f"自动粗筛未完成：{exc}", level="warn")
+                # 启用 HUD 且有遥测时自动预估校时偏移（仅写辅助报告，不替代 ≥2 事件点人工核验）
+                offset_res = None
+                ep_state = episode_store.get_episode_state(episode_name)
+                if tele_res and bool(options.get("use_hud", ep_state.get("use_hud"))) and options.get("run_auto_offset", True):
+                    try:
+                        self._emit_log(episode_name, run_id, agent_id, "HUD 已启用：自动抽取码表特写预估校时偏移（仅供核验参考）...")
+                        offset_res = telemetry.auto_estimate_hud_offset(episode_name)
+                        artifacts.append("01_analysis/hud_sync_assist.json")
+                    except Exception as exc:
+                        self._emit_log(episode_name, run_id, agent_id, f"校时预估未完成：{exc}", level="warn")
                 vo_res = None
                 mc_res = None
                 if video_mode == "voiceover_guide" or options.get("run_voiceover_vad"):
@@ -433,8 +452,21 @@ class MultiAgentOrchestrator:
                     extra_tags.append(f"人声VAD {vo_res.get('speech_clip_count', 0)}段")
                 if mc_res:
                     extra_tags.append(f"多机位 {mc_res.get('angle_count', 1)}机位")
+                if curation_res:
+                    extra_tags.append(
+                        f"粗筛 高光{curation_res.get('highlight_count', 0)}/建议跳过{curation_res.get('skip_suggested_count', 0)}"
+                    )
+                if offset_res and offset_res.get("suggested_offset_sec") is not None:
+                    extra_tags.append(f"预估偏移 {float(offset_res['suggested_offset_sec']):+.1f}s（待人工核验）")
                 summary = f"体检完成：{clip_n} 段原片{ff_warn}" + (f" · {' / '.join(extra_tags)}" if extra_tags else "")
-                result = {"inventory": inv, "telemetry": tele_res, "voiceover": vo_res, "multicam": mc_res}
+                result = {
+                    "inventory": inv,
+                    "telemetry": tele_res,
+                    "voiceover": vo_res,
+                    "multicam": mc_res,
+                    "clip_curation": curation_res,
+                    "hud_sync_assist": offset_res,
+                }
 
             elif agent_id == "visual_director":
                 target_dur = float(options.get("target_duration_sec") or mode_meta.get("default_duration_sec", 90.0))
