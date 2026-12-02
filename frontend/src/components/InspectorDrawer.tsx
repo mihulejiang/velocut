@@ -189,7 +189,13 @@ export function InspectorDrawer({
         )}
 
         {(nodeKey === 'visual_director' || nodeKey === 'gate_1_shotlist') && (
-          <ShotlistGatePanel episode={episode} bgmTracks={bgmTracks} onRefresh={onRefresh} onToast={onToast} />
+          <ShotlistGatePanel
+            episode={episode}
+            bgmTracks={bgmTracks}
+            colorPresets={presets?.color?.presets || {}}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
         )}
 
         {nodeKey === 'music_architect' && (

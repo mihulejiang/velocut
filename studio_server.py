@@ -563,6 +563,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     sl, fn = episode_store.load_shotlist(ep_name)
                     self._send_json({"shotlist": sl, "filename": fn})
                     return
+                if sub == "/exports/cleanup-plan":
+                    self._send_json(qa_publish.plan_export_cleanup(ep_name))
+                    return
                 if sub == "/cleanup-plan":
                     plan = qa_publish.plan_work_cleanup(ep_name)
                     for it in plan.get("items", []):
@@ -962,6 +965,20 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         fx = qa_publish.export_fcpxml(ep_name)
                         fcpxml_rel = fx.get("rel_path")
                     self._send_json({"ok": True, "publish_kit": kit, "fcpxml_rel_path": fcpxml_rel})
+                    return
+
+                if sub == "/exports/select-final":
+                    sel = qa_publish.select_final(ep_name, body.get("filename"), str(body.get("comment") or ""))
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "select_final"})
+                    self._send_json({"ok": True, "selected_final": sel})
+                    return
+
+                if sub == "/exports/trash":
+                    if body.get("confirm") is not True:
+                        raise ValueError("移到废纸篓需要确认（confirm=true）")
+                    res = qa_publish.trash_exports(ep_name, body.get("filenames"))
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "trash_exports"})
+                    self._send_json({"ok": True, **res})
                     return
 
                 if sub == "/cleanup":

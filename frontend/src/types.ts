@@ -94,6 +94,8 @@ export interface ShotItem {
   drop_locked?: boolean;
   transition_in?: string;
   audio_group?: string;
+  /** 单镜调色预设；不填时渲染按幕次/备注关键词在整期日光与落日预设间自动选择。 */
+  color_preset?: string;
   notes?: string;
 }
 
@@ -309,6 +311,7 @@ export interface EpisodeDetail {
   custom_hud_mov?: string | null;
   style_note?: string;
   velotrace?: VelotraceLink | null;
+  selected_final?: { filename: string; selected_at: string; comment?: string } | null;
   gates: {
     gate_1_shotlist: GateRecord;
     gate_2_preview: GateRecord;

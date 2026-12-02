@@ -24,6 +24,23 @@ export function QaPublishPanel({
   } | null>(null);
   const [cleanupSelected, setCleanupSelected] = useState<string[]>([]);
   const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
+  type ExportPlan = Awaited<ReturnType<typeof api.getExportCleanupPlan>>;
+  const [exportPlan, setExportPlan] = useState<ExportPlan | null>(null);
+  const [exportSelected, setExportSelected] = useState<string[]>([]);
+  const [trashConfirmOpen, setTrashConfirmOpen] = useState(false);
+
+  const loadExportPlan = async () => {
+    try {
+      const plan = await api.getExportCleanupPlan(episode.name);
+      setExportPlan(plan);
+      setExportSelected(plan.items.filter((i) => i.recommended).map((i) => i.filename));
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    }
+  };
+  const trashMb = (exportPlan?.items || [])
+    .filter((i) => exportSelected.includes(i.filename))
+    .reduce((s, i) => s + i.size_mb, 0);
 
   const exports = episode.exports || [];
   const latestExport = exports[exports.length - 1];
@@ -179,6 +196,141 @@ export function QaPublishPanel({
           </div>
         )}
       </div>
+
+      {/* 03_export 版本管理：选定终版 + 旧版本移到废纸篓 */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold">
+            导出版本管理
+            <span className="ms-1.5 font-normal text-[var(--text-muted)]">
+              选定终版：{episode.selected_final?.filename || '未选定'}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={loadExportPlan}
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] hover:bg-white/5 cursor-pointer"
+          >
+            {exportPlan ? '刷新' : '查看版本'}
+          </button>
+        </div>
+        {exportPlan && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] text-[var(--text-secondary)]">
+              共 <strong className="tabular-nums">{exportPlan.total_mb} MB</strong>，建议移走{' '}
+              <strong className="tabular-nums text-emerald-400">{exportPlan.reclaimable_mb} MB</strong>
+              （选定终版与闸门 2 审批版本受保护）
+            </div>
+            {exportPlan.items.map((it) => {
+              const isFinal = it.kind === 'final' || it.kind === 'vertical';
+              const isSelected = exportPlan.selected_final === it.filename;
+              return (
+                <div
+                  key={it.filename}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <label className={cn('flex items-center gap-2 min-w-0', !it.protected && 'cursor-pointer')}>
+                    <input
+                      type="checkbox"
+                      disabled={it.protected}
+                      checked={exportSelected.includes(it.filename)}
+                      onChange={(e) =>
+                        setExportSelected((prev) =>
+                          e.target.checked ? [...prev, it.filename] : prev.filter((x) => x !== it.filename)
+                        )
+                      }
+                    />
+                    <span className="font-mono truncate">{it.filename}</span>
+                    <span
+                      className={cn(
+                        'rounded px-1 text-[9.5px] shrink-0',
+                        it.protected
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : it.recommended
+                            ? 'bg-white/5 text-[var(--text-muted)]'
+                            : 'bg-amber-500/15 text-amber-300'
+                      )}
+                    >
+                      {it.reason}
+                    </span>
+                  </label>
+                  <span className="flex items-center gap-2 shrink-0">
+                    {isFinal && !isSelected && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.selectFinal(episode.name, it.filename);
+                            onToast(`已选定终版 ${it.filename}`, 'ok');
+                            await onRefresh();
+                            await loadExportPlan();
+                          } catch (e: any) {
+                            onToast(e.message, 'err');
+                          }
+                        }}
+                        className="text-sky-300 hover:underline cursor-pointer"
+                      >
+                        设为选定终版
+                      </button>
+                    )}
+                    <span className="tabular-nums text-[var(--text-muted)]">{it.size_mb} MB</span>
+                  </span>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              disabled={exportSelected.length === 0}
+              onClick={() => setTrashConfirmOpen(true)}
+              className="w-full rounded-lg border border-rose-500/40 bg-rose-500/12 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-35 cursor-pointer"
+            >
+              把已选 {exportSelected.length} 个版本移到废纸篓…
+            </button>
+          </div>
+        )}
+      </div>
+
+      <StudioDialog
+        open={trashConfirmOpen}
+        onClose={() => setTrashConfirmOpen(false)}
+        title="确认把旧版本移到废纸篓"
+        subtitle="文件移到 macOS 废纸篓，清空废纸篓前都能在访达里恢复；选定终版与闸门 2 审批版本不会被移动"
+      >
+        <div className="space-y-4 w-[min(420px,80vw)]">
+          <div className="rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3 font-mono text-xs space-y-1">
+            {exportSelected.map((n) => (
+              <div key={n}>• 03_export/{n}</div>
+            ))}
+            <div className="pt-1 text-[var(--text-secondary)]">共 {trashMb.toFixed(2)} MB</div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setTrashConfirmOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await api.trashExports(episode.name, exportSelected);
+                  setTrashConfirmOpen(false);
+                  onToast(`已移到废纸篓 ${res.moved.length} 个版本，释放 ${res.freed_mb} MB`, 'ok');
+                  await onRefresh();
+                  await loadExportPlan();
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                }
+              }}
+              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+            >
+              移到废纸篓
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
 
       {/* Safe 02_work Cleanup */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">

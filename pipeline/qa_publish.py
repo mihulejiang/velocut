@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -31,6 +32,7 @@ from pipeline.episode_store import (
     get_episode_dir,
     get_episode_state,
     load_shotlist,
+    save_episode_state,
 )
 
 
@@ -1245,3 +1247,144 @@ def execute_work_cleanup(episode_name: str, target_names: list[str]) -> dict[str
         "skipped": skipped,
         "freed_mb": round(freed_mb, 2),
     }
+
+
+# ---------------------------------------------------------------------------
+# 03_export 导出版本管理：选定终版 + 旧版本移到废纸篓（可恢复）
+# ---------------------------------------------------------------------------
+
+_EXPORT_NAME_RE = re.compile(r"^(preview|final|vertical)-v(\d+)\.mp4$")
+#: 旧版本移动的目标；测试中可替换为临时目录。
+TRASH_DIR: Path = Path.home() / ".Trash"
+
+
+def _export_file(ep_dir: Path, filename: Any) -> Path:
+    """校验并返回 03_export 下的成片路径（只接受直接位于 03_export 的 .mp4 文件名）。"""
+    name = str(filename or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name or name.startswith(".") or not name.lower().endswith(".mp4"):
+        raise PermissionError(f"安全拦截：非法成片文件名：{filename!r}")
+    export_dir = (ep_dir / "03_export").resolve()
+    target = (export_dir / name).resolve()
+    if target.parent != export_dir:
+        raise PermissionError(f"安全拦截：成片必须位于 03_export 内：{filename!r}")
+    if not target.is_file():
+        raise FileNotFoundError(f"成片不存在：{name}")
+    return target
+
+
+def select_final(episode_name: str, filename: Any, comment: str = "") -> dict[str, Any]:
+    """把一个终版记为"已选定"。渲染新版本不会覆盖这条记录。"""
+    ep_dir = get_episode_dir(episode_name)
+    target = _export_file(ep_dir, filename)
+    if not _EXPORT_NAME_RE.match(target.name) or target.name.startswith("preview-"):
+        raise ValueError("只能把终版（final-vN / vertical-vN）设为选定版本")
+    state = get_episode_state(episode_name)
+    prev = (state.get("selected_final") or {}).get("filename")
+    state["selected_final"] = {"filename": target.name, "selected_at": now_iso(), "comment": str(comment or "").strip()}
+    state["final_status"] = "accepted"
+    state["latest_final"] = target.name
+    save_episode_state(episode_name, state)
+    append_production_log(
+        episode_name,
+        "选定终版",
+        "\n".join(
+            [
+                f"- **选定版本**：`{target.name}`" + (f"（原选定：`{prev}`）" if prev and prev != target.name else ""),
+                f"- **备注**：{comment.strip() if comment else '（无）'}",
+                "- **说明**：之后渲染新版本不会改变选定记录；选定版本在版本清理中受保护。",
+            ]
+        ),
+    )
+    return state["selected_final"]
+
+
+def plan_export_cleanup(episode_name: str) -> dict[str, Any]:
+    """只读列出 03_export 各成片版本与清理建议。未选定终版时不建议清理任何文件。"""
+    ep_dir = get_episode_dir(episode_name)
+    state = get_episode_state(episode_name)
+    selected = (state.get("selected_final") or {}).get("filename")
+    gate2_version = ((state.get("gates") or {}).get("gate_2_preview") or {}).get("version")
+    sel_match = _EXPORT_NAME_RE.match(selected or "")
+    sel_kind, sel_ver = (sel_match.group(1), int(sel_match.group(2))) if sel_match else (None, None)
+
+    items: list[dict[str, Any]] = []
+    export_dir = ep_dir / "03_export"
+    files = sorted(
+        (p for p in export_dir.iterdir() if p.is_file() and p.suffix.lower() == ".mp4" and not p.name.startswith(".")),
+        key=lambda p: p.name,
+    ) if export_dir.is_dir() else []
+    for fp in files:
+        m = _EXPORT_NAME_RE.match(fp.name)
+        kind, ver = (m.group(1), int(m.group(2))) if m else ("other", 0)
+        protected = False
+        removable = False
+        if fp.name == selected:
+            protected, reason = True, "已选定终版"
+        elif fp.name == gate2_version:
+            protected, reason = True, "闸门 2 已审批的预览（终版依据）"
+        elif not selected:
+            reason = "尚未选定终版，暂不建议清理"
+        elif kind == sel_kind and ver < (sel_ver or 0):
+            removable, reason = True, "早于选定终版的旧终版"
+        elif kind == sel_kind:
+            reason = "晚于选定终版，可能仍待审看"
+        elif kind == "preview":
+            removable, reason = True, "选定终版之前的预览版"
+        else:
+            reason = "其他成片，请人工确认"
+        items.append(
+            {
+                "filename": fp.name,
+                "kind": kind,
+                "version": ver,
+                "size_mb": round(fp.stat().st_size / (1024 * 1024), 2),
+                "protected": protected,
+                "recommended": removable,
+                "reason": reason,
+            }
+        )
+    return {
+        "episode_name": episode_name,
+        "selected_final": selected,
+        "gate2_version": gate2_version,
+        "total_mb": round(sum(i["size_mb"] for i in items), 2),
+        "reclaimable_mb": round(sum(i["size_mb"] for i in items if i["recommended"]), 2),
+        "items": items,
+    }
+
+
+def trash_exports(episode_name: str, filenames: list[Any]) -> dict[str, Any]:
+    """把指定旧版本移到废纸篓（可恢复），拒绝选定终版与闸门 2 审批版本。"""
+    if not isinstance(filenames, list) or not filenames:
+        raise ValueError("请选择要移到废纸篓的版本")
+    ep_dir = get_episode_dir(episode_name)
+    plan = plan_export_cleanup(episode_name)
+    protected = {i["filename"] for i in plan["items"] if i["protected"]}
+    targets = [_export_file(ep_dir, name) for name in filenames]
+    for t in targets:
+        if t.name in protected:
+            raise PermissionError(f"安全拦截：{t.name} 是选定终版或闸门 2 审批版本，不能移走")
+
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+    moved: list[dict[str, Any]] = []
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for t in targets:
+        size_mb = round(t.stat().st_size / (1024 * 1024), 2)
+        dest = TRASH_DIR / f"{episode_name}__{t.name}"
+        if dest.exists():
+            dest = TRASH_DIR / f"{episode_name}__{t.stem}-{stamp}{t.suffix}"
+        shutil.move(str(t), str(dest))
+        moved.append({"filename": t.name, "size_mb": size_mb, "trash_name": dest.name})
+    freed = round(sum(m["size_mb"] for m in moved), 2)
+    append_production_log(
+        episode_name,
+        "导出版本移到废纸篓",
+        "\n".join(
+            [
+                f"- **选定终版**：`{plan['selected_final'] or '未选定'}`（受保护，未移动）",
+                "- **已移到废纸篓**：" + ", ".join(f"`{m['filename']}` ({m['size_mb']} MB)" for m in moved),
+                f"- **释放空间**：`{freed} MB`（清空废纸篓前可在访达中恢复，恢复时文件名带 `{episode_name}__` 前缀）",
+            ]
+        ),
+    )
+    return {"episode_name": episode_name, "moved": moved, "freed_mb": freed}

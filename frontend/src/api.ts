@@ -336,6 +336,35 @@ export const api = {
       reclaimable_mb: number;
     }>(`/api/episodes/${encodeURIComponent(name)}/cleanup-plan`),
 
+  getExportCleanupPlan: (name: string) =>
+    apiRequest<{
+      selected_final: string | null;
+      gate2_version: string | null;
+      total_mb: number;
+      reclaimable_mb: number;
+      items: Array<{
+        filename: string;
+        kind: string;
+        version: number;
+        size_mb: number;
+        protected: boolean;
+        recommended: boolean;
+        reason: string;
+      }>;
+    }>(`/api/episodes/${encodeURIComponent(name)}/exports/cleanup-plan`),
+
+  selectFinal: (name: string, filename: string, comment = '') =>
+    apiRequest<{ ok: boolean; selected_final: { filename: string } }>(
+      `/api/episodes/${encodeURIComponent(name)}/exports/select-final`,
+      { method: 'POST', body: JSON.stringify({ filename, comment }) }
+    ),
+
+  trashExports: (name: string, filenames: string[]) =>
+    apiRequest<{ ok: boolean; moved: Array<{ filename: string; size_mb: number }>; freed_mb: number }>(
+      `/api/episodes/${encodeURIComponent(name)}/exports/trash`,
+      { method: 'POST', body: JSON.stringify({ filenames, confirm: true }) }
+    ),
+
   executeCleanup: (name: string, target_names: string[]) =>
     apiRequest<{ ok: boolean; deleted: string[]; freed_mb: number }>(
       `/api/episodes/${encodeURIComponent(name)}/cleanup`,

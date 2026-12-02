@@ -646,8 +646,8 @@ def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
         f"- **BGM**：{bgm_desc}",
         "- **红线策略**：`speed = 1.0x`（全原速，零阶跃加速）、`digital_nd = false`（彻底禁用后期模拟假 ND 模糊）",
         "",
-        "| 镜号 | 幕次 | 源文件 | 入点-出点 (s) | 速度 | 帧数 / 时长 | 时间线 (s) | 拍点误差 | 转场 | 音频组 | HUD | 画面内容 |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| 镜号 | 幕次 | 源文件 | 入点-出点 (s) | 速度 | 帧数 / 时长 | 时间线 (s) | 拍点误差 | 转场 | 音频组 | 调色 | HUD | 画面内容 |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
 
     for s in shots:
@@ -669,7 +669,7 @@ def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
         notes = str(s.get("notes", "")).replace("|", "/")
         lines.append(
             f"| **{sid}** | {act} | `{cid}` | `{st:.2f}–{en:.2f}` | `{spd:.1f}x` | "
-            f"{nf}f / {odur:.2f}s | `{tin:.2f}–{tout:.2f}` | `{err_s}` | `{trans}` | `{ag}` | {hud_flag} | {notes} |"
+            f"{nf}f / {odur:.2f}s | `{tin:.2f}–{tout:.2f}` | `{err_s}` | `{trans}` | `{ag}` | {s.get('color_preset') or '自动'} | {hud_flag} | {notes} |"
         )
 
     return "\n".join(lines) + "\n"
@@ -1024,6 +1024,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
         "velotrace": state.get("velotrace") or None,
+        "selected_final": state.get("selected_final") or None,
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,
         "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),

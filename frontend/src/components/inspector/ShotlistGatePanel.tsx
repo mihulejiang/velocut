@@ -24,14 +24,19 @@ const AUDIO_GROUPS = [
   ['voiceover', '人声口播'],
 ];
 
+/** 与 renderer._pick_preset_for_shot 相同的关键词：命中时自动用落日预设，否则用整期日光预设。 */
+const GOLDEN_KEYWORDS = ['Act4', '落日', '黄昏', '夕阳', '暮色', 'sunset', 'golden'];
+
 export function ShotlistGatePanel({
   episode,
   bgmTracks,
+  colorPresets,
   onRefresh,
   onToast,
 }: {
   episode: EpisodeDetail;
   bgmTracks: BgmTrack[];
+  colorPresets: Record<string, Record<string, any>>;
   onRefresh: () => Promise<void>;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
@@ -454,7 +459,7 @@ export function ShotlistGatePanel({
                 />
               )}
 
-              <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
+              <div className="grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-1.5">
                 <select
                   value={shot.transition_in || 'beat_cut'}
                   onChange={(e) => updateShot(idx, { transition_in: e.target.value })}
@@ -479,6 +484,28 @@ export function ShotlistGatePanel({
                       {l}
                     </option>
                   ))}
+                </select>
+                <select
+                  value={shot.color_preset || ''}
+                  onChange={(e) => updateShot(idx, { color_preset: e.target.value || undefined })}
+                  aria-label="单镜调色"
+                  title="单镜调色预设"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                >
+                  <option value="">
+                    {(() => {
+                      const text = `${shot.act || ''} ${shot.notes || ''} ${shot.audio_group || ''}`;
+                      return GOLDEN_KEYWORDS.some((k) => text.includes(k)) ? '自动 · 落日' : '自动 · 整期默认';
+                    })()}
+                  </option>
+                  {Object.entries(colorPresets).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v?.label || v?.name || k}
+                    </option>
+                  ))}
+                  {shot.color_preset && !(shot.color_preset in colorPresets) && (
+                    <option value={shot.color_preset}>{shot.color_preset}（预设已不存在）</option>
+                  )}
                 </select>
                 <label className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] px-1 cursor-pointer">
                   <input
