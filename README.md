@@ -61,8 +61,8 @@
 骑迹是独立仓库的骑行轨迹平台。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
 
 - **骑迹 → VeloCut**：骑迹活动页的"用这次骑行剪 vlog"打开 `http://127.0.0.1:8765/?velotrace_activity=<活动 ID>`，自动弹出新建期次并预填活动。
-- **VeloCut → 骑迹**：服务端用 `VELOTRACE_URL` 和活动所有者的只读 API Key（`VELOTRACE_API_KEY`，只勾选 `activities:read`）读取 `GET /api/v1/activities/{id}/ride-package`。数据包会转成带心率、踏频、速度、功率扩展的 GPX，并设为期次遥测文件，同时记录活动 ID 和回链。API Key 只在服务端使用，不下发浏览器。
-- **配置**：复制 `.env.example` 为 `.env` 后填写，`start_studio.sh` 启动时会自动加载；`.env` 不入库。未配置 Key 时，仍可手动填 `.fit` / `.gpx` 路径。
+- **VeloCut → 骑迹**：服务端读取 `GET /api/v1/activities/{id}/ride-package`，把数据包转成带心率、踏频、速度、功率扩展的 GPX，设为期次遥测文件，并记录活动 ID 和回链。
+- **配置**：本地使用无需配置，默认连 `http://localhost:8080`，用骑迹的本地免登录模式取令牌（缓存到过期前）。如果骑迹部署到别处或关闭了免登录，再在 `.env` 里设 `VELOTRACE_URL`、`VELOTRACE_API_KEY`（只勾选 `activities:read`），见 `.env.example`。凭据只在服务端使用，不下发浏览器。
 - **落盘位置**：导入的数据保存在 `episodes/<期次>/01_analysis/velotrace/`，不写 `00_raw`；内容变化时按 `-v2` 递增另存。该目录含个人 GPS 轨迹，已加入 `.gitignore`。
 - **校时**：导入只提供遥测，HUD 叠加前仍须完成 ≥2 个视觉事件点校时。
 - **契约**：`velotrace.ride-package` 第 1 版，定义在骑迹仓库的 `docs/integrate/ride-package.md`。遇到不认识的格式或版本时直接拒绝。

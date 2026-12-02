@@ -1,7 +1,9 @@
 """与 VeloTrace（骑迹）互通：按活动读取骑行数据包，转成 GPX 交给现有遥测 / HUD 流程。
 
 两个项目是独立仓库，只通过 HTTP 通信：
-- VeloTrace 地址与只读 API Key 来自环境变量 ``VELOTRACE_URL`` / ``VELOTRACE_API_KEY``，只在服务端使用，不下发浏览器。
+- 骑迹地址取 ``VELOTRACE_URL``，默认 ``http://localhost:8080``。
+- 鉴权：配置了 ``VELOTRACE_API_KEY`` 就用 Key；没配时走骑迹的本地免登录（``/auth/local-sign-in``），
+  令牌缓存到过期前，本地使用无需任何配置。凭据只在服务端使用，不下发浏览器。
 - 数据契约见 VeloTrace 仓库 ``docs/integrate/ride-package.md``（``velotrace.ride-package`` 第 1 版）。
 - 导入结果写入 ``episodes/<期次>/01_analysis/velotrace/``，不碰 ``00_raw``，同名文件不覆盖、递增 ``-v2``。
 """
@@ -12,6 +14,8 @@ import bisect
 import json
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,6 +37,11 @@ SUPPORTED_FORMAT_VERSIONS = {1}
 #: 非 GPS 点（心率、功率等）并入最近 GPS 点时允许的最大时间差（秒）。
 MERGE_TOLERANCE_SEC = 1.0
 REQUEST_TIMEOUT_SEC = 30.0
+DEFAULT_VELOTRACE_URL = "http://localhost:8080"
+
+#: 本地免登录拿到的访问令牌（进程内缓存，过期前复用，避免每次导入都新建一个会话）。
+_LOCAL_TOKEN: dict[str, Any] = {"token": None, "expires_at": 0.0}
+_LOCAL_TOKEN_LOCK = threading.Lock()
 
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
@@ -43,7 +52,7 @@ class VeloTraceError(RuntimeError):
 
 def get_config() -> dict[str, Any]:
     """读取互通配置；地址规范化为不带结尾斜杠的 http(s) 源。"""
-    base = (os.environ.get("VELOTRACE_URL") or "").strip().rstrip("/")
+    base = (os.environ.get("VELOTRACE_URL") or DEFAULT_VELOTRACE_URL).strip().rstrip("/")
     key = (os.environ.get("VELOTRACE_API_KEY") or "").strip()
     if base and not re.match(r"^https?://[^\s\"'<>]+$", base):
         base = ""
@@ -56,7 +65,8 @@ def status() -> dict[str, Any]:
     return {
         "base_url": cfg["base_url"],
         "link_configured": bool(cfg["base_url"]),
-        "import_configured": bool(cfg["base_url"] and cfg["api_key"]),
+        "import_configured": bool(cfg["base_url"]),
+        "auth": "api_key" if cfg["api_key"] else "local_sign_in",
     }
 
 
@@ -77,25 +87,74 @@ def parse_activity_ref(text: Any) -> str:
     return candidate.lower()
 
 
+def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False) -> str:
+    """用骑迹本地免登录取访问令牌；缓存到过期前 30 秒。"""
+    with _LOCAL_TOKEN_LOCK:
+        if not refresh and _LOCAL_TOKEN["token"] and time.time() < _LOCAL_TOKEN["expires_at"]:
+            return str(_LOCAL_TOKEN["token"])
+        req = urllib.request.Request(
+            f"{base_url}/api/v1/auth/local-sign-in",
+            data=b"",
+            method="POST",
+            headers={"Accept": "application/json", "User-Agent": "VeloCut"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise VeloTraceError(
+                    "骑迹没有开启本地免登录模式（LOCAL_AUTO_SIGN_IN_USERNAME），请改配 VELOTRACE_API_KEY"
+                ) from exc
+            raise VeloTraceError(f"骑迹本地免登录失败：HTTP {exc.code}") from exc
+        except urllib.error.URLError as exc:
+            raise VeloTraceError(f"无法连接骑迹（{base_url}）：{exc.reason}") from exc
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if not token:
+            raise VeloTraceError("骑迹本地免登录没有返回访问令牌")
+        ttl = float(body.get("expires_in") or 300)
+        _LOCAL_TOKEN.update(token=token, expires_at=time.time() + max(0.0, ttl - 30))
+        return str(token)
+
+
+def _get_json(url: str, headers: dict[str, str], timeout: float) -> Any:
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "VeloCut", **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC) -> dict[str, Any]:
-    """用只读 API Key 读取一次骑行的数据包，并检查格式版本。"""
+    """读取一次骑行的数据包（有 Key 用 Key，否则本地免登录），并检查格式版本。"""
     cfg = get_config()
-    if not cfg["base_url"] or not cfg["api_key"]:
-        raise VeloTraceError("未配置 VELOTRACE_URL 或 VELOTRACE_API_KEY，无法从骑迹导入")
+    if not cfg["base_url"]:
+        raise VeloTraceError("VELOTRACE_URL 不是有效的 http(s) 地址，无法从骑迹导入")
     activity_id = parse_activity_ref(activity_id)
     url = f"{cfg['base_url']}/api/v1/activities/{activity_id}/ride-package"
-    req = urllib.request.Request(url, headers={"X-API-Key": cfg["api_key"], "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise VeloTraceError("骑迹拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）") from exc
-        if exc.code == 404:
-            raise VeloTraceError(f"骑迹中找不到该活动，或它不属于 API Key 的所有者：{activity_id}") from exc
-        if exc.code == 429:
-            raise VeloTraceError("骑迹请求过于频繁，请稍后再试") from exc
-        raise VeloTraceError(f"骑迹返回 HTTP {exc.code}") from exc
+        try:
+            if cfg["api_key"]:
+                payload = _get_json(url, {"X-API-Key": cfg["api_key"]}, timeout)
+            else:
+                token = _local_access_token(cfg["base_url"], timeout=timeout)
+                try:
+                    payload = _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 401:
+                        raise
+                    token = _local_access_token(cfg["base_url"], timeout=timeout, refresh=True)
+                    payload = _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise VeloTraceError(
+                    "骑迹拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）"
+                    if cfg["api_key"]
+                    else "骑迹拒绝了本地免登录令牌"
+                ) from exc
+            if exc.code == 404:
+                raise VeloTraceError(f"骑迹中找不到该活动，或它不属于当前账号：{activity_id}") from exc
+            if exc.code == 429:
+                raise VeloTraceError("骑迹请求过于频繁，请稍后再试") from exc
+            raise VeloTraceError(f"骑迹返回 HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
         raise VeloTraceError(f"无法连接骑迹（{cfg['base_url']}）：{exc.reason}") from exc
     except json.JSONDecodeError as exc:

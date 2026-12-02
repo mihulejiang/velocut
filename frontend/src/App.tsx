@@ -640,7 +640,7 @@ export default function App() {
               setNewEpOpen(false);
               toast(`已创建期次 ${newEpForm.name}`, 'ok');
               if (vtRaw.trim() && !vtRef) {
-                toast('未配置骑迹 API Key，期次未关联骑迹活动', 'info');
+                toast('VELOTRACE_URL 无效，期次未关联骑迹活动', 'info');
               }
               if (vtRef) {
                 try {
@@ -685,7 +685,7 @@ export default function App() {
             <span className="text-[var(--text-secondary)]">
               可选：骑迹活动 ID 或链接
               {velotraceStatus && !velotraceStatus.import_configured && (
-                <span className="ms-1 text-[var(--text-muted)]">（未配置 VELOTRACE_URL / VELOTRACE_API_KEY，无法导入）</span>
+                <span className="ms-1 text-[var(--text-muted)]">（VELOTRACE_URL 无效，无法导入）</span>
               )}
             </span>
             <input

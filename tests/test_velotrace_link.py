@@ -21,6 +21,7 @@ from pipeline import config, episode_store, telemetry, velotrace_link
 
 ACTIVITY_ID = "3f2a9c1e-5b7d-4e2f-9a11-0c6d8e4b7a52"
 API_KEY = "test-key-not-a-secret"
+LOCAL_TOKEN = "local-token-for-tests"
 
 
 def _package(**overrides: Any) -> dict[str, Any]:
@@ -55,18 +56,38 @@ def _package(**overrides: Any) -> dict[str, Any]:
 class _FakeVeloTrace:
     """临时端口上的假骑迹服务：校验 X-API-Key，按路径返回数据包。"""
 
-    def __init__(self, package: dict[str, Any]) -> None:
+    def __init__(self, package: dict[str, Any], *, local_mode: bool = True) -> None:
         fake = self
         self.package = package
+        self.local_mode = local_mode
         self.seen_keys: list[str | None] = []
+        self.sign_ins = 0
+        self.valid_tokens = {LOCAL_TOKEN}
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args: Any) -> None:  # noqa: D401 - 静默
                 return
 
+            def _json(self, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                if self.path != "/api/v1/auth/local-sign-in" or not fake.local_mode:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                fake.sign_ins += 1
+                self._json({"access_token": LOCAL_TOKEN, "token_type": "bearer", "expires_in": 900})
+
             def do_GET(self) -> None:
                 fake.seen_keys.append(self.headers.get("X-API-Key"))
-                if self.headers.get("X-API-Key") != API_KEY:
+                bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+                if self.headers.get("X-API-Key") != API_KEY and bearer not in fake.valid_tokens:
                     self.send_response(401)
                     self.end_headers()
                     return
@@ -139,6 +160,7 @@ class ParseAndConvertTests(unittest.TestCase):
 
 class FetchAndImportTests(unittest.TestCase):
     def setUp(self) -> None:
+        velotrace_link._LOCAL_TOKEN.update(token=None, expires_at=0.0)
         self._tmp = tempfile.TemporaryDirectory()
         self.episodes_dir = Path(self._tmp.name) / "episodes"
         self.episodes_dir.mkdir()
@@ -162,14 +184,36 @@ class FetchAndImportTests(unittest.TestCase):
             st = velotrace_link.status()
         self.assertEqual(st["base_url"], "http://velotrace.test")
         self.assertTrue(st["import_configured"])
+        self.assertEqual(st["auth"], "api_key")
         self.assertNotIn(API_KEY, json.dumps(st))
 
     def test_fetch_without_config_or_with_a_rejected_key_explains_why(self) -> None:
-        with mock.patch.dict(os.environ, {"VELOTRACE_URL": "", "VELOTRACE_API_KEY": ""}):
-            with self.assertRaisesRegex(velotrace_link.VeloTraceError, "未配置"):
+        with mock.patch.dict(os.environ, {"VELOTRACE_URL": "ftp://x", "VELOTRACE_API_KEY": ""}):
+            with self.assertRaisesRegex(velotrace_link.VeloTraceError, "VELOTRACE_URL"):
                 velotrace_link.fetch_ride_package(ACTIVITY_ID)
         with _FakeVeloTrace(_package()) as fake, self._env(fake.url, key="wrong"):
             with self.assertRaisesRegex(velotrace_link.VeloTraceError, "API Key"):
+                velotrace_link.fetch_ride_package(ACTIVITY_ID)
+
+    def test_defaults_to_local_velotrace_without_any_config(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            st = velotrace_link.status()
+        self.assertEqual(st["base_url"], "http://localhost:8080")
+        self.assertEqual((st["import_configured"], st["auth"]), (True, "local_sign_in"))
+
+    def test_without_a_key_signs_in_locally_once_and_renews_a_rejected_token(self) -> None:
+        with _FakeVeloTrace(_package()) as fake, self._env(fake.url, key=""):
+            velotrace_link.fetch_ride_package(ACTIVITY_ID)
+            velotrace_link.fetch_ride_package(ACTIVITY_ID)
+            self.assertEqual(fake.sign_ins, 1)
+            # 骑迹重启后旧令牌失效：自动重新免登录一次
+            velotrace_link._LOCAL_TOKEN.update(token="stale", expires_at=1e12)
+            velotrace_link.fetch_ride_package(ACTIVITY_ID)
+            self.assertEqual(fake.sign_ins, 2)
+
+    def test_without_a_key_and_local_mode_off_says_to_configure_a_key(self) -> None:
+        with _FakeVeloTrace(_package(), local_mode=False) as fake, self._env(fake.url, key=""):
+            with self.assertRaisesRegex(velotrace_link.VeloTraceError, "VELOTRACE_API_KEY"):
                 velotrace_link.fetch_ride_package(ACTIVITY_ID)
 
     def test_import_writes_outside_raw_sets_telemetry_and_never_overwrites(self) -> None:

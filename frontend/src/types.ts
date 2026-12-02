@@ -277,6 +277,7 @@ export interface VelotraceStatus {
   base_url: string | null;
   link_configured: boolean;
   import_configured: boolean;
+  auth: 'api_key' | 'local_sign_in';
 }
 
 export interface VelotraceActivitySummary {
