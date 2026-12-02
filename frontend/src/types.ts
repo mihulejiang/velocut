@@ -358,6 +358,9 @@ export interface EpisodeDetail {
     total: number;
     hit_ratio_pct: number;
     elapsed_sec: number;
+    timeline_hit?: boolean;
+    audio_mix_hit?: boolean;
+    hud_overlay_hit?: boolean;
     export_filename?: string;
     mode?: string;
   } | null;

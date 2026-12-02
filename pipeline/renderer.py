@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import re
@@ -31,6 +32,7 @@ from pipeline.config import (
     next_version_path,
     now_iso,
     safe_rel_path,
+    save_json,
 )
 from pipeline.episode_store import (
     append_production_log,
@@ -192,6 +194,45 @@ def _resolve_custom_hud_path(raw_val: Any, ep_dir: Path) -> Path | None:
     if cand.is_file() and cand.suffix.lower() in (".mov", ".webm"):
         return cand
     return None
+
+
+def _source_sig(path: str | None) -> str:
+    try:
+        return hashlib.sha256(Path(str(path)).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "unknown"
+
+
+#: 代码版本参与时间线 / 混音 / HUD 缓存指纹：渲染逻辑一改，旧缓存自动失效。
+_RENDERER_SRC_SIG = _source_sig(__file__)
+_HUD_SRC_SIG = _source_sig(inspect.getsourcefile(render_hud_overlay_video))
+
+
+def _cache_key(kind: str, payload: dict[str, Any]) -> str:
+    """计算派生产物缓存指纹（kind 区分产物类型，payload 为全部输入）。"""
+    raw = json.dumps(
+        {"schema": kind, "code": _RENDERER_SRC_SIG, **payload}, sort_keys=True, ensure_ascii=False, default=str
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _path_sig(path: Path | None) -> list[Any] | None:
+    if path is None:
+        return None
+    return [str(Path(path).resolve()), *(_file_stat_sig(Path(path)) or [])]
+
+
+def _cache_usable(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 1024
+
+
+def _store_in_cache(src: Path, dest: Path) -> None:
+    """把刚生成的派生产物复制进缓存（先写临时文件再改名，避免半成品被复用）。"""
+    if src.resolve() == dest.resolve():
+        return
+    tmp = dest.with_name(f".tmp_{dest.name}")
+    shutil.copy2(src, tmp)
+    tmp.replace(dest)
 
 
 def _file_stat_sig(path: Path) -> list[int] | None:
@@ -1198,25 +1239,70 @@ def render_episode(
             cur_group.append(idx)
     groups.append((cur_group, cur_xf_name, cur_xf_dur))
 
-    group_files: list[Path] = []
-    group_durs: list[float] = []
-    group_xf_names: list[str] = []
-    group_dissolves: list[float] = []
+    timeline_key = _cache_key(
+        "timeline_v1",
+        {
+            "segs": [_path_sig(p) for p in seg_files],
+            "transitions": seg_transitions,
+            "durs": [round(float(d), 4) for d in seg_durs],
+            "fps": fps,
+            "vcodec": vcodec,
+            "seg_bitrate": seg_bitrate,
+            "use_vt": use_vt,
+        },
+    )
+    cached_tl_mp4 = cache_dir / f"timeline_{timeline_key}.mp4"
+    cached_tl_wav = cache_dir / f"timeline_{timeline_key}.wav"
+    timeline_cache_hit = use_cache and _cache_usable(cached_tl_mp4) and _cache_usable(cached_tl_wav)
+    if timeline_cache_hit:
+        video_assembled = cached_tl_mp4
+        ambient_wav = cached_tl_wav
+        emit_progress(progress_cb, 60, "⚡ 复用已拼接的调色时间线与环境音（镜头与转场未变）")
 
-    for g_idx, (indices, xf_name, diss_in) in enumerate(groups):
-        gdur = sum(seg_durs[i] for i in indices)
-        group_durs.append(gdur)
-        group_xf_names.append(xf_name)
-        group_dissolves.append(diss_in)
-        if len(indices) == 1:
-            group_files.append(seg_files[indices[0]])
-        else:
-            list_txt = seg_dir / f"concat_group_{g_idx}.txt"
-            list_txt.write_text(
-                "\n".join(f"file '{seg_files[i].resolve().as_posix()}'" for i in indices) + "\n",
-                encoding="utf-8",
-            )
-            g_mp4 = seg_dir / f"group_{g_idx}.mp4"
+    if not timeline_cache_hit:
+        group_files: list[Path] = []
+        group_durs: list[float] = []
+        group_xf_names: list[str] = []
+        group_dissolves: list[float] = []
+
+        for g_idx, (indices, xf_name, diss_in) in enumerate(groups):
+            gdur = sum(seg_durs[i] for i in indices)
+            group_durs.append(gdur)
+            group_xf_names.append(xf_name)
+            group_dissolves.append(diss_in)
+            if len(indices) == 1:
+                group_files.append(seg_files[indices[0]])
+            else:
+                list_txt = seg_dir / f"concat_group_{g_idx}.txt"
+                list_txt.write_text(
+                    "\n".join(f"file '{seg_files[i].resolve().as_posix()}'" for i in indices) + "\n",
+                    encoding="utf-8",
+                )
+                g_mp4 = seg_dir / f"group_{g_idx}.mp4"
+                _run_ffmpeg(
+                    [
+                        FFMPEG_BIN,
+                        "-y",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "concat",
+                        "-safe",
+                        "0",
+                        "-i",
+                        str(list_txt),
+                        "-c",
+                        "copy",
+                        str(g_mp4),
+                    ],
+                    f"硬切分组 {g_idx} 合并失败",
+                    episode_name=episode_name,
+                )
+                group_files.append(g_mp4)
+
+        if len(group_files) == 1:
+            video_assembled = group_files[0]
             _run_ffmpeg(
                 [
                     FFMPEG_BIN,
@@ -1224,116 +1310,96 @@ def render_episode(
                     "-hide_banner",
                     "-loglevel",
                     "error",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
                     "-i",
-                    str(list_txt),
-                    "-c",
-                    "copy",
-                    str(g_mp4),
+                    str(video_assembled),
+                    "-vn",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(ambient_wav),
                 ],
-                f"硬切分组 {g_idx} 合并失败",
+                "提取环境音轨失败",
                 episode_name=episode_name,
             )
-            group_files.append(g_mp4)
+        else:
+            inputs: list[str] = []
+            for gf in group_files:
+                inputs.extend(["-i", str(gf)])
+            fc_parts: list[str] = []
+            for gi in range(len(group_files)):
+                fc_parts.append(
+                    f"[{gi}:v]fps={fps},setsar=1,setpts=PTS-STARTPTS,settb=AVTB,format=yuv420p[v{gi}]"
+                )
+                fc_parts.append(
+                    f"[{gi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{gi}]"
+                )
 
-    if len(group_files) == 1:
-        video_assembled = group_files[0]
-        _run_ffmpeg(
-            [
-                FFMPEG_BIN,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(video_assembled),
-                "-vn",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                str(ambient_wav),
-            ],
-            "提取环境音轨失败",
-            episode_name=episode_name,
-        )
-    else:
-        inputs: list[str] = []
-        for gf in group_files:
-            inputs.extend(["-i", str(gf)])
-        fc_parts: list[str] = []
-        for gi in range(len(group_files)):
-            fc_parts.append(
-                f"[{gi}:v]fps={fps},setsar=1,setpts=PTS-STARTPTS,settb=AVTB,format=yuv420p[v{gi}]"
+            v_prev = "v0"
+            a_prev = "a0"
+            acc_d = group_durs[0]
+            for gi in range(1, len(group_files)):
+                dd = group_dissolves[gi]
+                xf_name = group_xf_names[gi]
+                offset = max(0.0, acc_d - dd)
+                v_next = f"vx{gi}"
+                a_next = f"ax{gi}"
+                fc_parts.append(
+                    f"[{v_prev}][v{gi}]xfade=transition={xf_name}:duration={dd:.3f}:offset={offset:.4f}[{v_next}]"
+                )
+                fc_parts.append(f"[{a_prev}][a{gi}]acrossfade=d={dd:.3f}:c1=tri:c2=tri[{a_next}]")
+                v_prev, a_prev = v_next, a_next
+                acc_d = offset + group_durs[gi]
+
+            enc_args = (
+                ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+                if use_vt
+                else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
             )
-            fc_parts.append(
-                f"[{gi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{gi}]"
+            _run_ffmpeg(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    *inputs,
+                    "-filter_complex",
+                    ";".join(fc_parts),
+                    "-map",
+                    f"[{v_prev}]",
+                    *enc_args,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-color_primaries",
+                    "bt709",
+                    "-color_trc",
+                    "bt709",
+                    "-colorspace",
+                    "bt709",
+                    "-color_range",
+                    "tv",
+                    "-an",
+                    str(video_assembled),
+                    "-map",
+                    f"[{a_prev}]",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(ambient_wav),
+                ],
+                "时间线转场拼接失败",
+                episode_name=episode_name,
             )
 
-        v_prev = "v0"
-        a_prev = "a0"
-        acc_d = group_durs[0]
-        for gi in range(1, len(group_files)):
-            dd = group_dissolves[gi]
-            xf_name = group_xf_names[gi]
-            offset = max(0.0, acc_d - dd)
-            v_next = f"vx{gi}"
-            a_next = f"ax{gi}"
-            fc_parts.append(
-                f"[{v_prev}][v{gi}]xfade=transition={xf_name}:duration={dd:.3f}:offset={offset:.4f}[{v_next}]"
-            )
-            fc_parts.append(f"[{a_prev}][a{gi}]acrossfade=d={dd:.3f}:c1=tri:c2=tri[{a_next}]")
-            v_prev, a_prev = v_next, a_next
-            acc_d = offset + group_durs[gi]
-
-        enc_args = (
-            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
-            if use_vt
-            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
-        )
-        _run_ffmpeg(
-            [
-                FFMPEG_BIN,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                *inputs,
-                "-filter_complex",
-                ";".join(fc_parts),
-                "-map",
-                f"[{v_prev}]",
-                *enc_args,
-                "-pix_fmt",
-                "yuv420p",
-                "-color_primaries",
-                "bt709",
-                "-color_trc",
-                "bt709",
-                "-colorspace",
-                "bt709",
-                "-color_range",
-                "tv",
-                "-an",
-                str(video_assembled),
-                "-map",
-                f"[{a_prev}]",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                str(ambient_wav),
-            ],
-            "时间线转场拼接失败",
-            episode_name=episode_name,
-        )
+    if use_cache and not timeline_cache_hit:
+        _store_in_cache(video_assembled, cached_tl_mp4)
+        _store_in_cache(ambient_wav, cached_tl_wav)
 
     # Step 3 & Step 4: 调色完成后叠加可选片头标题 + 可选透明 HUD 视频层
     _check_cancelled(episode_name)
@@ -1352,6 +1418,7 @@ def render_episode(
         )
 
     hud_mov: Path | None = None
+    hud_cache_hit = False
     if use_hud:
         if custom_hud_used and custom_hud_path is not None:
             emit_progress(progress_cb, 66, f"加载外部透明 HUD 叠层（调色后叠加）：{custom_hud_path.name}...")
@@ -1361,20 +1428,44 @@ def render_episode(
             tl_samples = _build_timeline_hud_samples(
                 normalized_shots, total_dur, telemetry_points, clip_lookup, float(hud_offset_sec or 0.0), hud_fps=4
             )
-            hud_mov = ep_dir / "02_work" / "hud_overlay" / f"hud_{stem_tag}.mov"
-            render_hud_overlay_video(
-                episode_name=episode_name,
-                telemetry_points=telemetry_points,
-                timeline_samples=tl_samples,
-                width=out_w,
-                height=out_h,
-                fps=fps,
-                out_mov=hud_mov,
-                hud_config=load_hud_config(),
-                hud_style=hud_style,
-                hud_scale=hud_scale,
-                hud_opacity=hud_opacity,
+            hud_cfg_now = load_hud_config()
+            hud_key = _cache_key(
+                "hud_v1",
+                {
+                    "hud_code": _HUD_SRC_SIG,
+                    "style": hud_style,
+                    "scale": hud_scale,
+                    "opacity": hud_opacity,
+                    "size": [out_w, out_h, fps],
+                    "cfg": hud_cfg_now,
+                    "samples": hashlib.sha256(
+                        json.dumps(tl_samples, sort_keys=True, default=str).encode("utf-8")
+                    ).hexdigest(),
+                    "points": hashlib.sha256(
+                        json.dumps(telemetry_points, sort_keys=True, default=str).encode("utf-8")
+                    ).hexdigest(),
+                },
             )
+            hud_mov = ep_dir / "02_work" / "hud_overlay" / f"hud_{hud_key}.mov"
+            if use_cache and _cache_usable(hud_mov):
+                hud_cache_hit = True
+                emit_progress(progress_cb, 70, "⚡ 复用相同参数的透明 HUD 叠层")
+            else:
+                hud_tmp = hud_mov.with_name(f".tmp_{hud_mov.name}")
+                render_hud_overlay_video(
+                    episode_name=episode_name,
+                    telemetry_points=telemetry_points,
+                    timeline_samples=tl_samples,
+                    width=out_w,
+                    height=out_h,
+                    fps=fps,
+                    out_mov=hud_tmp,
+                    hud_config=hud_cfg_now,
+                    hud_style=hud_style,
+                    hud_scale=hud_scale,
+                    hud_opacity=hud_opacity,
+                )
+                hud_tmp.replace(hud_mov)
 
     # Step 5: 混音（环境音 + 可选 BGM + 分段 Ducking + 两遍 EBU R128 loudnorm）
     _check_cancelled(episode_name)
@@ -1389,76 +1480,118 @@ def render_episode(
         elif (BGM_DIR / cand.name).is_file():
             bgm_file_path = BGM_DIR / cand.name
 
-    mix_raw_wav = seg_dir / "mix_raw.wav"
-    target_lufs = float(audio_master.get("target_lufs", -14.0))
-    bgm_measured_lufs: float | None = None
-    bgm_pre_gain_db = 0.0
-    bgm_auto_level = bool(opts.get("bgm_auto_level", True))
-    if bgm_file_path and bgm_file_path.is_file():
-        bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
-        bgm_base_db = float(
-            opts["bgm_base_db"]
-            if opts.get("bgm_base_db") is not None
-            else mode_meta.get("bgm_base_db", audio_master.get("bgm_base_db", -2.5))
-        )
-        if bgm_auto_level:
-            bgm_measured_lufs, bgm_pre_gain_db = _measure_bgm_slice_lufs(
-                bgm_file_path, bgm_start, total_dur, target_lufs=target_lufs, episode_name=episode_name
-            )
-        effective_bgm_db = bgm_base_db + bgm_pre_gain_db
-        fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
-        fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
-        vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, effective_bgm_db)
-
-        bgm_fc = (
-            f"[1:a]atrim=start={bgm_start:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
-            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"volume='{vol_expr}':eval=frame,"
-            f"afade=t=in:st=0:d={fade_in_s:.3f},"
-            f"afade=t=out:st={max(0.0, total_dur - fade_out_s):.3f}:d={fade_out_s:.3f}[bgm];"
-            f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[amb];"
-            f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            f"atrim=0:{total_dur:.4f}[mix]"
-        )
-        _run_ffmpeg(
-            [
-                FFMPEG_BIN,
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(ambient_wav),
-                "-i",
-                str(bgm_file_path),
-                "-filter_complex",
-                bgm_fc,
-                "-map",
-                "[mix]",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                str(mix_raw_wav),
+    audio_key = _cache_key(
+        "audio_mix_v1",
+        {
+            # 环境音完全由时间线输入决定，用时间线指纹标识（避免临时文件与缓存文件路径不同导致失配）
+            "ambient": timeline_key,
+            "bgm": _path_sig(bgm_file_path),
+            "bgm_meta": {k: bgm_meta.get(k) for k in ("bgm_start_sec",)},
+            "total_dur": round(float(total_dur), 4),
+            "bgm_auto_level": bool(opts.get("bgm_auto_level", True)),
+            "bgm_base_db": opts.get("bgm_base_db"),
+            "mode_bgm_base_db": mode_meta.get("bgm_base_db"),
+            "audio_master": audio_master,
+            "audio_groups": audio_groups,
+            "shots": [
+                [s_.get("audio_group"), s_.get("timeline_in_sec"), s_.get("timeline_out_sec")]
+                for s_ in normalized_shots
             ],
-            "BGM 与环境音混音失败",
+        },
+    )
+    cached_mix_m4a = cache_dir / f"mix_{audio_key}.m4a"
+    cached_mix_meta = cache_dir / f"mix_{audio_key}.json"
+    audio_cache_hit = bool(use_cache and _cache_usable(cached_mix_m4a) and cached_mix_meta.is_file())
+    if audio_cache_hit:
+        mix_meta = load_json(cached_mix_meta, default={}) or {}
+        mix_norm_m4a = cached_mix_m4a
+        loudnorm_measured = mix_meta.get("loudnorm_measured") or {}
+        bgm_measured_lufs = mix_meta.get("bgm_measured_lufs")
+        bgm_pre_gain_db = float(mix_meta.get("bgm_pre_gain_db") or 0.0)
+        emit_progress(progress_cb, 86, "⚡ 复用已混音并完成响度归一的音轨（音频输入未变）")
+    else:
+        mix_raw_wav = seg_dir / "mix_raw.wav"
+        target_lufs = float(audio_master.get("target_lufs", -14.0))
+        bgm_measured_lufs: float | None = None
+        bgm_pre_gain_db = 0.0
+        bgm_auto_level = bool(opts.get("bgm_auto_level", True))
+        if bgm_file_path and bgm_file_path.is_file():
+            bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
+            bgm_base_db = float(
+                opts["bgm_base_db"]
+                if opts.get("bgm_base_db") is not None
+                else mode_meta.get("bgm_base_db", audio_master.get("bgm_base_db", -2.5))
+            )
+            if bgm_auto_level:
+                bgm_measured_lufs, bgm_pre_gain_db = _measure_bgm_slice_lufs(
+                    bgm_file_path, bgm_start, total_dur, target_lufs=target_lufs, episode_name=episode_name
+                )
+            effective_bgm_db = bgm_base_db + bgm_pre_gain_db
+            fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
+            fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
+            vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, effective_bgm_db)
+
+            bgm_fc = (
+                f"[1:a]atrim=start={bgm_start:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
+                f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"volume='{vol_expr}':eval=frame,"
+                f"afade=t=in:st=0:d={fade_in_s:.3f},"
+                f"afade=t=out:st={max(0.0, total_dur - fade_out_s):.3f}:d={fade_out_s:.3f}[bgm];"
+                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[amb];"
+                f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+                f"atrim=0:{total_dur:.4f}[mix]"
+            )
+            _run_ffmpeg(
+                [
+                    FFMPEG_BIN,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(ambient_wav),
+                    "-i",
+                    str(bgm_file_path),
+                    "-filter_complex",
+                    bgm_fc,
+                    "-map",
+                    "[mix]",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(mix_raw_wav),
+                ],
+                "BGM 与环境音混音失败",
+                episode_name=episode_name,
+            )
+        else:
+            mix_raw_wav = ambient_wav
+
+        mix_norm_m4a = seg_dir / "mix_norm.m4a"
+        loudnorm_measured = _two_pass_loudnorm(
+            mix_raw_wav,
+            mix_norm_m4a,
+            target_lufs=float(audio_master.get("target_lufs", -14.0)),
+            target_tp=float(audio_master.get("target_tp", -1.0)),
+            target_lra=float(audio_master.get("target_lra", 7.0)),
+            raw_dirs=raw_dirs,
             episode_name=episode_name,
         )
-    else:
-        mix_raw_wav = ambient_wav
 
-    mix_norm_m4a = seg_dir / "mix_norm.m4a"
-    loudnorm_measured = _two_pass_loudnorm(
-        mix_raw_wav,
-        mix_norm_m4a,
-        target_lufs=float(audio_master.get("target_lufs", -14.0)),
-        target_tp=float(audio_master.get("target_tp", -1.0)),
-        target_lra=float(audio_master.get("target_lra", 7.0)),
-        raw_dirs=raw_dirs,
-        episode_name=episode_name,
-    )
+    if use_cache and not audio_cache_hit:
+        _store_in_cache(mix_norm_m4a, cached_mix_m4a)
+        save_json(
+            cached_mix_meta,
+            {
+                "loudnorm_measured": loudnorm_measured,
+                "bgm_measured_lufs": bgm_measured_lufs,
+                "bgm_pre_gain_db": bgm_pre_gain_db,
+            },
+            raw_dirs=raw_dirs,
+        )
 
     # Step 6: 最终合成与高码率封装（先调色视频 -> 叠加标题 -> 叠加 HUD -> 合并归一音轨）
     _check_cancelled(episode_name)
@@ -1604,6 +1737,9 @@ def render_episode(
         "card_misses": card_cache_misses,
         "hit_ratio_pct": round((cache_hits / max(1, len(normalized_shots))) * 100.0, 1),
         "elapsed_sec": elapsed_sec,
+        "timeline_hit": bool(timeline_cache_hit),
+        "audio_mix_hit": bool(audio_cache_hit),
+        "hud_overlay_hit": bool(hud_cache_hit),
     }
 
     # 更新状态与制作日志（区分技术导出完成 vs 用户验收）
@@ -1653,7 +1789,8 @@ def render_episode(
         f"{' · 含 SRT 字幕压制' if subtitles_burned else ''}"
         f"{' · 纯原声无 BGM' if disable_bgm else ''}\n"
         f"- **增量缓存**：`{'开启' if use_cache else '关闭'}`（命中 `{cache_hits}/{len(normalized_shots)}` 镜，`{cache_stats['hit_ratio_pct']}%`"
-        f"{f'，片头/尾缓存命中 {card_cache_hits}/{card_cache_hits + card_cache_misses}' if (card_cache_hits + card_cache_misses) > 0 else ''}）\n"
+        f"{f'，片头/尾缓存命中 {card_cache_hits}/{card_cache_hits + card_cache_misses}' if (card_cache_hits + card_cache_misses) > 0 else ''}"
+        f"，时间线{'复用' if timeline_cache_hit else '重拼'} / 混音{'复用' if audio_cache_hit else '重算'} / HUD{'复用' if hud_cache_hit else ('重绘' if use_hud and not custom_hud_used else '无')}）\n"
         f"- **画幅规格**：`{out_w}x{out_h}` @ `{fps}fps`，`{vcodec}` `{target_bitrate}`，`bt709`，`+faststart`\n"
         f"- **镜头与时长**：`{len(normalized_shots)}` 镜全 `1.0x` 原速（零假 ND），总时长 `{total_dur:.2f}s`\n"
         f"- **调色与 HUD**：日光预设 `{default_daylight}` / 落日预设 `{default_golden}`；"

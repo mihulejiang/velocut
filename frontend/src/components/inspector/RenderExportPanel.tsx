@@ -381,10 +381,17 @@ export function RenderExportPanel({
               {episode.last_render_cache_stats.hit_ratio_pct}%)
             </strong>{' '}
             · 总耗时 {episode.last_render_cache_stats.elapsed_sec}s
+            {episode.last_render_cache_stats.timeline_hit !== undefined && (
+              <>
+                {' '}· 时间线{episode.last_render_cache_stats.timeline_hit ? '复用' : '重拼'} / 混音
+                {episode.last_render_cache_stats.audio_mix_hit ? '复用' : '重算'} / HUD
+                {episode.last_render_cache_stats.hud_overlay_hit ? '复用' : '重绘'}
+              </>
+            )}
           </div>
         ) : (
           <div className="text-[10.5px] text-[var(--text-muted)]">
-            微调单个镜头后重渲预览时仅重新编码改动镜头，大幅缩短等待。
+            微调单个镜头后重渲时仅重新编码改动镜头；只改 HUD 样式时复用已拼好的调色时间线与混音。
           </div>
         )}
       </div>
