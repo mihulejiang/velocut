@@ -294,6 +294,18 @@ export interface VelotraceActivitySummary {
   sensors: string[];
 }
 
+/** 03_export/highlights-vN：逐镜头调色短片，带校正后的拍摄时间，供骑迹路线影片按时间落位。 */
+export interface HighlightExport {
+  name: string;
+  abs_dir: string;
+  count: number;
+  skipped: Array<{ shot_id: string; reason: string }>;
+  offset_sec: number | null;
+  offset_verified: boolean;
+  resolution: string | null;
+  exported_at: string | null;
+}
+
 export interface EpisodeDetail {
   name: string;
   video_mode?: string;
@@ -311,6 +323,7 @@ export interface EpisodeDetail {
   custom_hud_mov?: string | null;
   style_note?: string;
   velotrace?: VelotraceLink | null;
+  highlight_exports?: HighlightExport[];
   selected_final?: { filename: string; selected_at: string; comment?: string } | null;
   gates: {
     gate_1_shotlist: GateRecord;

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Disc3, Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
+import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
@@ -876,6 +876,75 @@ export function RenderExportPanel({
           <Smartphone className="size-3.5" />
           派生 9:16 竖屏高光 (vertical-vN.mp4)
         </button>
+      </div>
+
+      {/* 高光片段 → 骑迹路线影片 */}
+      <div className="rounded-xl border border-(--accent-cyan)/30 bg-(--accent-cyan)/[0.05] p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-cyan-text)">
+            <Clapperboard className="size-3.5" />
+            高光片段 → 骑迹路线影片
+          </span>
+          <span className="tabular-nums rounded-full bg-(--accent-cyan)/15 border border-(--accent-cyan)/30 px-2 py-0.5 text-micro text-(--accent-cyan-text)">
+            1920×1080 · 逐镜头
+          </span>
+        </div>
+        <p className="text-micro leading-relaxed text-[var(--text-secondary)]">
+          按分镜每个镜头导出一段调色短片（不叠 HUD），写入校正后的真实拍摄时间。在骑迹「骑行实况 → 相机片段」里选中这些文件，会自动落到路线对应位置。
+          {episode.hud_sync?.verified
+            ? ` 已按核验偏移 ${Number(episode.hud_sync.offset_sec ?? 0) >= 0 ? '+' : ''}${Number(episode.hud_sync.offset_sec ?? 0).toFixed(1)}s 校正时间。`
+            : ' 本期还没完成 HUD 双事件点校时，按相机时钟导出，骑迹里可能需要手动调偏移。'}
+        </p>
+        <button
+          type="button"
+          disabled={busy || episode.gates?.gate_1_shotlist?.status !== 'approved'}
+          title={episode.gates?.gate_1_shotlist?.status !== 'approved' ? '需先通过闸门 1（分镜审批）' : undefined}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const res = await api.exportHighlights(episode.name, { color_preset: activeGradeKey });
+              onToast(`高光片段导出已启动 (${res.run_id})`, 'ok');
+            } catch (e: any) {
+              onToast(e.message, 'err');
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-(--accent-cyan)/90 py-2 text-xs font-medium text-slate-950 hover:bg-(--accent-cyan) disabled:opacity-50 cursor-pointer"
+        >
+          <Clapperboard className="size-3.5" />
+          {episode.gates?.gate_1_shotlist?.status === 'approved' ? '导出高光片段 (highlights-vN)' : '导出高光片段（需先通过闸门 1）'}
+        </button>
+        {(episode.highlight_exports ?? []).slice(0, 3).map((h) => (
+          <div
+            key={h.name}
+            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 px-2.5 py-1.5 text-xs"
+          >
+            <span className="min-w-0 truncate">
+              <span className="font-mono text-[var(--text-primary)]">{h.name}</span>
+              <span className="text-[var(--text-muted)]">
+                {' '}
+                · {h.count} 段{h.skipped.length ? ` · 跳过 ${h.skipped.length}` : ''}
+                {h.offset_verified ? '' : ' · 未校时'}
+              </span>
+            </span>
+            <button
+              type="button"
+              title={h.abs_dir}
+              onClick={async () => {
+                try {
+                  await api.revealHighlights(episode.name, h.name);
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                }
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 text-micro text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <FolderOpen className="size-3" />
+              在访达中显示
+            </button>
+          </div>
+        ))}
       </div>
     </>
   );

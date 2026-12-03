@@ -27,6 +27,7 @@ episodes/*/02_work/
 episodes/*/03_export/*.mp4
 episodes/*/03_export/*.mov
 episodes/*/03_export/*.mkv
+episodes/*/03_export/highlights-v*/*.mp4
 episodes/*/03_export/covers/*.jpg
 episodes/*/03_export/covers/*.png
 episodes/*/01_analysis/contact_sheets/*.jpg

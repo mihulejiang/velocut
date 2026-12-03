@@ -991,6 +991,28 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
 
     publish_kit = load_json(export_dir / "publish_kit.json", default=None)
 
+    highlight_exports: list[dict[str, Any]] = []
+    if export_dir.is_dir():
+        for hdir in export_dir.glob("highlights-v*"):
+            if not hdir.name[len("highlights-v") :].isdigit():
+                continue
+            manifest = load_json(hdir / "highlights.json", default=None) if hdir.is_dir() else None
+            if not isinstance(manifest, dict):
+                continue
+            highlight_exports.append(
+                {
+                    "name": hdir.name,
+                    "abs_dir": str(hdir.resolve()),
+                    "count": len(manifest.get("clips") or []),
+                    "skipped": manifest.get("skipped") or [],
+                    "offset_sec": manifest.get("offset_sec"),
+                    "offset_verified": bool(manifest.get("offset_verified")),
+                    "resolution": manifest.get("resolution"),
+                    "exported_at": manifest.get("exported_at"),
+                }
+            )
+        highlight_exports.sort(key=lambda h: int(h["name"][len("highlights-v") :]), reverse=True)
+
     log_path = ep_dir / "PRODUCTION_LOG.md"
     production_log_md = ""
     if log_path.is_file():
@@ -1071,6 +1093,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "hud_sync": hud_sync,
         "hud_sync_assist": hud_sync_assist,
         "last_audio_remux": state.get("last_audio_remux"),
+        "highlight_exports": highlight_exports,
         "voiceover_analysis": voiceover_analysis,
         "multicam_sync": multicam_sync,
         "subtitles_rel_path": subtitles_rel_path,

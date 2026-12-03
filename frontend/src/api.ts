@@ -161,6 +161,18 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
+  exportHighlights: (name: string, payload: { color_preset?: string; shot_ids?: string[] } = {}) =>
+    apiRequest<{ ok: boolean; run_id: string }>(`/api/episodes/${encodeURIComponent(name)}/export/highlights`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  revealHighlights: (name: string, dirName: string) =>
+    apiRequest<{ ok: boolean; abs_dir: string }>(`/api/episodes/${encodeURIComponent(name)}/highlights/reveal`, {
+      method: 'POST',
+      body: JSON.stringify({ name: dirName }),
+    }),
+
   exportVertical: (
     name: string,
     payload: {

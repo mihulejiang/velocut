@@ -7,6 +7,7 @@ import mimetypes
 import os
 import queue
 import re
+import subprocess
 import sys
 import urllib.parse
 from http import HTTPStatus
@@ -775,6 +776,30 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     )
                     ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "audio_remux"})
                     self._send_json({"ok": True, "remux": remux_res}, HTTPStatus.CREATED)
+                    return
+
+                if sub == "/export/highlights":
+                    hl_opts: Dict[str, Any] = {}
+                    if isinstance(body.get("shot_ids"), list):
+                        hl_opts["shot_ids"] = [str(s) for s in body["shot_ids"]]
+                    if body.get("resolution") in ("1920x1080", "1280x720", "2560x1440"):
+                        hl_opts["resolution"] = body["resolution"]
+                    if body.get("color_preset"):
+                        hl_opts["color_preset"] = str(body["color_preset"])
+                    res = ORCHESTRATOR.start_run(ep_name, mode="highlights", options=hl_opts)
+                    self._send_json(res, HTTPStatus.ACCEPTED)
+                    return
+
+                if sub == "/highlights/reveal":
+                    # 在访达中显示导出目录，方便在骑迹的文件选择框里选这些片段（仅限本期 03_export 下的 highlights-vN）
+                    name = str(body.get("name") or "")
+                    if not re.fullmatch(r"highlights-v\d+", name):
+                        raise ValueError("非法高光目录名")
+                    target = (episode_store.get_episode_dir(ep_name) / "03_export" / name).resolve()
+                    if not target.is_dir():
+                        raise FileNotFoundError(f"高光目录不存在：{name}")
+                    subprocess.run(["open", str(target)], check=False)
+                    self._send_json({"ok": True, "abs_dir": str(target)})
                     return
 
                 if sub == "/export/vertical":

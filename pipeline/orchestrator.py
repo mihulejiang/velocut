@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import beat_sync, config, episode_store, hud_renderer, inspector, multicam, qa_publish, renderer, telemetry, vertical_export, voiceover
+from . import beat_sync, config, episode_store, highlight_clips, hud_renderer, inspector, multicam, qa_publish, renderer, telemetry, vertical_export, voiceover
 
 AGENT_DEFINITIONS: List[Dict[str, str]] = [
     {
@@ -534,7 +534,21 @@ class MultiAgentOrchestrator:
                     and render_mode in ("preview", "final")
                     and not options.get("force_landscape")
                 )
-                if is_vertical_dispatch:
+                if render_mode == "highlights":
+                    # 逐镜头导出也是批量渲染：同样要求闸门 1 已通过
+                    if gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
+                        self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
+                        self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，高光片段导出已阻断。", level="warn")
+                        return {"blocked": True, "gate": "gate_1_shotlist"}
+                    res = highlight_clips.export_highlight_clips(episode_name, options=options, progress_cb=cb)
+                    artifacts.append(res.get("dir", ""))
+                    man = res.get("manifest") or {}
+                    skipped = len(man.get("skipped") or [])
+                    summary = f"高光片段导出完成：{len(man.get('clips') or [])} 段 → {res.get('dir')}" + (
+                        f"（跳过 {skipped} 段）" if skipped else ""
+                    )
+                    result = res
+                elif is_vertical_dispatch:
                     if render_mode == "preview" and gates.get("gate_1_shotlist", {}).get("status") != "approved" and not options.get("skip_gate_check"):
                         self._set_agent(episode_name, run_id, agent_id, "waiting_gate", percent=0, summary="暂停：等待闸门 1 分镜审批")
                         self._emit_log(episode_name, run_id, agent_id, "闸门 1（分镜审批）尚未通过，渲染已阻断。", level="warn")
@@ -766,6 +780,21 @@ class MultiAgentOrchestrator:
                 )
                 summary = f"竖屏 9:16 派生完成：{vres['filename']}（{vres['size_mb']} MB）并已通过自动 QA"
                 self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
+            elif effective_mode == "highlights":
+                self._emit_log(episode_name, run_id, "orchestrator", "导出高光片段（逐镜头调色短片，带校正后的拍摄时间，供骑迹路线影片）")
+                hres = self._execute_single_agent(
+                    episode_name,
+                    run_id,
+                    "render_engineer",
+                    {**options, "render_mode": "highlights"},
+                )
+                if hres.get("blocked"):
+                    status = "waiting_gate"
+                    summary = "已阻断：请先审批通过闸门 1（分镜单）"
+                else:
+                    clips = (hres.get("manifest") or {}).get("clips") or []
+                    summary = f"高光片段导出完成：{len(clips)} 段 → {hres.get('dir')}"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
             else:
                 raise ValueError(f"不支持的执行模式: {effective_mode}")
 
