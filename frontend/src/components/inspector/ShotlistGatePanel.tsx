@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Plus, Save, ShieldCheck, Star, Trash2, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Save, Star, Trash2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types';
 import { api, fmtTime } from '../../api';
 import { cn, StatusPill } from '../ui';
 import { RawClipPreview } from './RawClipPreview';
+import { SuggestionBox } from '../SuggestionBox';
 
 const TRANSITIONS: Array<[string, string]> = [
   ['beat_cut', '踩点硬切'],
@@ -46,7 +47,6 @@ export function ShotlistGatePanel({
   const [lockDrop, setLockDrop] = useState(true);
   const [minDurSec, setMinDurSec] = useState('');
   const [maxDurSec, setMaxDurSec] = useState('');
-  const [gate1Comment, setGate1Comment] = useState('');
   const [busy, setBusy] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
 
@@ -529,56 +529,27 @@ export function ShotlistGatePanel({
         })}
       </div>
 
-      {/* Gate 1 Approval Box */}
-      <div className="rounded-xl border border-(--accent-amber)/35 bg-(--accent-amber)/[0.06] p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-amber-text)">
-            <ShieldCheck className="size-4" />
-            闸门 1 · 分镜审批放行
-          </span>
-          <StatusPill status={episode.gates?.gate_1_shotlist?.status || 'pending'} />
-        </div>
-        <input
-          type="text"
-          value={gate1Comment}
-          onChange={(e) => setGate1Comment(e.target.value)}
-          placeholder="审批备注或修改指令（如：缩短 Act2 时长）"
-          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
-        />
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              if (dirty && draft) await api.saveShotlist(episode.name, draft);
-              await api.updateGate(episode.name, 'gate_1_shotlist', {
-                status: 'approved',
-                comment: gate1Comment || '分镜单已审阅通过',
-              });
-              setDirty(false);
-              onToast('闸门 1 已批准，可进入阶段 2 渲染预览', 'ok');
-              await onRefresh();
-            }}
-            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white cursor-pointer"
-          >
-            <Check className="size-3.5" />
-            批准分镜单
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              await api.updateGate(episode.name, 'gate_1_shotlist', {
-                status: 'revision_requested',
-                comment: gate1Comment || '请调整分镜节奏',
-              });
-              onToast('已退回分镜修改', 'info');
-              await onRefresh();
-            }}
-            className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs text-(--accent-amber-text) hover:bg-(--accent-amber)/20 cursor-pointer"
-          >
-            退回
-          </button>
-        </div>
-      </div>
+      {/* Gate 1: same edit-suggestion list as the timeline page */}
+      <SuggestionBox
+        episodeName={episode.name}
+        gateLabel="闸门 1"
+        gate={episode.gates?.gate_1_shotlist}
+        approveLabel="批准分镜单"
+        rejectLabel="退回分镜修改"
+        defaultApproveComment="分镜单已审阅通过"
+        onApprove={async (comment) => {
+          if (dirty && draft) await api.saveShotlist(episode.name, draft);
+          await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'approved', comment });
+          setDirty(false);
+          onToast('闸门 1 已批准，可进入阶段 2 渲染预览', 'ok');
+          await onRefresh();
+        }}
+        onReject={async (comment) => {
+          await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'revision_requested', comment });
+          onToast('已提交剪辑建议并退回分镜修改', 'info');
+          await onRefresh();
+        }}
+      />
     </>
   );
 }

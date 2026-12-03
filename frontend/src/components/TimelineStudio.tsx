@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  CheckCircle2,
+  ChevronRight,
   ClipboardCopy,
   Download,
   Film,
@@ -14,8 +13,10 @@ import {
 } from 'lucide-react';
 import type { EpisodeDetail, ExportRecord, ShotItem } from '../types';
 import { fmtTime, mediaUrl } from '../api';
-import { cn, StatusPill } from './ui';
+import { cn, HoverInfo, StatusPill } from './ui';
 import { WaveSurferTrack } from './WaveSurferTrack';
+import { SuggestionBox } from './SuggestionBox';
+import { useSuggestions } from '../suggestions';
 
 const ACT_COLORS = [
   'bg-(--accent-cyan)/20 border-(--accent-cyan)/40 text-(--accent-cyan-text)',
@@ -34,8 +35,8 @@ export function TimelineStudio({
   onToast,
 }: {
   episode: EpisodeDetail | null;
-  onApproveGate2: (version: string, comment: string) => void;
-  onRejectGate2: (version: string, comment: string) => void;
+  onApproveGate2: (version: string, comment: string) => Promise<void> | void;
+  onRejectGate2: (version: string, comment: string) => Promise<void> | void;
   onRunQa: (exportFilename: string) => void;
   onGeneratePublishKit: (exportFilename: string) => Promise<void>;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
@@ -46,9 +47,8 @@ export function TimelineStudio({
   const [playing, setPlaying] = useState(false);
   const [curTime, setCurTime] = useState(0);
   const [duration, setDuration] = useState(episode?.shotlist?.actual_total_sec || 92);
-  const [sideTab, setSideTab] = useState<'qa' | 'shot' | 'publish'>('qa');
   const [selectedShotIdx, setSelectedShotIdx] = useState<number>(0);
-  const [gateComment, setGateComment] = useState('');
+  const { items: suggestions } = useSuggestions(episode?.name);
   const [genPubBusy, setGenPubBusy] = useState(false);
   const [metaVertical, setMetaVertical] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -157,6 +157,7 @@ export function TimelineStudio({
                     key={ex.filename}
                     type="button"
                     onClick={() => setSelectedFile(ex.filename)}
+                    title={`${ex.filename} · ${ex.size_mb} MB`}
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap',
                       active
@@ -169,7 +170,6 @@ export function TimelineStudio({
                     {isVert && (
                       <span className="rounded-full bg-(--accent-violet)/25 px-1 text-micro font-medium text-(--accent-violet-text)">9:16</span>
                     )}
-                    <span className="text-micro opacity-70">{ex.size_mb}M</span>
                   </button>
                 );
               })}
@@ -247,244 +247,175 @@ export function TimelineStudio({
                 {fmtTime(curTime)} <span className="text-(--text-muted)">/</span> {fmtTime(totalTimeline)}
               </span>
               {currentShot && (
-                <span className="ms-2 rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2 py-0.5 text-xs text-(--text-secondary)">
-                  {currentShot.shot_id} · {currentShot.act}
-                </span>
+                <HoverInfo
+                  side="top"
+                  className="ms-2"
+                  title={`${currentShot.shot_id} · ${currentShot.act}`}
+                  rows={[
+                    ['源素材', currentShot.filename],
+                    ['入出点', `${currentShot.start_sec}s – ${currentShot.end_sec}s · 1.0x`],
+                    ['转场', `${currentShot.transition_in || 'beat_cut'}（拍点误差 ${currentShot.nearest_beat_err_ms ?? 0}ms）`],
+                    ['音轨', currentShot.audio_group || 'wind'],
+                    ['备注', currentShot.notes || '无'],
+                  ]}
+                >
+                  <span className="cursor-default rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2 py-0.5 text-xs text-(--text-secondary)">
+                    {currentShot.shot_id} · {currentShot.act}
+                  </span>
+                </HoverInfo>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                const stamp = fmtTime(curTime);
-                setGateComment((prev) => `${prev ? prev + '；' : ''}[${stamp}] `);
-                setSideTab('qa');
-              }}
-              className="rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2.5 py-1.5 text-xs text-(--text-secondary) hover:border-(--accent-amber)/50 hover:text-(--accent-amber-text) transition cursor-pointer"
-            >
-              + 标记当前时间点 ({fmtTime(curTime)}) 到审片意见
-            </button>
           </div>
         </div>
 
-        {/* Right: QA / Shot / Publish Inspector */}
-        <aside className="flex min-h-0 min-w-0 flex-col border-s border-[var(--border-subtle)] bg-[var(--surface-0)] overflow-hidden">
-          <div role="tablist" aria-label="监看侧栏切换" className="grid grid-cols-3 border-b border-[var(--border-subtle)] p-1.5 gap-1">
-            {[
-              ['qa', 'QA & 闸门2'],
-              ['shot', '当前镜头'],
-              ['publish', '发布套件'],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={sideTab === id}
-                onClick={() => setSideTab(id as any)}
-                className={cn(
-                  'rounded-lg py-1.5 text-xs font-medium transition cursor-pointer',
-                  sideTab === id
-                    ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                )}
+        {/* Right: version summary (details on hover / folded) + the one edit-suggestion entry */}
+        <aside className="flex min-h-0 min-w-0 flex-col gap-3 border-s border-[var(--border-subtle)] bg-[var(--surface-0)] p-3 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2">
+            <span className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
+              {activeExport?.filename || '尚无成片'}
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <HoverInfo
+                align="end"
+                title="技术质检"
+                rows={[
+                  ['画幅 / 帧率', qa?.video?.width ? `${qa.video.width}×${qa.video.height} · ${qa.video.fps || 24}fps` : '—'],
+                  ['综合响度', qa?.loudness?.integrated_lufs != null ? `${Number(qa.loudness.integrated_lufs).toFixed(2)} LUFS` : '—'],
+                  ['真峰值', qa?.loudness?.true_peak_dbfs != null ? `${Number(qa.loudness.true_peak_dbfs).toFixed(2)} dBFS` : '—'],
+                  ['音画偏差', qa?.av_diff_sec != null ? `${Number(qa.av_diff_sec).toFixed(4)} s` : '—'],
+                  ['文件大小', activeExport ? `${activeExport.size_mb} MB` : '—'],
+                ]}
               >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
-            {sideTab === 'qa' && (
-              <>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium">技术质检指标</span>
-                    <StatusPill status={qa?.passed ? 'completed' : 'idle'} label={qa?.passed ? 'QA 通过' : '未质检'} />
-                  </div>
-                  {activeExport && (
-                    <button
-                      type="button"
-                      onClick={() => onRunQa(activeExport.filename)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <RotateCcw className="size-3" />
-                      重跑 QA
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    ['画幅 / 帧率', qa?.video?.width ? `${qa.video.width}×${qa.video.height} · ${qa.video.fps || 24}fps` : '—'],
-                    ['综合响度', qa?.loudness?.integrated_lufs != null ? `${Number(qa.loudness.integrated_lufs).toFixed(2)} LUFS` : '—'],
-                    ['真峰值 TP', qa?.loudness?.true_peak_dbfs != null ? `${Number(qa.loudness.true_peak_dbfs).toFixed(2)} dBFS` : '—'],
-                    ['音画偏差', qa?.av_diff_sec != null ? `${Number(qa.av_diff_sec).toFixed(4)} s` : '—'],
-                  ].map(([k, v]) => (
-                    <div key={k} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
-                      <div className="text-micro text-[var(--text-muted)]">{k}</div>
-                      <div className="mt-0.5 tabular-nums text-xs font-medium text-[var(--text-primary)]">{v}</div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* 6-Frame QA Gallery */}
-                <div>
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-medium">6 点抽帧画面核查</span>
-                    <span className="tabular-nums text-[var(--text-muted)]">{qaFrames.length} 张</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {qaFrames.map((f, idx) => (
-                      <button
-                        key={f.rel_path}
-                        type="button"
-                        onClick={() =>
-                          onOpenLightbox(
-                            qaFrames.map((x) => ({ url: mediaUrl(x.rel_path), title: x.name || x.rel_path })),
-                            idx
-                          )
-                        }
-                        className="group relative aspect-video overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black cursor-pointer"
-                      >
-                        <img
-                          src={mediaUrl(f.rel_path)}
-                          alt={f.name || `QA ${idx + 1}`}
-                          width={320}
-                          height={180}
-                          loading="lazy"
-                          className="size-full object-cover group-hover:scale-105 transition duration-300"
-                        />
-                        <span className="absolute bottom-1 inset-x-1 truncate rounded-full bg-black/70 px-1.5 py-0.5 text-micro tabular-nums text-white">
-                          {f.name}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Gate 2 Approval */}
-                <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium">闸门 2 · 预览验收</span>
-                    <StatusPill status={episode?.gates?.gate_2_preview?.status || 'pending'} />
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={gateComment}
-                    onChange={(e) => setGateComment(e.target.value)}
-                    placeholder="填写验收备注或修改时间段（如：00:24-00:31 落日暖调偏暗）"
-                    className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] p-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-cyan)]"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onApproveGate2(activeExport?.filename || '', gateComment || '预览验收通过')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white transition cursor-pointer"
-                    >
-                      <Check className="size-3.5" />
-                      批准预览
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRejectGate2(activeExport?.filename || '', gateComment || '需按时间点微调')}
-                      className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/20 transition cursor-pointer"
-                    >
-                      退回迭代
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {sideTab === 'shot' && currentShot && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="tabular-nums text-sm font-medium text-[var(--accent-orange)]">{currentShot.shot_id}</span>
-                    <span className="rounded-full bg-(--text-primary)/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]">
-                      {currentShot.act}
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[var(--text-primary)]">{currentShot.notes || '无备注'}</p>
-                  <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
-                    <div className="rounded-lg bg-[var(--surface-0)] p-2">
-                      <span className="text-[var(--text-muted)] block">源素材</span>
-                      <span className="tabular-nums font-medium truncate block">{currentShot.filename}</span>
-                    </div>
-                    <div className="rounded-lg bg-[var(--surface-0)] p-2">
-                      <span className="text-[var(--text-muted)] block">入出点 / 速度</span>
-                      <span className="tabular-nums font-medium">
-                        {currentShot.start_sec}s–{currentShot.end_sec}s · 1.0x
-                      </span>
-                    </div>
-                    <div className="rounded-lg bg-[var(--surface-0)] p-2">
-                      <span className="text-[var(--text-muted)] block">转场入 / 拍点误差</span>
-                      <span className="tabular-nums font-medium">
-                        {currentShot.transition_in || 'beat_cut'} ({currentShot.nearest_beat_err_ms ?? 0}ms)
-                      </span>
-                    </div>
-                    <div className="rounded-lg bg-[var(--surface-0)] p-2">
-                      <span className="text-[var(--text-muted)] block">音轨分组</span>
-                      <span className="tabular-nums font-medium">{currentShot.audio_group || 'wind'}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {sideTab === 'publish' && (
-              <div className="space-y-3">
+                <StatusPill
+                  className="cursor-default"
+                  status={qa?.passed ? 'completed' : 'idle'}
+                  label={qa?.passed ? '质检通过' : '未质检'}
+                />
+              </HoverInfo>
+              {activeExport && (
                 <button
                   type="button"
-                  disabled={genPubBusy}
-                  onClick={async () => {
-                    setGenPubBusy(true);
-                    try {
-                      await onGeneratePublishKit(activeExport?.filename || '');
-                    } finally {
-                      setGenPubBusy(false);
-                    }
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-orange)] py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
+                  onClick={() => onRunQa(activeExport.filename)}
+                  aria-label="重跑质检"
+                  title="重跑质检"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  <Sparkles className="size-3.5" />
-                  {genPubBusy ? '生成发布包与 FCPXML 中…' : '一键生成 CC-BY 发布文案 + 封面 + FCPXML'}
+                  <RotateCcw className="size-3" />
                 </button>
+              )}
+            </span>
+          </div>
 
-                <textarea
-                  readOnly
-                  rows={10}
-                  value={publishText || '点击上方按钮，自动生成含 B 站 / YouTube 章节时间戳与 CC-BY 强制署名的发布文案。'}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 font-mono text-xs leading-relaxed text-[var(--text-secondary)]"
-                />
+          {qaFrames.length > 0 && (
+            <details className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]">
+              <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="size-3.5 transition group-open:rotate-90" />
+                抽帧核查
+                <span className="tabular-nums text-[var(--text-muted)]">{qaFrames.length} 张</span>
+              </summary>
+              <div className="grid grid-cols-3 gap-1.5 px-3 pb-3">
+                {qaFrames.map((f, idx) => (
+                  <button
+                    key={f.rel_path}
+                    type="button"
+                    title={f.name}
+                    onClick={() =>
+                      onOpenLightbox(
+                        qaFrames.map((x) => ({ url: mediaUrl(x.rel_path), title: x.name || x.rel_path })),
+                        idx
+                      )
+                    }
+                    className="relative aspect-video overflow-hidden rounded-md border border-[var(--border-subtle)] bg-black cursor-pointer"
+                  >
+                    <img
+                      src={mediaUrl(f.rel_path)}
+                      alt={f.name || `QA ${idx + 1}`}
+                      width={160}
+                      height={90}
+                      loading="lazy"
+                      className="size-full object-cover transition duration-300 hover:scale-105"
+                    />
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
 
-                {publishText && (
+          <details className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]">
+            <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-3.5 transition group-open:rotate-90" />
+              发布套件
+              <span className="text-[var(--text-muted)]">{publishText ? '已生成' : '未生成'}</span>
+            </summary>
+            <div className="space-y-2 px-3 pb-3">
+              <button
+                type="button"
+                disabled={genPubBusy}
+                onClick={async () => {
+                  setGenPubBusy(true);
+                  try {
+                    await onGeneratePublishKit(activeExport?.filename || '');
+                  } finally {
+                    setGenPubBusy(false);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles className="size-3.5" />
+                {genPubBusy ? '生成中…' : publishText ? '重新生成文案、封面与 FCPXML' : '生成文案、封面与 FCPXML'}
+              </button>
+              {publishText && (
+                <>
+                  <textarea
+                    readOnly
+                    rows={6}
+                    value={publishText}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-xs leading-relaxed text-[var(--text-secondary)]"
+                  />
                   <button
                     type="button"
                     onClick={() => {
                       navigator.clipboard?.writeText(publishText);
                       onToast('已复制发布文案（含 CC-BY 署名）', 'ok');
                     }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
                   >
                     <ClipboardCopy className="size-3.5" />
-                    一键复制发布文案
+                    复制发布文案
                   </button>
-                )}
+                </>
+              )}
+              {episode?.fcpxml_files && episode.fcpxml_files.length > 0 && (
+                <a
+                  href={mediaUrl(episode.fcpxml_files[0].rel_path)}
+                  download
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] py-1.5 text-xs text-[var(--accent-cyan)] hover:bg-(--accent-cyan)/10"
+                >
+                  <Download className="size-3.5" />
+                  下载 DaVinci / FCP 工程
+                </a>
+              )}
+            </div>
+          </details>
 
-                {episode?.fcpxml_files && episode.fcpxml_files.length > 0 && (
-                  <a
-                    href={mediaUrl(episode.fcpxml_files[0].rel_path)}
-                    download
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] py-1.5 text-xs text-[var(--accent-cyan)] hover:bg-(--accent-cyan)/10"
-                  >
-                    <Download className="size-3.5" />
-                    下载 DaVinci / FCP 工程 ({episode.fcpxml_files[0].name})
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
+          {episode && (
+            <SuggestionBox
+              className="flex-1"
+              episodeName={episode.name}
+              gateLabel="闸门 2"
+              gate={episode.gates?.gate_2_preview}
+              anchor={{
+                time_sec: curTime,
+                shot_id: currentShot?.shot_id,
+                version: activeExport?.filename,
+              }}
+              onSeek={seekTo}
+              approveLabel="批准此版"
+              defaultApproveComment="预览验收通过"
+              onApprove={(comment) => onApproveGate2(activeExport?.filename || '', comment)}
+              onReject={(comment) => onRejectGate2(activeExport?.filename || '', comment)}
+            />
+          )}
         </aside>
       </div>
 
@@ -508,6 +439,22 @@ export function TimelineStudio({
               {fmtTime(p * totalTimeline)}
             </span>
           ))}
+          {suggestions
+            .filter((n) => n.time_sec !== undefined)
+            .map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                title={n.text}
+                aria-label={`跳到建议：${n.text}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  seekTo(n.time_sec!);
+                }}
+                style={{ left: `${Math.min(100, (n.time_sec! / totalTimeline) * 100)}%` }}
+                className="absolute top-1/2 z-10 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--surface-1)] bg-(--accent-orange-text) hover:scale-125 transition cursor-pointer"
+              />
+            ))}
           <div
             style={{ left: `${Math.min(100, (curTime / totalTimeline) * 100)}%` }}
             className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent-orange)]"
@@ -527,11 +474,10 @@ export function TimelineStudio({
                   type="button"
                   onClick={() => {
                     setSelectedShotIdx(s._idx);
-                    setSideTab('shot');
                     seekTo(s._in);
                   }}
                   style={{ width: `${widthPct}%` }}
-                  title={`${s.shot_id} ${s.act} · ${s.filename} (${s._dur.toFixed(1)}s)`}
+                  title={`${s.shot_id} · ${s.act} · ${s._dur.toFixed(1)}s\n${s.filename}  ${s.start_sec}s–${s.end_sec}s\n转场 ${s.transition_in || 'beat_cut'}`}
                   className={cn(
                     'h-full rounded-lg border px-1.5 text-start overflow-hidden transition cursor-pointer flex flex-col justify-center min-w-[22px]',
                     ACT_COLORS[s._actIdx % ACT_COLORS.length],

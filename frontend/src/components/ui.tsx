@@ -74,6 +74,51 @@ export function StatusPill({
 }
 
 /**
+ * Compact trigger whose detailed parameters show on hover or keyboard focus,
+ * so dense numbers stay out of the way until asked for.
+ */
+export function HoverInfo({
+  children,
+  rows,
+  title,
+  side = 'bottom',
+  align = 'start',
+  className,
+}: {
+  children: React.ReactNode;
+  rows: Array<[string, React.ReactNode]>;
+  title?: React.ReactNode;
+  side?: 'top' | 'bottom';
+  align?: 'start' | 'end';
+  className?: string;
+}) {
+  return (
+    <span tabIndex={0} className={cn('group/hi relative inline-flex outline-none', className)}>
+      {children}
+      <span
+        role="tooltip"
+        className={cn(
+          'pointer-events-none invisible absolute z-50 w-64 rounded-xl glass-panel p-3 text-xs opacity-0 transition-opacity duration-150',
+          'group-hover/hi:visible group-hover/hi:opacity-100 group-focus-visible/hi:visible group-focus-visible/hi:opacity-100',
+          side === 'top' ? 'bottom-full mb-2' : 'top-full mt-2',
+          align === 'end' ? 'end-0' : 'start-0'
+        )}
+      >
+        {title && <span className="mb-1.5 block font-medium text-[var(--text-primary)]">{title}</span>}
+        <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+          {rows.map(([k, v]) => (
+            <React.Fragment key={k}>
+              <span className="text-[var(--text-muted)] whitespace-nowrap">{k}</span>
+              <span className="tabular-nums text-[var(--text-primary)] break-words">{v}</span>
+            </React.Fragment>
+          ))}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/**
  * Native <dialog closedby="any"> wrapper with Safari bounding-box fallback (modern-web-guidance: light-dismiss-a-dialog)
  */
 export function StudioDialog({

@@ -94,8 +94,23 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
             "1. 原始素材绝对只读，严禁移动/改名/覆盖/删除；严禁使用后期假 ND 模糊（tmix/tblend/minterpolate）或阶跃变速，全片锁死 `1.0x` 原速。",
             "2. 所有渲染输出必须版本递增（`preview-vN` / `final-vN` / `vertical-vN`），绝不覆盖历史成片。",
             "3. 叠加速度 HUD 前须完成 >=2 个视觉物理事件点的时间同步核验，且必须在 HDR 调色之后叠加。",
+        ]
+    )
+    # Suggestions submitted from VeloCut's single edit-suggestion box (sent back at a gate).
+    gates = detail.get("gates") or {}
+    review_blocks = []
+    for gate_key, gate_name in (("gate_1_shotlist", "闸门 1 · 分镜单"), ("gate_2_preview", "闸门 2 · 预览")):
+        g = gates.get(gate_key) or {}
+        if g.get("status") == "revision_requested" and (g.get("comment") or "").strip():
+            version = f"（针对 `{g['version']}`）" if g.get("version") else ""
+            review_blocks.append(f"### {gate_name}{version}\n{g['comment'].strip()}")
+    if review_blocks:
+        lines.extend(["", "## 4. 待处理的剪辑建议（用户在 VeloCut 中提交，请逐条落实）", *review_blocks])
+    lines.extend(
+        [
             "",
-            "## 4. 本次请帮我完成",
+            "## 5. 本次请帮我完成" if review_blocks else "## 4. 本次请帮我完成",
+            *(["- 先逐条落实第 4 节的剪辑建议，改完后递增渲染新的预览版供我审看。"] if review_blocks else []),
             "- 查看上述接触表与当前分镜单，指出需要删减的平淡/遮挡/卡顿镜头，并给出优化后的起止秒数与高潮撞 Drop 方案；",
             "- 如需直接落盘，请更新 `episodes/" + ep_name + "/01_analysis/shotlist_active.json` 并提示我在 VeloCut 前端刷新审片或一键渲染。",
         ]

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
 import { api } from '../../api';
 import { cn, StatusPill, StudioDialog } from '../ui';
+import { SuggestionBox } from '../SuggestionBox';
 
 export function QaPublishPanel({
   episode,
@@ -15,7 +16,6 @@ export function QaPublishPanel({
   onOpenTimeline: () => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
-  const [gate2Comment, setGate2Comment] = useState('');
   const [busy, setBusy] = useState(false);
   const [cleanupPlan, setCleanupPlan] = useState<{
     items: Array<{ name: string; rel_path: string; size_mb: number; safe: boolean; reason: string }>;
@@ -118,52 +118,32 @@ export function QaPublishPanel({
         </div>
       )}
 
-      {/* Gate 2 */}
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium">闸门 2 · 预览验收结论</span>
-          <StatusPill status={episode.gates?.gate_2_preview?.status || 'pending'} />
-        </div>
-        <input
-          type="text"
-          value={gate2Comment}
-          onChange={(e) => setGate2Comment(e.target.value)}
-          placeholder="填写验收意见或需微调的时间段"
-          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
-        />
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              await api.updateGate(episode.name, 'gate_2_preview', {
-                status: 'approved',
-                version: latestExport?.filename || '',
-                comment: gate2Comment || '预览验收通过',
-              });
-              onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
-              await onRefresh();
-            }}
-            className="flex-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white cursor-pointer"
-          >
-            批准预览
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              await api.updateGate(episode.name, 'gate_2_preview', {
-                status: 'revision_requested',
-                version: latestExport?.filename || '',
-                comment: gate2Comment || '需继续微调',
-              });
-              onToast('已记录退回迭代意见', 'info');
-              await onRefresh();
-            }}
-            className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs text-(--accent-amber-text) cursor-pointer"
-          >
-            退回修改
-          </button>
-        </div>
-      </div>
+      {/* Gate 2: same edit-suggestion list as the timeline page */}
+      <SuggestionBox
+        episodeName={episode.name}
+        gateLabel="闸门 2"
+        gate={episode.gates?.gate_2_preview}
+        approveLabel="批准预览"
+        defaultApproveComment="预览验收通过"
+        onApprove={async (comment) => {
+          await api.updateGate(episode.name, 'gate_2_preview', {
+            status: 'approved',
+            version: latestExport?.filename || '',
+            comment,
+          });
+          onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
+          await onRefresh();
+        }}
+        onReject={async (comment) => {
+          await api.updateGate(episode.name, 'gate_2_preview', {
+            status: 'revision_requested',
+            version: latestExport?.filename || '',
+            comment,
+          });
+          onToast('已提交剪辑建议并退回修改', 'info');
+          await onRefresh();
+        }}
+      />
 
       {/* Publish Kit */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
