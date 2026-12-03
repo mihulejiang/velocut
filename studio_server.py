@@ -1135,6 +1135,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         kwargs["telemetry_file"] = _validate_telemetry_file(raw_tel)
                 if "style_note" in body and body["style_note"] is not None:
                     kwargs["style_note"] = str(body["style_note"])
+                if "film_position" in body and body["film_position"] is not None:
+                    kwargs["film_position"] = str(body["film_position"]).strip().lower()
+                if "film_keep_audio" in body and body["film_keep_audio"] is not None:
+                    kwargs["film_keep_audio"] = bool(body["film_keep_audio"])
                 if "custom_hud_mov" in body:
                     raw_mov = body["custom_hud_mov"]
                     if raw_mov is None or str(raw_mov).strip() == "":

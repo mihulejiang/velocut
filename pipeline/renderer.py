@@ -44,7 +44,7 @@ from pipeline.episode_store import (
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
 from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
-from pipeline.velotrace_film import build_film_segment_cmd, film_segment_fingerprint, resolve_film_intro
+from pipeline.velotrace_film import FILM_BGM_DUCK_DB, prepare_film_segment, resolve_film_intro, resolve_film_options
 from pipeline.voiceover import build_timeline_srt, render_srt_overlay_video
 
 FORBIDDEN_FILTERS = ("tmix", "tblend", "minterpolate", "zoompan", "boxblur", "gblur", "avgblur")
@@ -430,10 +430,17 @@ def _build_bgm_duck_volume_expr(
     shots: list[dict[str, Any]],
     audio_groups: dict[str, Any],
     base_db: float,
+    extra_windows: list[tuple[float, float, float]] | None = None,
 ) -> str:
-    """构造分段平滑包络的 FFmpeg volume 表达式（dB -> 线性增益），在 bgm_duck_db < 0 的镜头段压低 BGM。"""
+    """构造分段平滑包络的 FFmpeg volume 表达式（dB -> 线性增益），在 bgm_duck_db < 0 的镜头段压低 BGM。
+
+    ``extra_windows`` 为镜头以外需要压低配乐的时间段 ``(起, 止, duck_db)``，如保留原声的骑迹实况段。
+    """
     base_lin = 10.0 ** (base_db / 20.0)
     duck_windows: list[tuple[float, float, float]] = []
+    for t0, t1, duck_db in extra_windows or []:
+        if duck_db < -0.1 and t1 > t0:
+            duck_windows.append((float(t0), float(t1), 10.0 ** (float(duck_db) / 20.0)))
     for s in shots:
         ag_name = str(s.get("audio_group") or "wind")
         ag = audio_groups.get(ag_name) or {}
@@ -726,8 +733,15 @@ def render_episode(
         if opts.get("enable_route_intro") is not None
         else bool(mode_meta.get("enable_route_intro", False))
     )
-    # 开场来源：内置 2D 轨迹开场，或导入的骑迹骑行实况（选了实况即启用开场）
-    film_intro = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
+    # 开场来源：内置 2D 轨迹开场，或导入的骑迹骑行实况。实况位置为开场时替代 2D 开场（选了即启用开场）；
+    # 为片尾时开场按原逻辑走（视频模式 / 渲染参数决定是否有 2D 轨迹开场），实况接在正片之后。
+    film_path = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
+    film_position, film_keep_audio = resolve_film_options(state, opts) if film_path is not None else ("intro", False)
+    film_intro = film_path if film_position == "intro" else None
+    film_outro = film_path if film_position == "outro" else None
+    film_seg_dur = 0.0
+    # 保留实况原声时，实况段在配乐里的闪避窗口（起, 止, dB），与镜头按音频分组闪避同一套包络
+    film_duck_windows: list[tuple[float, float, float]] = []
     if film_intro is not None:
         enable_route_intro = True
     enable_summary_outro = (
@@ -840,45 +854,45 @@ def render_episode(
         else (state.get("outro_fade_sec") if state.get("outro_fade_sec") is not None else 2.0)
     )
     intro_dur_actual = 0.0
+    # 片尾实况与片尾账单卡共存时的顺序：正片 -> 实况 -> 账单卡。账单卡带配乐署名，适合作为最后一帧收尾；
+    # 实况属于内容，放在账单卡之前。正片最后一镜接实况用 outro_transition（默认 0.5 秒叠化，不再整段渐黑），
+    # 实况结尾：后面有账单卡且是叠化就不淡出，否则淡出到黑。
+    tail_after_shots = bool(summary_at_outro or film_outro is not None)
+    film_enc_args = (
+        ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+        if use_vt
+        else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+    )
+
+    def _run_film_cmd(cmd: list[str]) -> None:
+        _run_ffmpeg(cmd, "骑迹实况规格化失败", episode_name=episode_name)
 
     if film_intro is not None:
         _check_cancelled(episode_name)
         film_fade_out = (intro_summary_xfade is None) if summary_at_intro else (intro_xfade is None)
-        film_dur_src, _, _ = _probe_media_duration_and_audio(film_intro)
-        enc_args_film = (
-            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
-            if use_vt
-            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+        emit_progress(progress_cb, 4, "规格化骑迹实况开场...")
+        intro_mp4, intro_dur_actual, film_hit, film_has_audio = prepare_film_segment(
+            film_intro,
+            cache_dir=cache_dir if use_cache else None,
+            fallback_path=seg_dir / "velotrace_film_intro.mp4",
+            out_w=out_w,
+            out_h=out_h,
+            fps=fps,
+            fade_in=False,
+            fade_out=film_fade_out,
+            keep_audio=film_keep_audio,
+            enc_args=film_enc_args,
+            raw_dirs=raw_dirs,
+            run=_run_film_cmd,
         )
-        film_hash = film_segment_fingerprint(film_intro, out_w, out_h, fps, film_fade_out, vcodec)
-        cached_film = cache_dir / f"vtfilm_{film_hash}.mp4"
-        if use_cache and cached_film.is_file() and cached_film.stat().st_size > 1024:
+        if film_hit:
             card_cache_hits += 1
-            intro_mp4 = cached_film
             emit_progress(progress_cb, 4, "⚡ 复用缓存的骑迹实况开场...")
         else:
             card_cache_misses += 1
-            emit_progress(progress_cb, 4, f"规格化 {film_dur_src:.1f} 秒骑迹实况开场...")
-            target_film = cached_film if use_cache else (seg_dir / "velotrace_film_intro.mp4")
-            tmp_film = target_film.with_name(f".tmp_{target_film.name}")
-            assert_not_raw_write(tmp_film, raw_dirs=raw_dirs)
-            _run_ffmpeg(
-                build_film_segment_cmd(
-                    film_intro,
-                    tmp_film,
-                    out_w=out_w,
-                    out_h=out_h,
-                    fps=fps,
-                    duration_sec=film_dur_src,
-                    fade_out=film_fade_out,
-                    enc_args=enc_args_film,
-                ),
-                "骑迹实况开场规格化失败",
-                episode_name=episode_name,
-            )
-            tmp_film.replace(target_film)
-            intro_mp4 = target_film
-        intro_dur_actual = round(max(1, int(round(film_dur_src * fps))) / float(fps), 3)
+        film_seg_dur = intro_dur_actual
+        if film_has_audio:
+            film_duck_windows.append((0.0, intro_dur_actual, FILM_BGM_DUCK_DB))
         seg_files.append(intro_mp4)
         seg_durs.append(intro_dur_actual)
         seg_transitions.append("cut")
@@ -1045,7 +1059,7 @@ def render_episode(
             m_fi = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans_in)
             fi_d = float(m_fi.group(1)) if m_fi else 0.5
             vf += f",fade=t=in:st=0:d={fi_d:.3f}"
-        if idx == len(shots) - 1 and not summary_at_outro:
+        if idx == len(shots) - 1 and not tail_after_shots:
             eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
             vf += f",fade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
@@ -1064,7 +1078,7 @@ def render_episode(
             f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
             f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
         )
-        if idx == len(shots) - 1 and not summary_at_outro:
+        if idx == len(shots) - 1 and not tail_after_shots:
             eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
             af += f",afade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
@@ -1201,6 +1215,38 @@ def render_episode(
         shot["n_frames"] = n_frames
         normalized_shots.append(shot)
         timeline_cursor = tout
+
+    if film_outro is not None:
+        _check_cancelled(episode_name)
+        film_in_transition = str(opts.get("outro_transition") or "dissolve_0.50s")
+        film_in_xfade = _parse_xfade_transition(film_in_transition)
+        emit_progress(progress_cb, 52, "规格化骑迹实况片尾...")
+        outro_film_mp4, film_seg_dur, film_hit, film_has_audio = prepare_film_segment(
+            film_outro,
+            cache_dir=cache_dir if use_cache else None,
+            fallback_path=seg_dir / "velotrace_film_outro.mp4",
+            out_w=out_w,
+            out_h=out_h,
+            fps=fps,
+            fade_in=film_in_xfade is None,
+            fade_out=(outro_xfade is None) if summary_at_outro else True,
+            keep_audio=film_keep_audio,
+            enc_args=film_enc_args,
+            raw_dirs=raw_dirs,
+            run=_run_film_cmd,
+        )
+        if film_hit:
+            card_cache_hits += 1
+            emit_progress(progress_cb, 52, "⚡ 复用缓存的骑迹实况片尾...")
+        else:
+            card_cache_misses += 1
+        seg_files.append(outro_film_mp4)
+        seg_durs.append(film_seg_dur)
+        seg_transitions.append(film_in_transition if film_in_xfade is not None else "cut")
+        film_start = max(0.0, timeline_cursor - (film_in_xfade[1] if film_in_xfade is not None else 0.0))
+        timeline_cursor = film_start + film_seg_dur
+        if film_has_audio:
+            film_duck_windows.append((film_start, timeline_cursor, FILM_BGM_DUCK_DB))
 
     if summary_at_outro:
         _check_cancelled(episode_name)
@@ -1541,6 +1587,7 @@ def render_episode(
             "mode_bgm_base_db": mode_meta.get("bgm_base_db"),
             "audio_master": audio_master,
             "audio_groups": audio_groups,
+            "film_duck": film_duck_windows,
             "shots": [
                 [s_.get("audio_group"), s_.get("timeline_in_sec"), s_.get("timeline_out_sec")]
                 for s_ in normalized_shots
@@ -1577,7 +1624,10 @@ def render_episode(
             effective_bgm_db = bgm_base_db + bgm_pre_gain_db
             fade_in_s = float(audio_master.get("bgm_fade_in_sec", 0.5))
             fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, total_dur * 0.25))
-            vol_expr = _build_bgm_duck_volume_expr(normalized_shots, audio_groups, effective_bgm_db)
+            # 实况原声段与有原声的镜头同理：原声进环境音轨，配乐在该段按闪避包络压低（见 FILM_BGM_DUCK_DB）
+            vol_expr = _build_bgm_duck_volume_expr(
+                normalized_shots, audio_groups, effective_bgm_db, extra_windows=film_duck_windows
+            )
 
             bgm_fc = (
                 f"[1:a]atrim=start={bgm_start:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
@@ -1678,7 +1728,7 @@ def render_episode(
             first_in = float(normalized_shots[0].get("timeline_in_sec", 0.0))
             if route_intro_included and intro_xfade is not None:
                 hud_filters.append(f"fade=t=in:st={first_in:.3f}:d={intro_xfade[1]:.3f}:alpha=1")
-            if not summary_at_outro:
+            if not tail_after_shots:
                 eff_outro_fade = min(
                     max(0.6, outro_fade_sec),
                     max(0.6, float(normalized_shots[-1].get("out_dur_sec", 2.0)) * 0.45),
@@ -1825,8 +1875,12 @@ def render_episode(
     summary_tag = (
         " · 含片头数据概览卡"
         if summary_at_intro
-        else (" · 含片尾骑行账单卡" if summary_at_outro else f" · 片尾 {outro_fade_sec:.1f}s 平滑渐暗")
+        else (" · 含片尾骑行账单卡" if summary_at_outro else ("" if film_outro is not None else f" · 片尾 {outro_fade_sec:.1f}s 平滑渐暗"))
     )
+    if film_outro is not None:
+        summary_tag = f" · 含 {film_seg_dur:.1f}s 骑迹实况片尾" + summary_tag
+    if film_path is not None and film_keep_audio:
+        summary_tag += "（实况保留原声）"
     bgm_balance_tag = (
         f"（BGM 预平衡 {bgm_measured_lufs:.1f} LUFS → 前置增益 {bgm_pre_gain_db:+.1f} dB）"
         if bgm_measured_lufs is not None
@@ -1869,6 +1923,8 @@ def render_episode(
         "custom_hud_mov": safe_rel_path(custom_hud_path) if (custom_hud_used and custom_hud_path is not None) else None,
         "route_intro_included": route_intro_included,
         "summary_outro_included": summary_outro_included,
+        "velotrace_film_position": film_position if film_path is not None else None,
+        "velotrace_film_keep_audio": bool(film_path is not None and film_keep_audio),
         "subtitles_burned": subtitles_burned,
         "bgm_disabled": disable_bgm,
         "bgm_measured_lufs": bgm_measured_lufs,

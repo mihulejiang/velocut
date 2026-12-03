@@ -63,6 +63,21 @@ export function RenderExportPanel({
       setIntroBusy(false);
     }
   };
+  const filmPosition = episode.film_position ?? 'intro';
+  const filmKeepAudio = episode.film_keep_audio ?? false;
+  const changeFilmSetting = async (payload: { film_position?: 'intro' | 'outro'; film_keep_audio?: boolean }) => {
+    setIntroBusy(true);
+    try {
+      await api.updateEpisodeSettings(episode.name, payload);
+      if (payload.film_position) onToast(payload.film_position === 'outro' ? '骑迹实况改放片尾' : '骑迹实况改放开场', 'ok');
+      else onToast(payload.film_keep_audio ? '骑迹实况保留原声，配乐在该段压低' : '骑迹实况去掉原声', 'ok');
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message, 'err');
+    } finally {
+      setIntroBusy(false);
+    }
+  };
   const [enableRouteIntro, setEnableRouteIntro] = useState(false);
   const [routeIntroSec, setRouteIntroSec] = useState(6.5);
   const [summaryPosition, setSummaryPosition] = useState<'after_intro' | 'outro' | 'none'>('after_intro');
@@ -542,7 +557,7 @@ export function RenderExportPanel({
             <span className="min-w-0 truncate" title={episode.velotrace_film?.rel_path}>
               {episode.velotrace_film
                 ? `已导入 ${episode.velotrace_film.source_name}（${episode.velotrace_film.width}×${episode.velotrace_film.height}）`
-                : '在骑迹「骑行实况」导出 MP4 后导入，作为开场'}
+                : '在骑迹「骑行实况」导出 MP4 后导入，放在开场或片尾'}
             </span>
             <label className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
               <Clapperboard className="size-3" />
@@ -559,7 +574,7 @@ export function RenderExportPanel({
                   setIntroBusy(true);
                   try {
                     await api.uploadVelotraceFilm(episode.name, file);
-                    onToast('已导入骑迹实况，渲染时作为开场', 'ok');
+                    onToast(`已导入骑迹实况，渲染时放在${filmPosition === 'outro' ? '片尾' : '开场'}`, 'ok');
                     await onRefresh();
                   } catch (err: any) {
                     onToast(err.message, 'err');
@@ -571,7 +586,48 @@ export function RenderExportPanel({
             </label>
           </div>
           {introSource === 'velotrace_film' && (
-            <p className="text-micro text-[var(--text-muted)]">实况自带数据仪表：不调色、不叠 HUD，原声去掉，配乐照常铺；画面按成片分辨率缩放补边。</p>
+            <>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div role="radiogroup" aria-label="骑迹实况位置" className="inline-flex rounded-md border border-[var(--border-subtle)] p-0.5">
+                  {(
+                    [
+                      ['intro', '开场'],
+                      ['outro', '片尾'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={filmPosition === val}
+                      disabled={introBusy}
+                      onClick={() => filmPosition !== val && changeFilmSetting({ film_position: val })}
+                      className={cn(
+                        'rounded px-2 py-0.5 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                        filmPosition === val
+                          ? 'bg-(--accent-cyan)/15 text-(--accent-cyan-text)'
+                          : 'text-[var(--text-secondary)]'
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer">
+                  保留实况原声
+                  <input
+                    type="checkbox"
+                    checked={filmKeepAudio}
+                    disabled={introBusy}
+                    onChange={(e) => changeFilmSetting({ film_keep_audio: e.target.checked })}
+                  />
+                </label>
+              </div>
+              <p className="text-micro text-[var(--text-muted)]">
+                实况自带数据仪表：不调色、不叠 HUD；{filmKeepAudio ? '保留原声，配乐在实况段压低' : '原声去掉，配乐照常铺'}；
+                {filmPosition === 'outro' ? '接在正片后、片尾账单卡前；' : ''}横屏与竖屏导出都按画幅缩放补边。
+              </p>
+            </>
           )}
           {introSource === 'route' && (
             <label className="flex items-center justify-between text-xs cursor-pointer">

@@ -481,8 +481,10 @@ def update_episode_settings(
     outro_fade_sec: float | None = None,
     disable_bgm: bool | None = None,
     intro_source: str | None = None,
+    film_position: str | None = None,
+    film_keep_audio: bool | None = None,
 ) -> dict[str, Any]:
-    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、无 BGM 开关）并落盘。"""
+    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、骑迹实况位置与原声、无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
         state = get_episode_state(episode_name)
         prev_hud = bool(state.get("use_hud", False))
@@ -552,6 +554,22 @@ def update_episode_settings(
                 label = {"route": "轨迹开场", "velotrace_film": "骑迹实况"}
                 log_changes.append(f"- **开场来源**：`{label[state.get('intro_source') or 'route']}` -> `{label[src]}`")
             state["intro_source"] = src
+
+        if film_position is not None:
+            film_pos = str(film_position).strip().lower()
+            if film_pos not in ("intro", "outro"):
+                raise ValueError(f"不支持的骑迹实况位置：{film_pos}（可选 intro / outro）")
+            if film_pos != (state.get("film_position") or "intro"):
+                label = {"intro": "开场", "outro": "片尾"}
+                log_changes.append(f"- **骑迹实况位置**：`{label[state.get('film_position') or 'intro']}` -> `{label[film_pos]}`")
+            state["film_position"] = film_pos
+
+        if film_keep_audio is not None:
+            if not isinstance(film_keep_audio, bool):
+                raise ValueError(f"保留实况原声只接受 true / false，收到：{film_keep_audio!r}")
+            if film_keep_audio != bool(state.get("film_keep_audio", False)):
+                log_changes.append(f"- **保留实况原声**：`{bool(state.get('film_keep_audio', False))}` -> `{film_keep_audio}`")
+            state["film_keep_audio"] = film_keep_audio
 
         if style_note is not None:
             state["style_note"] = str(style_note).strip()
@@ -1075,6 +1093,8 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "velotrace": state.get("velotrace") or None,
         "velotrace_film": state.get("velotrace_film") or None,
         "intro_source": state.get("intro_source") or "route",
+        "film_position": state.get("film_position") or "intro",
+        "film_keep_audio": bool(state.get("film_keep_audio", False)),
         "selected_final": state.get("selected_final") or None,
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,

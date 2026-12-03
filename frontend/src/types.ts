@@ -306,7 +306,7 @@ export interface HighlightExport {
   exported_at: string | null;
 }
 
-/** 导入的骑迹骑行实况（渲染时作为开场）。 */
+/** 导入的骑迹骑行实况（渲染时按 film_position 放在开场或片尾）。 */
 export interface VelotraceFilm {
   file: string;
   rel_path: string;
@@ -338,6 +338,8 @@ export interface EpisodeDetail {
   highlight_exports?: HighlightExport[];
   velotrace_film?: VelotraceFilm | null;
   intro_source?: 'route' | 'velotrace_film';
+  film_position?: 'intro' | 'outro';
+  film_keep_audio?: boolean;
   selected_final?: { filename: string; selected_at: string; comment?: string } | null;
   gates: {
     gate_1_shotlist: GateRecord;

@@ -63,6 +63,8 @@ export const api = {
       style_note?: string;
       custom_hud_mov?: string;
       intro_source?: 'route' | 'velotrace_film';
+      film_position?: 'intro' | 'outro';
+      film_keep_audio?: boolean;
     }
   ) =>
     apiRequest<{ ok: boolean; state?: any; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(

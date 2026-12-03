@@ -35,6 +35,7 @@ from pipeline.config import (
 from pipeline.episode_store import append_production_log, get_episode_dir, get_episode_state, load_shotlist
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.renderer import (
+    _build_bgm_duck_volume_expr,
     _build_timeline_hud_samples,
     _check_cancelled,
     _pick_preset_for_shot,
@@ -46,6 +47,7 @@ from pipeline.renderer import (
     build_hdr_vf,
 )
 from pipeline.telemetry import parse_telemetry_file
+from pipeline.velotrace_film import FILM_BGM_DUCK_DB, prepare_film_segment, resolve_film_intro, resolve_film_options
 
 
 def pick_vertical_highlight_shots(
@@ -237,6 +239,9 @@ def render_vertical_highlight(
 
     fps = int(shotlist.get("target_fps", 24) or 24)
     out_w, out_h = 1080, 1920
+    # 开场来源选了骑迹实况时，竖屏同样按设置位置放实况（文件缺失直接报错，与横屏一致）
+    film_path = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
+    film_position, film_keep_audio = resolve_film_options(state, opts) if film_path is not None else ("intro", False)
     beats = load_json(ep_dir / "01_analysis" / "beats.json", default={}) or {}
     grid = float(beats.get("strong_beat_interval_sec") or (shotlist.get("bgm") or {}).get("strong_beat_interval_sec") or 0.8)
 
@@ -312,10 +317,45 @@ def render_vertical_highlight(
             clip_lookup[str(c.get("filename", ""))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
+    # 骑迹实况：只缩放补边到 1080x1920（竖屏实况铺满，横屏实况上下补黑边）；竖屏全硬切拼接，
+    # 实况与相邻镜头之间经黑场衔接：开场实况结尾淡出，片尾实况开头淡入、结尾淡出。
+    film_seg: Path | None = None
+    film_dur = 0.0
+    film_has_audio = False
+    film_cache_hit = False
+    if film_path is not None:
+        _check_cancelled(episode_name)
+        emit_progress(progress_cb, 10, f"规格化竖屏骑迹实况{'开场' if film_position == 'intro' else '片尾'}...")
+
+        def _run_film_cmd(cmd: list[str]) -> None:
+            _run_ffmpeg(cmd, "竖屏骑迹实况规格化失败", episode_name=episode_name)
+
+        film_seg, film_dur, film_cache_hit, film_has_audio = prepare_film_segment(
+            film_path,
+            cache_dir=cache_dir if use_cache else None,
+            fallback_path=work_dir / f"velotrace_film_{film_position}.mp4",
+            out_w=out_w,
+            out_h=out_h,
+            fps=fps,
+            fade_in=film_position == "outro",
+            fade_out=True,
+            keep_audio=film_keep_audio,
+            enc_args=enc_seg,
+            raw_dirs=raw_dirs,
+            run=_run_film_cmd,
+        )
+
     # Step 1: 逐镜 HDR 调色 + 竖屏构图切片（支持 SHA-256 增量指纹缓存）
     seg_files: list[Path] = []
     total_frames = 0
     timeline_cursor = 0.0
+    film_frames = int(round(film_dur * fps))
+    film_window: tuple[float, float] | None = None
+    if film_seg is not None and film_position == "intro":
+        seg_files.append(film_seg)
+        total_frames += film_frames
+        timeline_cursor = film_frames / float(fps)
+        film_window = (0.0, timeline_cursor)
 
     for idx, shot in enumerate(selected_shots):
         _check_cancelled(episode_name)
@@ -448,6 +488,11 @@ def render_vertical_highlight(
             seg_path = target_path
         seg_files.append(seg_path)
 
+    if film_seg is not None and film_position == "outro":
+        seg_files.append(film_seg)
+        film_window = (total_frames / float(fps), (total_frames + film_frames) / float(fps))
+        total_frames += film_frames
+
     total_dur = round(total_frames / float(fps), 3)
 
     # Step 2: 拼接视频 + 提取环境音
@@ -494,13 +539,17 @@ def render_vertical_highlight(
         # 从 Drop 前 2 个强拍切入，开场 1.6s 铺垫即刻爆发
         bgm_start_used = max(0.0, round(p_drop - 2.0 * grid, 3))
         bgm_base_db = float(audio_master.get("bgm_base_db", -2.2))
-        base_lin = 10.0 ** (bgm_base_db / 20.0)
+        # 保留实况原声时与横屏一致：实况段的配乐按 FILM_BGM_DUCK_DB 闪避；否则保持原来的恒定音量
+        duck_windows = (
+            [(film_window[0], film_window[1], FILM_BGM_DUCK_DB)] if (film_window and film_has_audio) else []
+        )
+        bgm_vol_expr = _build_bgm_duck_volume_expr([], audio_groups, bgm_base_db, extra_windows=duck_windows)
         fade_out_s = min(2.2, max(0.6, total_dur * 0.15))
 
         bgm_fc = (
             f"[1:a]atrim=start={bgm_start_used:.3f}:duration={total_dur:.4f},asetpts=PTS-STARTPTS,"
             f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"volume={base_lin:.6f},afade=t=in:st=0:d=0.35,"
+            f"volume='{bgm_vol_expr}':eval=frame,afade=t=in:st=0:d=0.35,"
             f"afade=t=out:st={max(0.0, total_dur - fade_out_s):.3f}:d={fade_out_s:.3f}[bgm];"
             f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[amb];"
             f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,atrim=0:{total_dur:.4f}[mix]"
@@ -590,7 +639,11 @@ def render_vertical_highlight(
 
     if overlay_png and overlay_png.is_file():
         final_inputs.extend(["-loop", "1", "-t", f"{total_dur:.4f}", "-i", str(overlay_png)])
-        ov_fc.append(f"[{cur_v}][{next_in}:v]overlay=0:0:shortest=1:format=auto[v_txt]")
+        # 骑迹实况自带标题与仪表，文字包装层在实况段不叠
+        txt_enable = (
+            f":enable='not(between(t,{film_window[0]:.4f},{film_window[1]:.4f}))'" if film_window else ""
+        )
+        ov_fc.append(f"[{cur_v}][{next_in}:v]overlay=0:0:shortest=1:format=auto{txt_enable}[v_txt]")
         cur_v = "v_txt"
         next_in += 1
 
@@ -647,6 +700,12 @@ def render_vertical_highlight(
         else:
             hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec}s）"
 
+    film_log_line = (
+        f"- **骑迹实况**：{'开场' if film_position == 'intro' else '片尾'} `{film_dur:.1f}s`"
+        f"（{'保留原声' if film_has_audio else '静音'}，缓存{'复用' if film_cache_hit else '新编'}）\n"
+        if film_seg is not None
+        else ""
+    )
     append_production_log(
         episode_name,
         f"竖屏 9:16 高光派生 `{out_mp4.name}`",
@@ -655,6 +714,7 @@ def render_vertical_highlight(
             f"- **版式规格**：`1080x1920 (9:16)` · `{layout}` · `{fps}fps` · 全 `1.0x` 原速（零假 ND）\n"
             f"- **增量缓存**：`{'开启' if use_cache else '关闭'}`（命中 `{cache_hits}/{len(selected_shots)}` 镜，`{cache_stats['hit_ratio_pct']}%`）\n"
             f"- **HUD 叠层**：`{hud_log_desc}`\n"
+            f"{film_log_line}"
             f"- **精选镜头**：`{', '.join(str(x) for x in shot_id_list)}`（总时长 `{total_dur:.2f}s`）\n"
             f"- **BGM 燃点切入**：从 `{bgm_start_used:.2f}s` 起播（Drop 前 2 拍切入），已两遍 EBU R128 归一\n"
             f"- **当前验收状态**：`待用户审看竖屏成片`"
@@ -687,4 +747,6 @@ def render_vertical_highlight(
         "custom_hud_mov": safe_rel_path(custom_hud_path) if (custom_hud_used and custom_hud_path is not None) else None,
         "cache_stats": cache_stats,
         "loudnorm_measured": loudnorm_measured,
+        "velotrace_film_position": film_position if film_seg is not None else None,
+        "velotrace_film_keep_audio": bool(film_seg is not None and film_keep_audio),
     }
