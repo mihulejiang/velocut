@@ -274,15 +274,18 @@ dialog.studio-dialog::backdrop {
   background: color-mix(in oklab, var(--accent-rose) 75%, transparent);
 }
 
-.node-shell[data-selected="true"] {
-  background: var(--accent-orange);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent-orange) 16%, transparent), var(--shadow-node);
-}
-
 .node-shell[data-status="running"] {
   overflow: hidden;
   background: transparent;
   box-shadow: var(--shadow-node);
+}
+
+/* Selection is an outer ring, so the rim keeps showing the node's status. Last so it wins over running's shadow. */
+.node-shell[data-selected="true"] {
+  box-shadow:
+    0 0 0 2px var(--accent-orange),
+    0 0 0 5px color-mix(in oklab, var(--accent-orange) 16%, transparent),
+    var(--shadow-node);
 }
 
 .node-shell[data-status="running"]::before {

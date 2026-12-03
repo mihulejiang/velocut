@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -14,6 +14,7 @@ import {
   useReactFlow,
   type Edge,
   type Node,
+  type NodeChange,
 } from '@xyflow/react';
 import {
   Activity,
@@ -86,7 +87,7 @@ function AnimatedBeamEdge({
         <path
           d={edgePath}
           fill="none"
-          stroke={active ? 'var(--accent-orange)' : 'rgba(56, 189, 248, 0.45)'}
+          stroke={active ? 'var(--accent-orange)' : 'var(--accent-emerald)'}
           strokeWidth={active ? 2.4 : 1.4}
           className={active ? 'edge-flow-active' : ''}
           opacity={active ? 0.95 : 0.45}
@@ -685,6 +686,25 @@ function WorkflowCanvasInner({
     [episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]
   );
 
+  // Nodes are controlled (rebuilt from episode data), so React Flow's measured sizes
+  // must be fed back; without them the MiniMap treats every node as unsized and draws none.
+  const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
+  const onNodesChange = useCallback((changes: NodeChange[]) => {
+    const sized = changes.filter(
+      (c): c is Extract<NodeChange, { type: 'dimensions' }> => c.type === 'dimensions' && Boolean(c.dimensions)
+    );
+    if (!sized.length) return;
+    setMeasured((prev) => {
+      const next = { ...prev };
+      for (const c of sized) next[c.id] = c.dimensions!;
+      return next;
+    });
+  }, []);
+  const sizedNodes = useMemo(
+    () => nodes.map((n) => (measured[n.id] ? { ...n, measured: measured[n.id] } : n)),
+    [nodes, measured]
+  );
+
   const edges: Edge[] = useMemo(() => {
     const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
     return [
@@ -743,7 +763,8 @@ function WorkflowCanvasInner({
   return (
     <div className="relative size-full">
       <ReactFlow
-        nodes={nodes}
+        nodes={sizedNodes}
+        onNodesChange={onNodesChange}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}

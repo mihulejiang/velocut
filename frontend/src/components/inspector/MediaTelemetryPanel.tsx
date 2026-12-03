@@ -465,16 +465,20 @@ export function MediaTelemetryPanel({
             {[
               ['里程', teleSummary.total_distance_km, 'km', 'text-[var(--text-primary)]'],
               ['极速', teleSummary.max_speed_kmh, 'km/h', 'text-(--accent-cyan-text)'],
-              ['爬升', `+${teleSummary.total_ascent_m}`, 'm', 'text-(--accent-emerald-text)'],
-            ].map(([k, v, unit, tone]) => (
+              ['爬升', teleSummary.total_ascent_m == null ? null : `+${teleSummary.total_ascent_m}`, 'm', 'text-(--accent-emerald-text)'],
+            ].map(([k, raw, unit, tone]) => {
+              const missing = raw === null || raw === undefined;
+              const v = missing ? '—' : raw;
+              return (
               <div key={k} className="rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] p-2">
                 <div className="text-micro text-[var(--text-muted)]">{k}</div>
-                <div className={cn('tabular-nums text-base font-medium', tone)}>
+                <div className={cn('tabular-nums text-base font-medium', missing ? 'text-[var(--text-muted)]' : tone)}>
                   {v}
-                  <span className="ms-0.5 text-micro font-normal text-[var(--text-muted)]">{unit}</span>
+                  {!missing && <span className="ms-0.5 text-micro font-normal text-[var(--text-muted)]">{unit}</span>}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

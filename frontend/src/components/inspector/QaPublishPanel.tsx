@@ -324,7 +324,7 @@ export function QaPublishPanel({
                   onToast(e.message, 'err');
                 }
               }}
-              className="rounded-lg bg-(--accent-rose) hover:bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               移到废纸篓
             </button>
@@ -419,7 +419,7 @@ export function QaPublishPanel({
                 onToast(`已安全清理 ${res.deleted.length} 项，释放 ${res.freed_mb} MB`, 'ok');
                 await onRefresh();
               }}
-              className="rounded-lg bg-(--accent-rose) hover:bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               确认永久清理
             </button>

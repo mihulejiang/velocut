@@ -319,7 +319,7 @@ export function ShotlistGatePanel({
                     aria-label="标记高潮镜"
                     className={cn(
                       'p-0.5 rounded-lg transition cursor-pointer',
-                      shot.is_climax ? 'text-(--accent-amber-text)' : 'text-[var(--text-muted)] hover:text-(--accent-amber-text)'
+                      shot.is_climax ? 'text-(--accent-amber-text)' : 'text-[var(--text-muted)] hover:text-(--accent-amber-text)/60'
                     )}
                   >
                     <Star className={cn('size-3.5', shot.is_climax && 'fill-(--accent-amber)')} />
