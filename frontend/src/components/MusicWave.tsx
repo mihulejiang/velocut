@@ -8,7 +8,6 @@ export function MusicWave({
   url,
   startSec,
   durSec,
-  progress,
   bars = 180,
   height = 36,
   onSeekFraction,
@@ -16,7 +15,6 @@ export function MusicWave({
   url: string;
   startSec: number;
   durSec: number;
-  progress: number;
   bars?: number;
   height?: number;
   onSeekFraction?: (f: number) => void;
@@ -52,6 +50,9 @@ export function MusicWave({
     };
   }, [url, startSec, durSec, bars]);
 
+  const row = (cls: string) =>
+    peaks!.map((p, i) => <span key={i} style={{ height: `${Math.max(10, p * 92)}%` }} className={`flex-1 rounded-full ${cls}`} />);
+
   return (
     <div
       onClick={(e) => {
@@ -59,18 +60,22 @@ export function MusicWave({
         onSeekFraction?.((e.clientX - r.left) / r.width);
       }}
       style={{ height }}
-      className="flex cursor-pointer items-center gap-px rounded-lg bg-[var(--surface-1)] px-1"
+      className="relative cursor-pointer overflow-hidden rounded-lg bg-[var(--surface-1)]"
     >
       {peaks === null ? (
-        <span className="w-full text-center text-micro text-[var(--text-muted)]">载入音乐…</span>
+        <span className="anim-delayed-fade flex h-full items-center justify-center text-micro text-[var(--text-muted)]">载入音乐…</span>
       ) : (
-        peaks.map((p, i) => (
-          <span
-            key={i}
-            style={{ height: `${Math.max(10, p * 92)}%` }}
-            className={`flex-1 rounded-full ${i / peaks.length < progress ? 'bg-(--accent-cyan)' : 'bg-(--accent-cyan)/35'}`}
-          />
-        ))
+        <>
+          <div className="anim-enter absolute inset-0 flex items-center gap-px px-1">{row('bg-(--accent-cyan)/30')}</div>
+          {/* Played part: same bars, clipped by the playhead's --p, so it moves every frame. */}
+          <div
+            aria-hidden="true"
+            style={{ clipPath: 'inset(0 calc((1 - var(--p, 0)) * 100%) 0 0)' }}
+            className="absolute inset-0 flex items-center gap-px px-1"
+          >
+            {row('bg-(--accent-cyan)')}
+          </div>
+        </>
       )}
     </div>
   );

@@ -94,7 +94,7 @@ export function SuggestionBox({
           <MessageSquarePlus className="size-4 text-(--accent-orange-text)" />
           剪辑建议
           {items.length > 0 && (
-            <span className="tabular-nums rounded-full bg-(--accent-orange)/20 px-1.5 text-xs text-(--accent-orange-text)">
+            <span key={items.length} className="anim-pop tabular-nums rounded-full bg-(--accent-orange)/20 px-1.5 text-xs text-(--accent-orange-text)">
               {items.length}
             </span>
           )}
@@ -118,7 +118,7 @@ export function SuggestionBox({
         {items.map((s) => (
           <li
             key={s.id}
-            className="group flex items-start gap-2 rounded-lg bg-[var(--surface-0)]/70 px-2.5 py-2 text-xs"
+            className="anim-enter group flex items-start gap-2 rounded-lg bg-[var(--surface-0)]/70 px-2.5 py-2 text-xs transition-colors duration-150 hover:bg-[var(--surface-0)]"
           >
             <div className="min-w-0 flex-1">
               {anchorText(s) && (
@@ -146,7 +146,7 @@ export function SuggestionBox({
       </ol>
 
       <div className="space-y-2 px-3.5 pt-2 pb-3">
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] focus-within:border-(--accent-orange)/60">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] transition-[border-color,box-shadow] duration-200 focus-within:border-(--accent-orange)/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-orange)_15%,transparent)]">
           {anchor && !usePin && (
             <div className="px-2.5 pt-2 text-micro">
               <button
@@ -208,7 +208,7 @@ export function SuggestionBox({
               type="button"
               onClick={submitNote}
               disabled={!text.trim()}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-(--accent-orange-text) enabled:hover:bg-(--accent-orange)/15 disabled:opacity-40 enabled:cursor-pointer"
+              className="press inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-(--accent-orange-text) enabled:hover:bg-(--accent-orange)/15 disabled:opacity-40 enabled:cursor-pointer"
             >
               <CornerDownLeft className="size-3" />
               添加
@@ -221,7 +221,7 @@ export function SuggestionBox({
             type="button"
             disabled={busy || items.length === 0}
             onClick={() => runGate('reject')}
-            className="flex-1 rounded-lg bg-(--accent-orange) py-1.5 text-xs font-medium text-white enabled:hover:brightness-110 disabled:opacity-40 enabled:cursor-pointer"
+            className="press flex-1 rounded-lg bg-(--accent-orange) py-1.5 text-xs font-medium text-white enabled:hover:brightness-110 disabled:opacity-40 enabled:cursor-pointer"
           >
             {rejectLabel}
             {items.length > 0 ? `（${items.length} 条）` : ''}
@@ -230,7 +230,7 @@ export function SuggestionBox({
             type="button"
             disabled={busy}
             onClick={() => runGate('approve')}
-            className="inline-flex items-center gap-1 rounded-lg border border-(--accent-emerald)/40 bg-(--accent-emerald)/10 px-3 py-1.5 text-xs font-medium text-(--accent-emerald-text) enabled:hover:bg-(--accent-emerald)/20 disabled:opacity-40 enabled:cursor-pointer"
+            className="press inline-flex items-center gap-1 rounded-lg border border-(--accent-emerald)/40 bg-(--accent-emerald)/10 px-3 py-1.5 text-xs font-medium text-(--accent-emerald-text) enabled:hover:bg-(--accent-emerald)/20 disabled:opacity-40 enabled:cursor-pointer"
           >
             <Check className="size-3.5" />
             {approveLabel}

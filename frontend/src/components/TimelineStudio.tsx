@@ -67,7 +67,18 @@ export function TimelineStudio({
     return () => ro.disconnect();
   }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const timelineRef = useRef<HTMLElement | null>(null);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const hoverRef = useRef<HTMLDivElement | null>(null);
+  const hoverLabelRef = useRef<HTMLSpanElement | null>(null);
+  const totalRef = useRef(0);
   const { items: suggestions } = useSuggestions(episode?.name);
+
+  /** Playhead + played music move every frame through one CSS variable, not React state. */
+  const setProgress = useCallback((t: number) => {
+    const tot = totalRef.current || 1;
+    timelineRef.current?.style.setProperty('--p', String(Math.min(1, Math.max(0, t / tot))));
+  }, []);
 
   // A different episode starts fresh: draft view, from the top, nothing selected.
   useEffect(() => {
@@ -75,7 +86,8 @@ export function TimelineStudio({
     setTime(0);
     setPlaying(false);
     setSelectedIdx(null);
-  }, [episode?.name]);
+    setProgress(0);
+  }, [episode?.name, setProgress]);
 
   const isDraft = source === 'draft';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
@@ -84,6 +96,7 @@ export function TimelineStudio({
   }, [isDraft, activeExport]);
 
   const total = isDraft ? draftTotal : exportDur || draftTotal;
+  totalRef.current = total;
   const currentShot = isDraft ? shotAt(shots, time) : undefined;
   const selected: DraftShot | undefined = selectedIdx !== null ? shots[selectedIdx] : undefined;
 
@@ -91,11 +104,24 @@ export function TimelineStudio({
     (t: number) => {
       const c = Math.max(0, Math.min(total, t));
       setTime(c);
+      setProgress(c);
       if (isDraft) draftRef.current?.seek(c);
       else if (videoRef.current) videoRef.current.currentTime = c;
     },
-    [isDraft, total]
+    [isDraft, total, setProgress]
   );
+
+  // The finished film reports time only a few times a second; follow it per frame while it plays.
+  useEffect(() => {
+    if (isDraft || !playing) return;
+    let raf = 0;
+    const loop = () => {
+      if (videoRef.current) setProgress(videoRef.current.currentTime);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [isDraft, playing, setProgress]);
 
   const togglePlay = useCallback(() => {
     if (isDraft) draftRef.current?.toggle();
@@ -124,7 +150,27 @@ export function TimelineStudio({
     videoRef.current?.pause();
     setPlaying(false);
     setTime(0);
+    setProgress(0);
     setSource(next);
+  };
+
+  const showHover = (clientX: number | null) => {
+    const line = hoverRef.current;
+    const ruler = rulerRef.current;
+    if (!line || !ruler) return;
+    if (clientX === null || !total) {
+      line.style.opacity = '0';
+      return;
+    }
+    const r = ruler.getBoundingClientRect();
+    const f = (clientX - r.left) / r.width;
+    if (f < 0 || f > 1) {
+      line.style.opacity = '0';
+      return;
+    }
+    line.style.opacity = '1';
+    line.style.left = `${f * 100}%`;
+    if (hoverLabelRef.current) hoverLabelRef.current.textContent = fmtClock(f * total);
   };
 
   const ticks = useMemo(() => {
@@ -144,32 +190,37 @@ export function TimelineStudio({
         {/* Player */}
         <div className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
           <div className="flex items-center justify-between gap-3">
-            <div role="tablist" aria-label="播放内容" className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] p-0.5">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isDraft}
-                onClick={() => switchSource('draft')}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer',
-                  isDraft ? 'bg-[var(--surface-2)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                )}
-              >
-                剪辑草稿
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isDraft}
-                disabled={!exports.length}
-                onClick={() => switchSource(exports[exports.length - 1].filename)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs font-medium transition enabled:cursor-pointer disabled:opacity-40',
-                  !isDraft ? 'bg-[var(--surface-2)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
-                )}
-              >
-                已导出成片
-              </button>
+            <div role="tablist" aria-label="播放内容" className="relative grid grid-cols-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] p-0.5">
+              <span
+                aria-hidden="true"
+                style={{ transform: isDraft ? 'translateX(0)' : 'translateX(100%)' }}
+                className="absolute inset-y-0.5 start-0.5 w-[calc(50%-2px)] rounded-full bg-[var(--surface-2)] shadow-sm transition-transform duration-300 ease-[var(--ease-out)]"
+              />
+              {[
+                { id: 'draft', label: '剪辑草稿', on: isDraft, disabled: false, go: () => switchSource('draft') },
+                {
+                  id: 'export',
+                  label: '已导出成片',
+                  on: !isDraft,
+                  disabled: !exports.length,
+                  go: () => switchSource(exports[exports.length - 1].filename),
+                },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={t.on}
+                  disabled={t.disabled}
+                  onClick={() => !t.on && t.go()}
+                  className={cn(
+                    'press relative z-10 rounded-full px-3 py-1 text-xs font-medium enabled:cursor-pointer disabled:opacity-40',
+                    t.on ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
             {!isDraft && activeExport && (
               <div className="flex items-center gap-1.5">
@@ -190,7 +241,7 @@ export function TimelineStudio({
                   download={activeExport.filename}
                   aria-label="下载这个成片"
                   title="下载这个成片"
-                  className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)]"
+                  className="press inline-flex size-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)]"
                 >
                   <Download className="size-3.5" />
                 </a>
@@ -209,6 +260,7 @@ export function TimelineStudio({
                     bgmUrl={bgmUrl}
                     bgmStartSec={bgmStart}
                     onTime={setTime}
+                    onFrame={setProgress}
                     onPlayingChange={setPlaying}
                     onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
                   />
@@ -237,9 +289,11 @@ export function TimelineStudio({
               onClick={togglePlay}
               aria-label={playing ? '暂停' : '播放'}
               title="空格键播放 / 暂停"
-              className="inline-flex size-10 items-center justify-center rounded-full bg-(--accent-orange) text-white hover:brightness-110 cursor-pointer"
+              className="press inline-flex size-10 items-center justify-center rounded-full bg-(--accent-orange) text-white shadow-[0_4px_14px_-4px_var(--accent-orange)] hover:brightness-110 active:shadow-none cursor-pointer"
             >
-              {playing ? <Pause className="size-4" /> : <Play className="size-4 translate-x-px fill-current" />}
+              <span key={playing ? 'pause' : 'play'} className="anim-pop inline-flex">
+                {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 translate-x-px fill-current" />}
+              </span>
             </button>
             <span className="w-28 truncate text-xs text-[var(--text-secondary)]">
               {currentShot ? `${currentShot.shot_id} · ${actName(currentShot.act)}` : ''}
@@ -249,11 +303,13 @@ export function TimelineStudio({
 
         {/* Properties + the one suggestion entry */}
         <aside className="flex min-h-0 min-w-0 flex-col gap-3 border-s border-[var(--border-subtle)] bg-[var(--surface-0)] p-3">
-          {selected ? (
-            <ShotCard episode={episode} shot={selected} onClose={() => setSelectedIdx(null)} />
-          ) : (
-            <DraftOverview episode={episode} shotCount={shots.length} total={draftTotal} />
-          )}
+          <div key={selected ? selected.shot_id : 'overview'} className="anim-enter">
+            {selected ? (
+              <ShotCard episode={episode} shot={selected} onClose={() => setSelectedIdx(null)} />
+            ) : (
+              <DraftOverview episode={episode} shotCount={shots.length} total={draftTotal} />
+            )}
+          </div>
           {episode && (
             <SuggestionBox
               className="min-h-0 flex-1"
@@ -276,9 +332,16 @@ export function TimelineStudio({
       </div>
 
       {/* Timeline */}
-      <section aria-label="时间线" className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-0)] px-4 pt-2 pb-3">
+      <section
+        ref={timelineRef}
+        aria-label="时间线"
+        onMouseMove={(e) => showHover(e.clientX)}
+        onMouseLeave={() => showHover(null)}
+        className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-0)] px-4 pt-2 pb-3"
+      >
         <div className="ms-6">
           <div
+            ref={rulerRef}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               seek(((e.clientX - r.left) / r.width) * total);
@@ -303,16 +366,25 @@ export function TimelineStudio({
                     seek(n.time_sec!);
                   }}
                   style={{ left: pct(n.time_sec!) }}
-                  className="absolute top-0.5 z-10 size-2.5 -translate-x-1/2 rounded-full bg-(--accent-orange-text) transition hover:scale-125 cursor-pointer"
-                />
+                  className="absolute top-0.5 z-10 -translate-x-1/2 cursor-pointer"
+                >
+                  <span className="anim-pop block size-2.5 rounded-full bg-(--accent-orange-text) shadow-[0_0_0_3px_var(--surface-0)] transition-transform duration-150 hover:scale-150" />
+                </button>
               ))}
           </div>
         </div>
 
         <div className="relative mt-1 space-y-1.5">
           {/* Playhead across both tracks */}
-          <div className="pointer-events-none absolute inset-y-0 start-6 end-0 z-20">
-            <div style={{ left: pct(time) }} className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white">
+          <div className="pointer-events-none absolute -top-7 bottom-0 start-6 end-0 z-20">
+            {/* Where a click would land */}
+            <div ref={hoverRef} style={{ opacity: 0 }} className="absolute inset-y-0 w-px -translate-x-1/2 bg-white/35 transition-opacity duration-150">
+              <span
+                ref={hoverLabelRef}
+                className="absolute -top-0.5 left-1/2 -translate-x-1/2 -translate-y-full rounded bg-[var(--surface-2)] px-1 tabular-nums text-micro text-[var(--text-primary)]"
+              />
+            </div>
+            <div style={{ left: 'calc(var(--p, 0) * 100%)' }} className="absolute top-7 bottom-0 w-0.5 -translate-x-1/2 rounded-full bg-white shadow-[0_0_6px_rgb(255_255_255/0.5)]">
               <span className="absolute -top-1 left-1/2 size-2.5 -translate-x-1/2 rounded-full bg-white" />
             </div>
           </div>
@@ -344,8 +416,8 @@ export function TimelineStudio({
                     style={{ width: `${(s.dur / (draftTotal || 1)) * 100}%` }}
                     title={`${s.shot_id} · ${actName(s.act)}`}
                     className={cn(
-                      'relative h-full min-w-[14px] overflow-hidden rounded-md bg-[var(--surface-2)] transition cursor-pointer',
-                      isSel ? 'ring-2 ring-(--accent-orange) ring-inset' : 'hover:brightness-125'
+                      'press relative h-full min-w-[14px] overflow-hidden rounded-md bg-[var(--surface-2)] cursor-pointer',
+                      isSel ? 'ring-2 ring-(--accent-orange) ring-inset brightness-110' : 'brightness-90 hover:brightness-110'
                     )}
                   >
                     {frames.map(
@@ -369,7 +441,6 @@ export function TimelineStudio({
                   url={bgmUrl}
                   startSec={bgmStart}
                   durSec={total}
-                  progress={total ? time / total : 0}
                   onSeekFraction={(f) => seek(f * total)}
                 />
               ) : (
@@ -431,7 +502,7 @@ function ShotCard({ episode, shot, onClose }: { episode: EpisodeDetail | null; s
           type="button"
           onClick={onClose}
           aria-label="返回草稿概览"
-          className="rounded-md p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="press rounded-md p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="size-4" />
         </button>

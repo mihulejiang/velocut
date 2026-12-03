@@ -29,11 +29,13 @@ export const DraftPlayer = forwardRef<
     bgmUrl?: string;
     bgmStartSec?: number;
     onTime: (t: number) => void;
+    /** Every animation frame while time moves (for the playhead; no React state). */
+    onFrame?: (t: number) => void;
     onPlayingChange: (playing: boolean) => void;
     /** Offered when the draft can't play, to watch the latest export instead. */
     onShowExport?: () => void;
   }
->(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onPlayingChange, onShowExport }, ref) {
+>(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onFrame, onPlayingChange, onShowExport }, ref) {
   const videoRefs = [useRef<HTMLVideoElement | null>(null), useRef<HTMLVideoElement | null>(null)];
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [slots, setSlots] = useState<[SlotState | null, SlotState | null]>([null, null]);
@@ -110,6 +112,7 @@ export const DraftPlayer = forwardRef<
   );
 
   const report = (t: number, force = false) => {
+    onFrame?.(t);
     const now = performance.now();
     if (force || now - lastReport.current > 90) {
       lastReport.current = now;
@@ -288,7 +291,7 @@ export const DraftPlayer = forwardRef<
       {bgmUrl && <audio ref={audioRef} src={bgmUrl} preload="auto" />}
 
       {(status === 'buffering' || status === 'proxy') && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="anim-delayed-fade pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="inline-flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white/90">
             <Loader2 className="size-3.5 animate-spin" />
             {status === 'proxy' ? '首次播放这段素材，正在生成预览文件…' : '加载中…'}
@@ -296,7 +299,7 @@ export const DraftPlayer = forwardRef<
         </div>
       )}
       {status === 'missing' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
+        <div className="anim-enter absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
           <VideoOff className="size-6 text-white/50" />
           <p className="text-sm text-white/85">找不到这一期的原片，草稿没法直接播放</p>
           <p className="text-xs text-white/50">原片目录可能被移动或删除了，把原片放回原位置后刷新即可。</p>
@@ -304,7 +307,7 @@ export const DraftPlayer = forwardRef<
             <button
               type="button"
               onClick={onShowExport}
-              className="mt-2 rounded-full border border-white/20 px-3 py-1 text-xs text-white/85 hover:bg-white/10 cursor-pointer"
+              className="press mt-2 rounded-full border border-white/20 px-3 py-1 text-xs text-white/85 hover:bg-white/10 cursor-pointer"
             >
               看已导出的成片
             </button>
