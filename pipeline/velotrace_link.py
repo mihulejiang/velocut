@@ -29,7 +29,7 @@ from pipeline.episode_store import (
     append_production_log,
     get_episode_dir,
     get_episode_state,
-    save_episode_state,
+    update_episode_state,
 )
 
 PACKAGE_FORMAT = "velotrace.ride-package"
@@ -348,7 +348,6 @@ def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
             path.write_text(text, encoding="utf-8")
 
     summary = summarize_package(package)
-    prev_tel = state.get("telemetry_file")
     link = {
         "activity_id": activity_id,
         "name": summary["name"],
@@ -359,9 +358,15 @@ def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
         "package_file": str(pkg_path),
         "imported_at": now_iso(),
     }
-    state["telemetry_file"] = str(gpx_path)
-    state["velotrace"] = link
-    save_episode_state(episode_name, state)
+    prev_holder: dict[str, Any] = {}
+
+    def _link(latest: dict[str, Any]) -> None:
+        prev_holder["telemetry_file"] = latest.get("telemetry_file")
+        latest["telemetry_file"] = str(gpx_path)
+        latest["velotrace"] = link
+
+    update_episode_state(episode_name, _link)
+    prev_tel = prev_holder.get("telemetry_file")
     append_production_log(
         episode_name,
         "关联骑迹活动",

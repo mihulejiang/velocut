@@ -39,7 +39,7 @@ from pipeline.episode_store import (
     get_episode_dir,
     get_episode_state,
     load_shotlist,
-    save_episode_state,
+    update_episode_state,
 )
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
@@ -1743,18 +1743,21 @@ def render_episode(
     }
 
     # 更新状态与制作日志（区分技术导出完成 vs 用户验收）
-    state["last_render_cache_stats"] = {**cache_stats, "export_filename": out_mp4.name, "mode": mode}
-    if mode == "preview":
-        gates = state.setdefault("gates", {})
-        g2 = gates.setdefault("gate_2_preview", {"status": "not_started", "updated_at": None, "comment": "", "version": ""})
-        g2["version"] = out_mp4.name
-        if g2.get("status") != "approved":
-            g2["status"] = "pending_review"
-            g2["updated_at"] = now_iso()
-    else:
-        state["final_status"] = "pending_user_acceptance"
-        state["latest_final"] = out_mp4.name
-    save_episode_state(episode_name, state)
+    # 渲染耗时较长，只把本次结果写进最新状态，不用开头的快照整体回写，以免冲掉期间的其它修改。
+    def _record_render(latest: dict[str, Any]) -> None:
+        latest["last_render_cache_stats"] = {**cache_stats, "export_filename": out_mp4.name, "mode": mode}
+        if mode == "preview":
+            gates = latest.setdefault("gates", {})
+            g2 = gates.setdefault("gate_2_preview", {"status": "not_started", "updated_at": None, "comment": "", "version": ""})
+            g2["version"] = out_mp4.name
+            if g2.get("status") != "approved":
+                g2["status"] = "pending_review"
+                g2["updated_at"] = now_iso()
+        else:
+            latest["final_status"] = "pending_user_acceptance"
+            latest["latest_final"] = out_mp4.name
+
+    update_episode_state(episode_name, _record_render)
 
     hud_log_desc = "关闭"
     if use_hud:
@@ -2183,29 +2186,31 @@ def remux_episode_audio(
         final_dur = round(duration_sec, 3)
 
     # 6. 更新 episode_state.json 与 PRODUCTION_LOG.md
-    state["last_audio_remux"] = {
-        "export_filename": out_mp4.name,
-        "source_export": src_name,
-        "bgm_filename": resolved_bgm_filename,
-        "disable_bgm": bool(disable_bgm),
-        "ambient_source": ambient_source,
-        "elapsed_sec": elapsed_sec,
-        "updated_at": now_iso(),
-    }
-    if mode_prefix == "preview":
-        gates = state.setdefault("gates", {})
-        g2 = gates.setdefault(
-            "gate_2_preview",
-            {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
-        )
-        g2["version"] = out_mp4.name
-        if g2.get("status") != "approved":
-            g2["status"] = "pending_review"
-            g2["updated_at"] = now_iso()
-    elif mode_prefix == "final":
-        state["final_status"] = "pending_user_acceptance"
-        state["latest_final"] = out_mp4.name
-    save_episode_state(episode_name, state)
+    def _record_remux(latest: dict[str, Any]) -> None:
+        latest["last_audio_remux"] = {
+            "export_filename": out_mp4.name,
+            "source_export": src_name,
+            "bgm_filename": resolved_bgm_filename,
+            "disable_bgm": bool(disable_bgm),
+            "ambient_source": ambient_source,
+            "elapsed_sec": elapsed_sec,
+            "updated_at": now_iso(),
+        }
+        if mode_prefix == "preview":
+            gates = latest.setdefault("gates", {})
+            g2 = gates.setdefault(
+                "gate_2_preview",
+                {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
+            )
+            g2["version"] = out_mp4.name
+            if g2.get("status") != "approved":
+                g2["status"] = "pending_review"
+                g2["updated_at"] = now_iso()
+        elif mode_prefix == "final":
+            latest["final_status"] = "pending_user_acceptance"
+            latest["latest_final"] = out_mp4.name
+
+    update_episode_state(episode_name, _record_remux)
 
     bgm_desc = (
         "纯原声（关闭 BGM）"

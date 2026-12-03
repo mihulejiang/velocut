@@ -32,7 +32,7 @@ from pipeline.episode_store import (
     get_episode_dir,
     get_episode_state,
     load_shotlist,
-    save_episode_state,
+    update_episode_state,
 )
 
 
@@ -1278,12 +1278,16 @@ def select_final(episode_name: str, filename: Any, comment: str = "") -> dict[st
     target = _export_file(ep_dir, filename)
     if not _EXPORT_NAME_RE.match(target.name) or target.name.startswith("preview-"):
         raise ValueError("只能把终版（final-vN / vertical-vN）设为选定版本")
-    state = get_episode_state(episode_name)
-    prev = (state.get("selected_final") or {}).get("filename")
-    state["selected_final"] = {"filename": target.name, "selected_at": now_iso(), "comment": str(comment or "").strip()}
-    state["final_status"] = "accepted"
-    state["latest_final"] = target.name
-    save_episode_state(episode_name, state)
+    prev_holder: dict[str, Any] = {}
+
+    def _select(latest: dict[str, Any]) -> None:
+        prev_holder["filename"] = (latest.get("selected_final") or {}).get("filename")
+        latest["selected_final"] = {"filename": target.name, "selected_at": now_iso(), "comment": str(comment or "").strip()}
+        latest["final_status"] = "accepted"
+        latest["latest_final"] = target.name
+
+    state = update_episode_state(episode_name, _select)
+    prev = prev_holder.get("filename")
     append_production_log(
         episode_name,
         "选定终版",

@@ -7,7 +7,7 @@ import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pipeline.config import (
     EPISODES_DIR,
@@ -39,7 +39,8 @@ VALID_GATE_STATUSES: set[str] = {
 }
 
 _LOG_LOCK = threading.Lock()
-_STATE_LOCK = threading.Lock()
+#: 可重入：update_episode_state 持锁期间内部再调用 save_episode_state。
+_STATE_LOCK = threading.RLock()
 
 
 def get_episode_dir(episode_name: str) -> Path:
@@ -352,6 +353,14 @@ def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, An
     return to_save
 
 
+def update_episode_state(episode_name: str, mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """持锁读取最新状态、就地修改并保存，避免长任务用旧快照覆盖期间其它写入。"""
+    with _STATE_LOCK:
+        state = get_episode_state(episode_name)
+        mutate(state)
+        return save_episode_state(episode_name, state)
+
+
 def create_episode(
     name: str,
     raw_dir: str,
@@ -435,13 +444,14 @@ def set_episode_mode(episode_name: str, video_mode: str, apply_recommended_hud: 
     if video_mode not in valid_ids:
         raise ValueError(f"不支持的视频模式：{video_mode}（可选：{', '.join(sorted(valid_ids))}）")
 
-    state = get_episode_state(episode_name)
-    prev_mode = state.get("video_mode", "safa_cinema")
-    mode_meta = get_video_mode(video_mode)
-    state["video_mode"] = mode_meta["id"]
-    if apply_recommended_hud:
-        state["use_hud"] = bool(mode_meta.get("default_use_hud", False))
-    save_episode_state(episode_name, state)
+    with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
+        state = get_episode_state(episode_name)
+        prev_mode = state.get("video_mode", "safa_cinema")
+        mode_meta = get_video_mode(video_mode)
+        state["video_mode"] = mode_meta["id"]
+        if apply_recommended_hud:
+            state["use_hud"] = bool(mode_meta.get("default_use_hud", False))
+        save_episode_state(episode_name, state)
     if prev_mode != mode_meta["id"]:
         append_production_log(
             episode_name,
@@ -472,76 +482,77 @@ def update_episode_settings(
     disable_bgm: bool | None = None,
 ) -> dict[str, Any]:
     """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、无 BGM 开关）并落盘。"""
-    state = get_episode_state(episode_name)
-    prev_hud = bool(state.get("use_hud", False))
-    prev_mov = state.get("custom_hud_mov") or None
-    log_changes: list[str] = []
+    with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
+        state = get_episode_state(episode_name)
+        prev_hud = bool(state.get("use_hud", False))
+        prev_mov = state.get("custom_hud_mov") or None
+        log_changes: list[str] = []
 
-    if use_hud is not None:
-        new_hud = bool(use_hud)
-        state["use_hud"] = new_hud
-        if new_hud != prev_hud:
-            log_changes.append(f"- **启用 HUD**：`{prev_hud}` -> `{new_hud}`")
+        if use_hud is not None:
+            new_hud = bool(use_hud)
+            state["use_hud"] = new_hud
+            if new_hud != prev_hud:
+                log_changes.append(f"- **启用 HUD**：`{prev_hud}` -> `{new_hud}`")
 
-    if hud_style is not None:
-        cleaned_style = str(hud_style).strip() or None
-        if cleaned_style != state.get("hud_style"):
-            log_changes.append(f"- **HUD 皮肤**：`{state.get('hud_style') or '默认'}` -> `{cleaned_style or '默认'}`")
-        state["hud_style"] = cleaned_style
+        if hud_style is not None:
+            cleaned_style = str(hud_style).strip() or None
+            if cleaned_style != state.get("hud_style"):
+                log_changes.append(f"- **HUD 皮肤**：`{state.get('hud_style') or '默认'}` -> `{cleaned_style or '默认'}`")
+            state["hud_style"] = cleaned_style
 
-    if hud_scale is not None:
-        val_scale = round(max(0.6, min(1.8, float(hud_scale))), 2)
-        if val_scale != state.get("hud_scale"):
-            log_changes.append(f"- **HUD 缩放**：`{state.get('hud_scale', 1.0)}x` -> `{val_scale}x`")
-        state["hud_scale"] = val_scale
+        if hud_scale is not None:
+            val_scale = round(max(0.6, min(1.8, float(hud_scale))), 2)
+            if val_scale != state.get("hud_scale"):
+                log_changes.append(f"- **HUD 缩放**：`{state.get('hud_scale', 1.0)}x` -> `{val_scale}x`")
+            state["hud_scale"] = val_scale
 
-    if hud_opacity is not None:
-        val_op = round(max(0.2, min(1.0, float(hud_opacity))), 2)
-        if val_op != state.get("hud_opacity"):
-            log_changes.append(f"- **HUD 不透明度**：`{int(round(float(state.get('hud_opacity', 1.0)) * 100))}%` -> `{int(round(val_op * 100))}%`")
-        state["hud_opacity"] = val_op
+        if hud_opacity is not None:
+            val_op = round(max(0.2, min(1.0, float(hud_opacity))), 2)
+            if val_op != state.get("hud_opacity"):
+                log_changes.append(f"- **HUD 不透明度**：`{int(round(float(state.get('hud_opacity', 1.0)) * 100))}%` -> `{int(round(val_op * 100))}%`")
+            state["hud_opacity"] = val_op
 
-    if route_intro_sec is not None:
-        val_intro = round(max(2.5, min(12.0, float(route_intro_sec))), 2)
-        if val_intro != state.get("route_intro_sec"):
-            log_changes.append(f"- **轨迹开场时长**：`{state.get('route_intro_sec', 6.5)}s` -> `{val_intro}s`")
-        state["route_intro_sec"] = val_intro
+        if route_intro_sec is not None:
+            val_intro = round(max(2.5, min(12.0, float(route_intro_sec))), 2)
+            if val_intro != state.get("route_intro_sec"):
+                log_changes.append(f"- **轨迹开场时长**：`{state.get('route_intro_sec', 6.5)}s` -> `{val_intro}s`")
+            state["route_intro_sec"] = val_intro
 
-    if summary_position is not None:
-        pos = str(summary_position).strip().lower()
-        if pos not in ("after_intro", "outro", "none"):
-            raise ValueError(f"不支持的数据卡位置：{pos}（可选 after_intro / outro / none）")
-        if pos != state.get("summary_position"):
-            log_changes.append(f"- **数据卡位置**：`{state.get('summary_position', 'outro')}` -> `{pos}`")
-        state["summary_position"] = pos
+        if summary_position is not None:
+            pos = str(summary_position).strip().lower()
+            if pos not in ("after_intro", "outro", "none"):
+                raise ValueError(f"不支持的数据卡位置：{pos}（可选 after_intro / outro / none）")
+            if pos != state.get("summary_position"):
+                log_changes.append(f"- **数据卡位置**：`{state.get('summary_position', 'outro')}` -> `{pos}`")
+            state["summary_position"] = pos
 
-    if outro_fade_sec is not None:
-        val_fade = round(max(0.6, min(4.5, float(outro_fade_sec))), 2)
-        if val_fade != state.get("outro_fade_sec"):
-            log_changes.append(f"- **片尾渐暗时长**：`{state.get('outro_fade_sec', 2.0)}s` -> `{val_fade}s`")
-        state["outro_fade_sec"] = val_fade
+        if outro_fade_sec is not None:
+            val_fade = round(max(0.6, min(4.5, float(outro_fade_sec))), 2)
+            if val_fade != state.get("outro_fade_sec"):
+                log_changes.append(f"- **片尾渐暗时长**：`{state.get('outro_fade_sec', 2.0)}s` -> `{val_fade}s`")
+            state["outro_fade_sec"] = val_fade
 
-    if disable_bgm is not None:
-        val_no_bgm = bool(disable_bgm)
-        if val_no_bgm != bool(state.get("disable_bgm", False)):
-            log_changes.append(f"- **纯破风无 BGM 模式**：`{bool(state.get('disable_bgm', False))}` -> `{val_no_bgm}`")
-        state["disable_bgm"] = val_no_bgm
+        if disable_bgm is not None:
+            val_no_bgm = bool(disable_bgm)
+            if val_no_bgm != bool(state.get("disable_bgm", False)):
+                log_changes.append(f"- **纯破风无 BGM 模式**：`{bool(state.get('disable_bgm', False))}` -> `{val_no_bgm}`")
+            state["disable_bgm"] = val_no_bgm
 
-    if telemetry_file is not None:
-        state["telemetry_file"] = str(telemetry_file).strip() or None
+        if telemetry_file is not None:
+            state["telemetry_file"] = str(telemetry_file).strip() or None
 
-    if style_note is not None:
-        state["style_note"] = str(style_note).strip()
+        if style_note is not None:
+            state["style_note"] = str(style_note).strip()
 
-    if custom_hud_mov is not None:
-        new_mov = str(custom_hud_mov).strip() or None
-        state["custom_hud_mov"] = new_mov
-        if new_mov != prev_mov:
-            log_changes.append(
-                f"- **自定义透明 HUD 视频**：`{prev_mov or '无'}` -> `{new_mov or '无'}`"
-            )
+        if custom_hud_mov is not None:
+            new_mov = str(custom_hud_mov).strip() or None
+            state["custom_hud_mov"] = new_mov
+            if new_mov != prev_mov:
+                log_changes.append(
+                    f"- **自定义透明 HUD 视频**：`{prev_mov or '无'}` -> `{new_mov or '无'}`"
+                )
 
-    saved = save_episode_state(episode_name, state)
+        saved = save_episode_state(episode_name, state)
     if log_changes:
         append_production_log(
             episode_name,
@@ -756,14 +767,17 @@ def save_shotlist(
 
     # 仅当期次已有 episode_state.json 时更新闸门状态，避免无意改写首期只读基线
     if (ep_dir / "episode_state.json").is_file():
-        gates = state.setdefault("gates", {})
-        g1 = gates.setdefault("gate_1_shotlist", {"status": "not_started", "updated_at": None, "comment": ""})
-        if reset_gate_1 or g1.get("status") == "not_started":
-            g1["status"] = "pending_review"
-            g1["updated_at"] = now_iso()
-            if reset_gate_1:
-                g1["comment"] = "分镜单已更新，待重新审批"
-        save_episode_state(episode_name, state)
+
+        def _mark_gate_1(latest: dict[str, Any]) -> None:
+            gates = latest.setdefault("gates", {})
+            g1 = gates.setdefault("gate_1_shotlist", {"status": "not_started", "updated_at": None, "comment": ""})
+            if reset_gate_1 or g1.get("status") == "not_started":
+                g1["status"] = "pending_review"
+                g1["updated_at"] = now_iso()
+                if reset_gate_1:
+                    g1["comment"] = "分镜单已更新，待重新审批"
+
+        update_episode_state(episode_name, _mark_gate_1)
 
     return {
         "shotlist": cleaned,
@@ -818,39 +832,40 @@ def update_gate_status(
     if not norm_gate:
         raise ValueError(f"未知闸门名称：{gate_name!r}")
 
-    state = get_episode_state(episode_name)
-    ts = now_iso()
-    gates = state.setdefault("gates", {})
+    with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
+        state = get_episode_state(episode_name)
+        ts = now_iso()
+        gates = state.setdefault("gates", {})
 
-    if norm_gate == "final_acceptance":
-        state["final_status"] = status
-        if version:
-            state["latest_final"] = version
-        heading = f"终版验收状态更新：{status}"
-        body = (
-            f"- **目标版本**：`{version or state.get('latest_final') or '未指定'}`\n"
-            f"- **验收状态**：`{status}`\n"
-            f"- **用户意见**：{comment or '（无补充意见）'}"
-        )
-    else:
-        entry = gates.setdefault(norm_gate, {})
-        entry["status"] = status
-        entry["updated_at"] = ts
-        entry["comment"] = comment
-        if norm_gate == "gate_2_preview" and version:
-            entry["version"] = version
-        label = "强制闸门 1（分镜单审批）" if norm_gate == "gate_1_shotlist" else "强制闸门 2（预览验收）"
-        heading = f"{label} — {status}"
-        body_lines = [
-            f"- **闸门**：`{norm_gate}`",
-            f"- **决定状态**：`{status}`",
-        ]
-        if version:
-            body_lines.append(f"- **关联版本**：`{version}`")
-        body_lines.append(f"- **审批备注**：{comment or '（无补充意见）'}")
-        body = "\n".join(body_lines)
+        if norm_gate == "final_acceptance":
+            state["final_status"] = status
+            if version:
+                state["latest_final"] = version
+            heading = f"终版验收状态更新：{status}"
+            body = (
+                f"- **目标版本**：`{version or state.get('latest_final') or '未指定'}`\n"
+                f"- **验收状态**：`{status}`\n"
+                f"- **用户意见**：{comment or '（无补充意见）'}"
+            )
+        else:
+            entry = gates.setdefault(norm_gate, {})
+            entry["status"] = status
+            entry["updated_at"] = ts
+            entry["comment"] = comment
+            if norm_gate == "gate_2_preview" and version:
+                entry["version"] = version
+            label = "强制闸门 1（分镜单审批）" if norm_gate == "gate_1_shotlist" else "强制闸门 2（预览验收）"
+            heading = f"{label} — {status}"
+            body_lines = [
+                f"- **闸门**：`{norm_gate}`",
+                f"- **决定状态**：`{status}`",
+            ]
+            if version:
+                body_lines.append(f"- **关联版本**：`{version}`")
+            body_lines.append(f"- **审批备注**：{comment or '（无补充意见）'}")
+            body = "\n".join(body_lines)
 
-    saved = save_episode_state(episode_name, state)
+        saved = save_episode_state(episode_name, state)
     append_production_log(episode_name, heading, body)
     res_gates = copy.deepcopy(saved.get("gates", {}))
     res_gates["final_status"] = saved.get("final_status", "not_started")

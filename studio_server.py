@@ -816,9 +816,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         if isinstance(st_s, dict) and "available_fields" in st_s and "sensors" not in st_s:
                             st_s["sensors"] = st_s["available_fields"]
                     # 记录到期次状态
-                    st = episode_store.get_episode_state(ep_name)
-                    st["telemetry_file"] = tele_file
-                    episode_store.save_episode_state(ep_name, st)
+                    episode_store.update_episode_state(ep_name, lambda st: st.update(telemetry_file=tele_file))
                     self._send_json({"ok": True, "telemetry_summary": summary, "telemetry_file": tele_file})
                     return
 

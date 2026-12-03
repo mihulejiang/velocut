@@ -30,7 +30,7 @@ from pipeline.episode_store import (
     append_production_log,
     get_episode_dir,
     get_episode_state,
-    save_episode_state,
+    update_episode_state,
 )
 
 FIT_EPOCH_OFFSET = 631065600  # 1989-12-31T00:00:00Z -> Unix epoch
@@ -955,8 +955,7 @@ def analyze_episode_telemetry(
     )
 
     if (ep_dir / "episode_state.json").is_file():
-        state["telemetry_file"] = parsed["source_file"]
-        save_episode_state(episode_name, state)
+        update_episode_state(episode_name, lambda latest: latest.update(telemetry_file=parsed["source_file"]))
 
     emit_progress(progress_cb, 100, "遥测分析完成")
     return result
