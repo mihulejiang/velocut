@@ -49,15 +49,15 @@ export function QaPublishPanel({
     <>
       <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3">
         <div>
-          <div className="text-xs font-semibold">{latestExport?.filename || '暂无导出'}</div>
-          <div className="text-[11px] text-[var(--text-secondary)]">
+          <div className="text-xs font-medium">{latestExport?.filename || '暂无导出'}</div>
+          <div className="text-xs text-[var(--text-secondary)]">
             共 {exports.length} 个历史版本（严格递增永不覆盖）
           </div>
         </div>
         <button
           type="button"
           onClick={onOpenTimeline}
-          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 cursor-pointer"
+          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
         >
           影院播放审片 →
         </button>
@@ -65,9 +65,9 @@ export function QaPublishPanel({
 
       {/* Latest QA & Visual Anomaly Summary */}
       {latestExport?.qa_report && (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2 text-[11px]">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
               {latestExport.qa_report.passed === false ? (
                 <AlertTriangle className="size-3.5 text-rose-400" />
               ) : (
@@ -80,7 +80,7 @@ export function QaPublishPanel({
               label={latestExport.qa_report.passed === false ? '未通过' : '全部达标'}
             />
           </div>
-          <div className="flex flex-wrap gap-2 tabular-nums text-[10.5px] text-[var(--text-secondary)]">
+          <div className="flex flex-wrap gap-2 tabular-nums text-micro text-[var(--text-secondary)]">
             {latestExport.qa_report.loudness?.integrated_lufs != null && (
               <span>响度 {latestExport.qa_report.loudness.integrated_lufs} LUFS</span>
             )}
@@ -97,21 +97,21 @@ export function QaPublishPanel({
                 <div
                   key={`${an.frame}-${idx}`}
                   className={cn(
-                    'rounded-lg border px-2 py-1.5 text-[10.5px]',
+                    'rounded-lg border px-2 py-1.5 text-micro',
                     an.severity === 'error'
                       ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
                       : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
                   )}
                 >
-                  <div className="font-semibold">
+                  <div className="font-medium">
                     [{an.severity === 'error' ? '阻断' : '提示'}] {an.frame} @ {an.time_sec}s
                   </div>
-                  <div className="text-[10px] opacity-90">{an.message}</div>
+                  <div className="text-micro opacity-90">{an.message}</div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="text-[10.5px] text-emerald-400/90">
+            <div className="text-micro text-emerald-400/90">
               视觉异常检测通过：未检出黑帧掉帧、片头缺瓦片黑块或严重过曝。
             </div>
           )}
@@ -121,7 +121,7 @@ export function QaPublishPanel({
       {/* Gate 2 */}
       <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold">闸门 2 · 预览验收结论</span>
+          <span className="text-xs font-medium">闸门 2 · 预览验收结论</span>
           <StatusPill status={episode.gates?.gate_2_preview?.status || 'pending'} />
         </div>
         <input
@@ -143,7 +143,7 @@ export function QaPublishPanel({
               onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
               await onRefresh();
             }}
-            className="flex-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-semibold text-white cursor-pointer"
+            className="flex-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white cursor-pointer"
           >
             批准预览
           </button>
@@ -168,7 +168,7 @@ export function QaPublishPanel({
       {/* Publish Kit */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold">一键发布套件（CC-BY 署名 + 封面 + FCPXML）</span>
+          <span className="text-xs font-medium">一键发布套件（CC-BY 署名 + 封面 + FCPXML）</span>
         </div>
         <button
           type="button"
@@ -191,7 +191,7 @@ export function QaPublishPanel({
           生成 / 刷新发布包
         </button>
         {episode.publish_kit?.music_credit?.attribution_text && (
-          <div className="rounded-lg bg-[var(--surface-0)] p-2.5 text-[11px] font-mono text-[var(--text-secondary)]">
+          <div className="rounded-lg bg-[var(--surface-0)] p-2.5 text-xs font-mono text-[var(--text-secondary)]">
             {episode.publish_kit.music_credit.attribution_text}
           </div>
         )}
@@ -200,7 +200,7 @@ export function QaPublishPanel({
       {/* 03_export 版本管理：选定终版 + 旧版本移到废纸篓 */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold">
+          <span className="text-xs font-medium">
             导出版本管理
             <span className="ms-1.5 font-normal text-[var(--text-muted)]">
               选定终版：{episode.selected_final?.filename || '未选定'}
@@ -209,14 +209,14 @@ export function QaPublishPanel({
           <button
             type="button"
             onClick={loadExportPlan}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] hover:bg-white/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-white/5 cursor-pointer"
           >
             {exportPlan ? '刷新' : '查看版本'}
           </button>
         </div>
         {exportPlan && (
           <div className="space-y-1.5">
-            <div className="text-[11px] text-[var(--text-secondary)]">
+            <div className="text-xs text-[var(--text-secondary)]">
               共 <strong className="tabular-nums">{exportPlan.total_mb} MB</strong>，建议移走{' '}
               <strong className="tabular-nums text-emerald-400">{exportPlan.reclaimable_mb} MB</strong>
               （选定终版与闸门 2 审批版本受保护）
@@ -227,7 +227,7 @@ export function QaPublishPanel({
               return (
                 <div
                   key={it.filename}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px]"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
                 >
                   <label className={cn('flex items-center gap-2 min-w-0', !it.protected && 'cursor-pointer')}>
                     <input
@@ -243,7 +243,7 @@ export function QaPublishPanel({
                     <span className="font-mono truncate">{it.filename}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1 text-[9.5px] shrink-0',
+                        'rounded-full px-1 text-micro shrink-0',
                         it.protected
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : it.recommended
@@ -324,7 +324,7 @@ export function QaPublishPanel({
                   onToast(e.message, 'err');
                 }
               }}
-              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               移到废纸篓
             </button>
@@ -335,7 +335,7 @@ export function QaPublishPanel({
       {/* Safe 02_work Cleanup */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold">安全清理 02_work 中间缓存</span>
+          <span className="text-xs font-medium">安全清理 02_work 中间缓存</span>
           <button
             type="button"
             onClick={async () => {
@@ -343,21 +343,21 @@ export function QaPublishPanel({
               setCleanupPlan(plan);
               setCleanupSelected(plan.items.filter((i) => i.safe).map((i) => i.name));
             }}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] hover:bg-white/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-white/5 cursor-pointer"
           >
             扫描缓存
           </button>
         </div>
         {cleanupPlan && (
           <div className="space-y-1.5">
-            <div className="text-[11px] text-[var(--text-secondary)]">
+            <div className="text-xs text-[var(--text-secondary)]">
               可安全释放：<strong className="tabular-nums text-emerald-400">{cleanupPlan.reclaimable_mb} MB</strong>
               （自动保护 QA 证据目录）
             </div>
             {cleanupPlan.items.map((it) => (
               <label
                 key={it.name}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-[11px] cursor-pointer"
+                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-xs cursor-pointer"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <input
@@ -371,7 +371,7 @@ export function QaPublishPanel({
                   />
                   <span className="font-mono truncate">{it.name}</span>
                   {!it.safe && (
-                    <span className="rounded-full bg-amber-500/15 px-1 text-[9.5px] text-amber-300 shrink-0">建议保留</span>
+                    <span className="rounded-full bg-amber-500/15 px-1 text-micro text-amber-300 shrink-0">建议保留</span>
                   )}
                 </span>
                 <span className="tabular-nums text-[var(--text-muted)] shrink-0">{it.size_mb} MB</span>
@@ -419,7 +419,7 @@ export function QaPublishPanel({
                 onToast(`已安全清理 ${res.deleted.length} 项，释放 ${res.freed_mb} MB`, 'ok');
                 await onRefresh();
               }}
-              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               确认永久清理
             </button>

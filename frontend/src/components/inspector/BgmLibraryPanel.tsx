@@ -91,11 +91,11 @@ export function BgmLibraryPanel({
       {/* Pure Wind / No-BGM Mode Toggle */}
       <label className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs cursor-pointer select-none">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+          <div className="inline-flex items-center gap-1.5 font-medium text-amber-200">
             <VolumeX className="size-3.5 text-amber-400 shrink-0" />
             <span>纯破风无 BGM 模式（发片套平台正版曲库）</span>
           </div>
-          <div className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
+          <div className="mt-0.5 text-micro text-[var(--text-muted)]">
             开启后渲染仅保留自然破风环境音，方便在抖音 / 小红书 / B站直接选用热门华语正版音乐
           </div>
         </div>
@@ -132,11 +132,11 @@ export function BgmLibraryPanel({
         className="rounded-xl border border-sky-500/25 bg-sky-500/[0.05] p-3 space-y-2"
       >
         <div className="flex items-center justify-between gap-2">
-          <span id={uploadHeadingId} className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-200">
+          <span id={uploadHeadingId} className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-200">
             <Upload className="size-3.5 text-sky-400" />
             导入本地 BGM（.mp3 / .wav / .m4a / .flac）
           </span>
-          <span className="text-[10px] text-[var(--text-muted)]">≤ 40MB · 自动测 BPM</span>
+          <span className="text-micro text-[var(--text-muted)]">≤ 40MB · 自动测 BPM</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -158,7 +158,7 @@ export function BgmLibraryPanel({
           />
           <label
             htmlFor={fileInputId}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-sky-400/45 bg-[var(--surface-0)] px-3 py-1.5 text-[11px] font-medium text-sky-200 hover:border-sky-400 cursor-pointer truncate flex-1"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-sky-400/45 bg-[var(--surface-0)] px-3 py-1.5 text-xs font-medium text-sky-200 hover:border-sky-400 cursor-pointer truncate flex-1"
           >
             <Upload className="size-3 shrink-0" />
             <span className="truncate">{selectedFile ? selectedFile.name : '点击选择本地音频文件…'}</span>
@@ -166,7 +166,7 @@ export function BgmLibraryPanel({
           <button
             type="submit"
             disabled={uploading}
-            className="rounded-lg bg-sky-500/90 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50 shrink-0 cursor-pointer"
+            className="rounded-lg bg-sky-500/90 hover:bg-sky-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 shrink-0 cursor-pointer"
           >
             {uploading ? '导入中…' : '上传入库'}
           </button>
@@ -185,7 +185,7 @@ export function BgmLibraryPanel({
                 value={uploadTitle}
                 onChange={(e) => setUploadTitle(e.target.value)}
                 placeholder="曲名（可选）"
-                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[11px]"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-xs"
               />
             </div>
             <div>
@@ -199,14 +199,14 @@ export function BgmLibraryPanel({
                 value={uploadArtist}
                 onChange={(e) => setUploadArtist(e.target.value)}
                 placeholder="作者 / 歌手（可选）"
-                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[11px]"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-xs"
               />
             </div>
           </div>
         )}
 
         {uploadStatus && (
-          <div role="status" aria-live="polite" className="text-[10.5px] text-[var(--text-secondary)]">
+          <div role="status" aria-live="polite" className="text-micro text-[var(--text-secondary)]">
             {uploadStatus}
           </div>
         )}
@@ -215,7 +215,7 @@ export function BgmLibraryPanel({
       {auditionFile && (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold truncate">{auditionFile.replace(/_/g, ' ').replace(/\.[^.]+$/, '')}</span>
+            <span className="font-medium truncate">{auditionFile.replace(/_/g, ' ').replace(/\.[^.]+$/, '')}</span>
             <button
               type="button"
               disabled={busy}
@@ -231,14 +231,14 @@ export function BgmLibraryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-xs font-medium text-white shrink-0 cursor-pointer"
             >
               分析强拍并绑定
             </button>
           </div>
           <WaveSurferTrack audioUrl={mediaUrl(`assets/bgm/${auditionFile}`)} height={52} />
           {episode.beats_summary && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-micro tabular-nums text-[var(--text-secondary)]">
               {episode.beats_summary.bpm && (
                 <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-0)] px-1.5 py-0.5">
                   {episode.beats_summary.bpm} BPM
@@ -285,7 +285,7 @@ export function BgmLibraryPanel({
             type="button"
             onClick={() => setBgmScene('all')}
             className={cn(
-              'rounded-full border px-2.5 py-0.5 text-[10.5px] cursor-pointer transition',
+              'rounded-full border px-2.5 py-0.5 text-micro cursor-pointer transition',
               bgmScene === 'all'
                 ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
@@ -299,7 +299,7 @@ export function BgmLibraryPanel({
               type="button"
               onClick={() => setBgmScene(sid)}
               className={cn(
-                'rounded-full border px-2.5 py-0.5 text-[10.5px] cursor-pointer transition',
+                'rounded-full border px-2.5 py-0.5 text-micro cursor-pointer transition',
                 bgmScene === sid
                   ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                   : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
@@ -329,14 +329,14 @@ export function BgmLibraryPanel({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-[var(--text-primary)] truncate">{t.title}</span>
+                    <span className="text-xs font-medium text-[var(--text-primary)] truncate">{t.title}</span>
                     {isBound && (
-                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-[1px] text-[9.5px] text-emerald-400">
+                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-[1px] text-micro text-emerald-400">
                         当期绑定
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-xs text-[var(--text-secondary)]">
                     {t.artist} · <span className="tabular-nums">{fmtTime(t.duration_sec)}</span> ·{' '}
                     <span className="tabular-nums">{Math.round(t.bitrate_kbps)}k</span> · {t.license}
                   </div>
@@ -344,13 +344,13 @@ export function BgmLibraryPanel({
                 <button
                   type="button"
                   onClick={() => setAuditionFile(t.filename)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-[10.5px] font-medium hover:border-[var(--accent-cyan)] shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-micro font-medium hover:border-[var(--accent-cyan)] shrink-0 cursor-pointer"
                 >
                   <Play className="size-2.5 fill-current" />
                   波形试听
                 </button>
               </div>
-              {t.scene_fit && <p className="text-[10.5px] text-[var(--text-muted)] line-clamp-2">{t.scene_fit}</p>}
+              {t.scene_fit && <p className="text-micro text-[var(--text-muted)] line-clamp-2">{t.scene_fit}</p>}
             </div>
           );
         })}

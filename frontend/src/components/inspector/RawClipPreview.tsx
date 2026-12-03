@@ -88,12 +88,12 @@ export function RawClipPreview({
           className="w-full rounded-lg bg-black aspect-video"
         />
         {proxyBusy && (
-          <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/60 text-[11px] text-[var(--text-secondary)]">
+          <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/60 text-xs text-[var(--text-secondary)]">
             浏览器无法直接解码原片，正在生成预览代理…
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+      <div className="flex flex-wrap items-center gap-1.5 text-micro">
         <span className="tabular-nums text-[var(--text-muted)]">
           当前 {now.toFixed(2)}s{usingProxy ? ' · 预览代理' : ' · 原片'}
         </span>

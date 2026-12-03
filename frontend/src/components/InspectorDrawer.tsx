@@ -155,8 +155,8 @@ export function InspectorDrawer({
             {hdr.icon}
           </span>
           <div className="min-w-0">
-            <h2 className="text-[13px] font-semibold text-[var(--text-primary)] truncate">{hdr.title}</h2>
-            <p className="text-[11px] text-[var(--text-secondary)] truncate">{hdr.sub}</p>
+            <h2 className="text-base font-medium text-[var(--text-primary)] truncate">{hdr.title}</h2>
+            <p className="text-xs text-[var(--text-secondary)] truncate">{hdr.sub}</p>
           </div>
         </div>
         <button

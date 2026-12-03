@@ -158,7 +158,7 @@ export function TimelineStudio({
                     type="button"
                     onClick={() => setSelectedFile(ex.filename)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition cursor-pointer whitespace-nowrap',
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap',
                       active
                         ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                         : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
@@ -167,9 +167,9 @@ export function TimelineStudio({
                     <Film className="size-3" />
                     <span className="tabular-nums">{ex.filename}</span>
                     {isVert && (
-                      <span className="rounded-full bg-violet-500/25 px-1 text-[9.5px] font-semibold text-violet-300">9:16</span>
+                      <span className="rounded-full bg-violet-500/25 px-1 text-micro font-medium text-violet-300">9:16</span>
                     )}
-                    <span className="text-[10px] opacity-70">{ex.size_mb}M</span>
+                    <span className="text-micro opacity-70">{ex.size_mb}M</span>
                   </button>
                 );
               })}
@@ -230,7 +230,7 @@ export function TimelineStudio({
                 type="button"
                 onClick={togglePlay}
                 aria-label={playing ? '暂停' : '播放'}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 text-xs font-semibold text-white hover:brightness-110 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
               >
                 {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 fill-current" />}
                 {playing ? '暂停' : '播放'}
@@ -247,7 +247,7 @@ export function TimelineStudio({
                 {fmtTime(curTime)} <span className="text-zinc-600">/</span> {fmtTime(totalTimeline)}
               </span>
               {currentShot && (
-                <span className="ms-2 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
+                <span className="ms-2 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-xs text-zinc-300">
                   {currentShot.shot_id} · {currentShot.act}
                 </span>
               )}
@@ -260,7 +260,7 @@ export function TimelineStudio({
                 setGateComment((prev) => `${prev ? prev + '；' : ''}[${stamp}] `);
                 setSideTab('qa');
               }}
-              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11.5px] text-zinc-300 hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
             >
               + 标记当前时间点 ({fmtTime(curTime)}) 到审片意见
             </button>
@@ -298,14 +298,14 @@ export function TimelineStudio({
               <>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">技术质检指标</span>
+                    <span className="text-xs font-medium">技术质检指标</span>
                     <StatusPill status={qa?.passed ? 'completed' : 'idle'} label={qa?.passed ? 'QA 通过' : '未质检'} />
                   </div>
                   {activeExport && (
                     <button
                       type="button"
                       onClick={() => onRunQa(activeExport.filename)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <RotateCcw className="size-3" />
                       重跑 QA
@@ -321,8 +321,8 @@ export function TimelineStudio({
                     ['音画偏差', qa?.av_diff_sec != null ? `${Number(qa.av_diff_sec).toFixed(4)} s` : '—'],
                   ].map(([k, v]) => (
                     <div key={k} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
-                      <div className="text-[10.5px] text-[var(--text-muted)]">{k}</div>
-                      <div className="mt-0.5 tabular-nums text-xs font-semibold text-[var(--text-primary)]">{v}</div>
+                      <div className="text-micro text-[var(--text-muted)]">{k}</div>
+                      <div className="mt-0.5 tabular-nums text-xs font-medium text-[var(--text-primary)]">{v}</div>
                     </div>
                   ))}
                 </div>
@@ -330,7 +330,7 @@ export function TimelineStudio({
                 {/* 6-Frame QA Gallery */}
                 <div>
                   <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="font-semibold">6 点抽帧画面核查</span>
+                    <span className="font-medium">6 点抽帧画面核查</span>
                     <span className="tabular-nums text-[var(--text-muted)]">{qaFrames.length} 张</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -354,7 +354,7 @@ export function TimelineStudio({
                           loading="lazy"
                           className="size-full object-cover group-hover:scale-105 transition duration-300"
                         />
-                        <span className="absolute bottom-1 inset-x-1 truncate rounded-full bg-black/70 px-1.5 py-0.5 text-[9.5px] tabular-nums text-white">
+                        <span className="absolute bottom-1 inset-x-1 truncate rounded-full bg-black/70 px-1.5 py-0.5 text-micro tabular-nums text-white">
                           {f.name}
                         </span>
                       </button>
@@ -365,7 +365,7 @@ export function TimelineStudio({
                 {/* Gate 2 Approval */}
                 <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">闸门 2 · 预览验收</span>
+                    <span className="text-xs font-medium">闸门 2 · 预览验收</span>
                     <StatusPill status={episode?.gates?.gate_2_preview?.status || 'pending'} />
                   </div>
                   <textarea
@@ -379,7 +379,7 @@ export function TimelineStudio({
                     <button
                       type="button"
                       onClick={() => onApproveGate2(activeExport?.filename || '', gateComment || '预览验收通过')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-semibold text-white transition cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white transition cursor-pointer"
                     >
                       <Check className="size-3.5" />
                       批准预览
@@ -400,13 +400,13 @@ export function TimelineStudio({
               <div className="space-y-3">
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="tabular-nums text-sm font-bold text-[var(--accent-orange)]">{currentShot.shot_id}</span>
-                    <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    <span className="tabular-nums text-sm font-medium text-[var(--accent-orange)]">{currentShot.shot_id}</span>
+                    <span className="rounded-full bg-white/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]">
                       {currentShot.act}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--text-primary)]">{currentShot.notes || '无备注'}</p>
-                  <div className="grid grid-cols-2 gap-2 pt-2 text-[11px]">
+                  <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
                     <div className="rounded-lg bg-[var(--surface-0)] p-2">
                       <span className="text-[var(--text-muted)] block">源素材</span>
                       <span className="tabular-nums font-medium truncate block">{currentShot.filename}</span>
@@ -445,7 +445,7 @@ export function TimelineStudio({
                       setGenPubBusy(false);
                     }
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-orange)] py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-orange)] py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
                 >
                   <Sparkles className="size-3.5" />
                   {genPubBusy ? '生成发布包与 FCPXML 中…' : '一键生成 CC-BY 发布文案 + 封面 + FCPXML'}
@@ -455,7 +455,7 @@ export function TimelineStudio({
                   readOnly
                   rows={10}
                   value={publishText || '点击上方按钮，自动生成含 B 站 / YouTube 章节时间戳与 CC-BY 强制署名的发布文案。'}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 font-mono text-xs leading-relaxed text-[var(--text-secondary)]"
                 />
 
                 {publishText && (
@@ -503,7 +503,7 @@ export function TimelineStudio({
             <span
               key={p}
               style={p === 1 ? { right: '6px' } : { left: `${p * 96 + 1}%` }}
-              className="absolute top-0.5 tabular-nums text-[10px] text-[var(--text-muted)]"
+              className="absolute top-0.5 tabular-nums text-micro text-[var(--text-muted)]"
             >
               {fmtTime(p * totalTimeline)}
             </span>
@@ -516,7 +516,7 @@ export function TimelineStudio({
 
         {/* V1 Video Track */}
         <div className="flex items-center gap-2.5">
-          <span className="w-12 shrink-0 text-[10.5px] font-mono font-semibold text-[var(--text-muted)]">V1 镜头</span>
+          <span className="w-12 shrink-0 text-micro font-mono font-medium text-[var(--text-muted)]">V1 镜头</span>
           <div className="relative flex flex-1 h-12 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-1 gap-1 overflow-hidden">
             {computedShots.map((s) => {
               const widthPct = (s._dur / totalTimeline) * 100;
@@ -538,8 +538,8 @@ export function TimelineStudio({
                     isPlayingShot && 'ring-2 ring-white/80 brightness-125'
                   )}
                 >
-                  <div className="tabular-nums text-[10.5px] font-bold truncate leading-tight">{s.shot_id}</div>
-                  <div className="tabular-nums text-[9.5px] opacity-75 truncate leading-tight">{s._dur.toFixed(1)}s</div>
+                  <div className="tabular-nums text-micro font-medium truncate leading-tight">{s.shot_id}</div>
+                  <div className="tabular-nums text-micro opacity-75 truncate leading-tight">{s._dur.toFixed(1)}s</div>
                 </button>
               );
             })}
@@ -552,7 +552,7 @@ export function TimelineStudio({
 
         {/* A1 WaveSurfer BGM Audio Track */}
         <div className="flex items-center gap-2.5">
-          <span className="w-12 shrink-0 text-[10.5px] font-mono font-semibold text-[var(--text-muted)]">A1 BGM</span>
+          <span className="w-12 shrink-0 text-micro font-mono font-medium text-[var(--text-muted)]">A1 BGM</span>
           <div className="flex-1 min-w-0">
             {bgmRelPath ? (
               <WaveSurferTrack

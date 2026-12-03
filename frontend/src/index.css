@@ -1,6 +1,16 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
+/* VeloTrace type scale: 11 micro · 12 hint (text-xs) · 13 meta · 14 body (text-sm) · 15 item. */
+@theme {
+  --text-micro: 11px;
+  --text-micro--line-height: 1.4;
+  --text-meta: 13px;
+  --text-meta--line-height: 1.45;
+  --text-item: 15px;
+  --text-item--line-height: 1.4;
+}
+
 /* ==========================================================================
    Design Tokens · Cinema Studio palette with VeloTrace's type, radii and
    frosted-surface language (colors stay VeloCut's own: orange + cool black)

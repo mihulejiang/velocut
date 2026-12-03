@@ -127,20 +127,20 @@ export function ShotlistGatePanel({
       {/* Metrics Ribbon */}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
-          <div className="text-[10px] text-[var(--text-muted)]">镜头 / 总时长</div>
-          <div className="tabular-nums text-xs font-semibold">
+          <div className="text-micro text-[var(--text-muted)]">镜头 / 总时长</div>
+          <div className="tabular-nums text-xs font-medium">
             {shots.length} 镜 · {fmtTime(totalShotDur)}
           </div>
         </div>
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
-          <div className="text-[10px] text-[var(--text-muted)]">硬切占比 (≥85%)</div>
-          <div className={cn('tabular-nums text-xs font-semibold', hardCutRatio >= 85 ? 'text-emerald-400' : 'text-amber-400')}>
+          <div className="text-micro text-[var(--text-muted)]">硬切占比 (≥85%)</div>
+          <div className={cn('tabular-nums text-xs font-medium', hardCutRatio >= 85 ? 'text-emerald-400' : 'text-amber-400')}>
             {hardCutRatio}% {hardCutRatio >= 85 ? '✓' : '偏低'}
           </div>
         </div>
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
-          <div className="text-[10px] text-[var(--text-muted)]">速度与 ND 红线</div>
-          <div className="text-xs font-semibold text-emerald-400">全 1.0x · 零假ND</div>
+          <div className="text-micro text-[var(--text-muted)]">速度与 ND 红线</div>
+          <div className="text-xs font-medium text-emerald-400">全 1.0x · 零假ND</div>
         </div>
       </div>
 
@@ -150,7 +150,7 @@ export function ShotlistGatePanel({
           value={alignBgm}
           onChange={(e) => setAlignBgm(e.target.value)}
           aria-label="选择强拍对齐 BGM"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-[11.5px]"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-xs"
         >
           {bgmTracks.map((t) => (
             <option key={t.filename} value={t.filename}>
@@ -191,7 +191,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
         >
           <Zap className="size-3" />
           强拍对齐
@@ -199,7 +199,7 @@ export function ShotlistGatePanel({
         <button
           type="button"
           onClick={addShot}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-[11px] hover:bg-[var(--surface-2)] cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-xs hover:bg-[var(--surface-2)] cursor-pointer"
         >
           <Plus className="size-3" />
           新增
@@ -221,7 +221,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-35 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-35 cursor-pointer"
         >
           <Save className="size-3" />
           保存
@@ -229,7 +229,7 @@ export function ShotlistGatePanel({
       </div>
 
       {/* Drop Lock Toggle & Target Duration Bounds (P1-4a) */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-[11px] space-y-2">
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-xs space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
             <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
@@ -239,7 +239,7 @@ export function ShotlistGatePanel({
           {draft?.drop_lock_report?.reason && (
             <span
               className={cn(
-                'text-[10.5px] font-mono',
+                'text-micro font-mono',
                 draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
               )}
             >
@@ -247,7 +247,7 @@ export function ShotlistGatePanel({
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-1.5 text-[10.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-1.5 text-micro">
           <div className="flex items-center gap-1.5">
             <span className="text-[var(--text-muted)]">目标总时长区间(s)</span>
             <input
@@ -259,7 +259,7 @@ export function ShotlistGatePanel({
               onChange={(e) => setMinDurSec(e.target.value)}
               placeholder="如 120"
               aria-label="目标最小时长秒"
-              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-micro"
             />
             <span className="text-[var(--text-muted)]">–</span>
             <input
@@ -271,7 +271,7 @@ export function ShotlistGatePanel({
               onChange={(e) => setMaxDurSec(e.target.value)}
               placeholder="如 150"
               aria-label="目标最大时长秒"
-              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-micro"
             />
           </div>
           {draft?.duration_bounds_report &&
@@ -279,7 +279,7 @@ export function ShotlistGatePanel({
               draft.duration_bounds_report.max_duration_sec != null) && (
               <span
                 className={cn(
-                  'rounded-full border px-2 py-0.5 tabular-nums text-[10px] font-medium',
+                  'rounded-full border px-2 py-0.5 tabular-nums text-micro font-medium',
                   draft.duration_bounds_report.satisfied
                     ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
                     : 'border-amber-500/35 bg-amber-500/12 text-amber-300'
@@ -324,7 +324,7 @@ export function ShotlistGatePanel({
                   >
                     <Star className={cn('size-3.5', shot.is_climax && 'fill-amber-400')} />
                   </button>
-                  <span className="tabular-nums rounded-lg bg-(--accent-orange)/15 px-1.5 py-0.5 text-[11px] font-bold text-(--accent-orange-text)">
+                  <span className="tabular-nums rounded-lg bg-(--accent-orange)/15 px-1.5 py-0.5 text-xs font-medium text-(--accent-orange-text)">
                     {shot.shot_id}
                   </span>
                   {(() => {
@@ -333,14 +333,14 @@ export function ShotlistGatePanel({
                     return style ? (
                       <span
                         title={(cur.reasons || []).join('；')}
-                        className={cn('rounded-full border px-1 py-[1px] text-[9.5px] font-semibold', style[1])}
+                        className={cn('rounded-full border px-1 py-[1px] text-micro font-medium', style[1])}
                       >
                         {style[0]} {cur.score}
                       </span>
                     ) : null;
                   })()}
                   {shot.drop_locked && (
-                    <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
+                    <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-micro font-medium text-amber-300">
                       ⚡Drop
                     </span>
                   )}
@@ -349,9 +349,9 @@ export function ShotlistGatePanel({
                     value={shot.act || ''}
                     onChange={(e) => updateShot(idx, { act: e.target.value })}
                     aria-label="幕次"
-                    className="w-24 rounded-lg bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
+                    className="w-24 rounded-lg bg-transparent text-xs font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
                   />
-                  <span className="tabular-nums text-[10.5px] text-[var(--text-muted)] truncate">
+                  <span className="tabular-nums text-micro text-[var(--text-muted)] truncate">
                     {dur.toFixed(1)}s · 1.0x
                     {shot.nearest_beat_err_ms != null
                       ? ` · ${shot.nearest_beat_err_ms >= 0 ? '+' : ''}${Number(shot.nearest_beat_err_ms).toFixed(1)}ms`
@@ -409,7 +409,7 @@ export function ShotlistGatePanel({
                 <select
                   value={shot.filename}
                   onChange={(e) => updateShot(idx, { filename: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-[10.5px] truncate"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-micro truncate"
                 >
                   {Array.from(new Set([shot.filename, ...clips.map((c: any) => c.filename)])).map((fn) => (
                     <option key={fn} value={fn}>
@@ -423,7 +423,7 @@ export function ShotlistGatePanel({
                   value={shot.start_sec}
                   onChange={(e) => updateShot(idx, { start_sec: Number(e.target.value) })}
                   aria-label="入点秒"
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-[10.5px]"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-micro"
                 />
                 <input
                   type="number"
@@ -431,7 +431,7 @@ export function ShotlistGatePanel({
                   value={shot.end_sec}
                   onChange={(e) => updateShot(idx, { end_sec: Number(e.target.value) })}
                   aria-label="出点秒"
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-[10.5px]"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 tabular-nums text-micro"
                 />
               </div>
 
@@ -463,7 +463,7 @@ export function ShotlistGatePanel({
                 <select
                   value={shot.transition_in || 'beat_cut'}
                   onChange={(e) => updateShot(idx, { transition_in: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   {TRANSITIONS.map(([v, l]) => (
                     <option key={v} value={v}>
@@ -477,7 +477,7 @@ export function ShotlistGatePanel({
                 <select
                   value={shot.audio_group || 'wind'}
                   onChange={(e) => updateShot(idx, { audio_group: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   {AUDIO_GROUPS.map(([v, l]) => (
                     <option key={v} value={v}>
@@ -490,7 +490,7 @@ export function ShotlistGatePanel({
                   onChange={(e) => updateShot(idx, { color_preset: e.target.value || undefined })}
                   aria-label="单镜调色"
                   title="单镜调色预设"
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-[10.5px]"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   <option value="">
                     {(() => {
@@ -507,7 +507,7 @@ export function ShotlistGatePanel({
                     <option value={shot.color_preset}>{shot.color_preset}（预设已不存在）</option>
                   )}
                 </select>
-                <label className="inline-flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] px-1 cursor-pointer">
+                <label className="inline-flex items-center gap-1 text-micro text-[var(--text-secondary)] px-1 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={shot.hud_enabled !== false}
@@ -522,7 +522,7 @@ export function ShotlistGatePanel({
                 value={shot.notes || ''}
                 onChange={(e) => updateShot(idx, { notes: e.target.value })}
                 placeholder="画面内容与节奏备注"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 px-2 py-1 text-[11px] text-[var(--text-secondary)]"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 px-2 py-1 text-xs text-[var(--text-secondary)]"
               />
             </div>
           );
@@ -532,7 +532,7 @@ export function ShotlistGatePanel({
       {/* Gate 1 Approval Box */}
       <div className="rounded-xl border border-amber-500/35 bg-amber-500/[0.06] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
             <ShieldCheck className="size-4" />
             闸门 1 · 分镜审批放行
           </span>
@@ -558,7 +558,7 @@ export function ShotlistGatePanel({
               onToast('闸门 1 已批准，可进入 Stage 2 渲染预览', 'ok');
               await onRefresh();
             }}
-            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-semibold text-white cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white cursor-pointer"
           >
             <Check className="size-3.5" />
             批准分镜单

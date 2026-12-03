@@ -62,7 +62,7 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
         info.cls,
         className
       )}
@@ -138,7 +138,7 @@ export function StudioDialog({
     >
       <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] px-5 py-3.5">
         <div className="min-w-0">
-          <h2 id={titleId} className="text-sm font-semibold text-[var(--text-primary)] truncate">
+          <h2 id={titleId} className="text-base font-medium text-[var(--text-primary)] truncate">
             {title}
           </h2>
           {subtitle && <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">{subtitle}</p>}

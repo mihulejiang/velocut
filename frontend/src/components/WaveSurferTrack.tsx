@@ -111,7 +111,7 @@ export function WaveSurferTrack({
               <span>{ready ? 'WaveSurfer 实时波形' : err ? err : '波形解码中…'}</span>
             </span>
           </div>
-          <span className="tabular-nums text-[11px] text-[var(--text-secondary)]">
+          <span className="tabular-nums text-xs text-[var(--text-secondary)]">
             {fmtTime(curTime)} / {fmtTime(totalDur)} · 强拍 {strongBeatSec.toFixed(2)}s
           </span>
         </div>
@@ -140,7 +140,7 @@ export function WaveSurferTrack({
                   style={{ left: `${pct}%` }}
                   className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-[9px] tabular-nums text-white">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro tabular-nums text-white">
                     {Math.round(d)}s
                   </span>
                 </div>

@@ -272,7 +272,7 @@ export default function App() {
             <span className="inline-flex size-7 items-center justify-center rounded-lg bg-(--accent-orange) text-white">
               <Film className="size-3.5" />
             </span>
-            <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
+            <h1 className="text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
           </div>
 
           <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
@@ -307,11 +307,11 @@ export default function App() {
               type="button"
               onClick={() => setModeModalOpen(true)}
               title="切换本期骑行视频模式（6 大模式）"
-              className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0 whitespace-nowrap"
             >
               <Sparkles className="size-3 text-sky-400 shrink-0" />
               <span>{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
-              <span className="hidden 2xl:inline text-[10px] text-sky-200/70">
+              <span className="hidden 2xl:inline text-micro text-sky-200/70">
                 · {episode.video_mode_meta?.aspect || '16:9'}
               </span>
             </button>
@@ -373,7 +373,7 @@ export default function App() {
                 }
               }}
               title="一键生成并复制 AI 编导交接包，可粘贴进 Antigravity / Claude / ChatGPT 继续审片剪辑"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] transition cursor-pointer whitespace-nowrap"
             >
               <ClipboardCopy className="size-3 text-[var(--accent-cyan)] shrink-0" />
               <span className="hidden lg:inline">AI 交接包</span>
@@ -384,7 +384,7 @@ export default function App() {
             type="button"
             disabled={isRunning}
             onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
@@ -410,7 +410,7 @@ export default function App() {
                 }
               }}
               title="中止当前运行中的多智能体任务"
-              className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
             >
               <Square className="size-3 fill-current" />
               <span>中止</span>
@@ -421,7 +421,7 @@ export default function App() {
           <button
             type="button"
             {...({ popovertarget: 'velocut-env-popover' } as any)}
-            className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+            className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
             <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-emerald-400' : 'bg-amber-400')} />
             <Cpu className="size-3" />
@@ -434,8 +434,8 @@ export default function App() {
             {...({ popover: 'auto' } as any)}
             className="glass-panel rounded-2xl p-4 text-xs text-[var(--text-primary)] w-80 m-auto"
           >
-            <div className="font-semibold mb-2.5">本地渲染引擎 & 红线策略</div>
-            <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-[11px]">
+            <div className="font-medium mb-2.5">本地渲染引擎 & 红线策略</div>
+            <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-xs">
               <dt className="text-[var(--text-muted)]">FFmpeg</dt>
               <dd className="tabular-nums">{env.ffmpeg_version || '—'}</dd>
               <dt className="text-[var(--text-muted)]">Python</dt>
@@ -558,10 +558,10 @@ export default function App() {
             className="glass-panel fixed bottom-16 left-4 z-30 flex h-64 w-[min(560px,calc(100vw-32px))] flex-col rounded-2xl overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2">
-              <div className="flex items-center gap-2 text-xs font-semibold">
+              <div className="flex items-center gap-2 text-xs font-medium">
                 <Terminal className="size-3.5 text-[var(--accent-cyan)]" />
                 <span>多智能体实时日志流 (SSE)</span>
-                <span className="tabular-nums text-[10.5px] text-[var(--text-muted)]">{logs.length} 条</span>
+                <span className="tabular-nums text-micro text-[var(--text-muted)]">{logs.length} 条</span>
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -586,7 +586,7 @@ export default function App() {
               role="region"
               aria-label="执行日志内容"
               tabIndex={0}
-              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed m-0"
+              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed m-0"
             >
               <code>
                 {logs.length === 0 ? (
@@ -699,7 +699,7 @@ export default function App() {
               className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
             />
             {velotracePreview && (
-              <span className="block text-[11px] text-[var(--text-muted)]">
+              <span className="block text-xs text-[var(--text-muted)]">
                 {velotracePreview.name} · {velotracePreview.start_date} · {velotracePreview.distance_km} km ·{' '}
                 {velotracePreview.gps_point_count} 个轨迹点
                 {velotracePreview.sensors.length ? ` · ${velotracePreview.sensors.join(' / ')}` : ''}
@@ -743,12 +743,12 @@ export default function App() {
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-[11.5px] font-semibold text-[var(--text-primary)] truncate">{m.short_name}</span>
-                      <span className="rounded-full bg-white/5 px-1.5 py-[1px] text-[9.5px] text-[var(--text-muted)] shrink-0">
+                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
+                      <span className="rounded-full bg-white/5 px-1.5 py-[1px] text-micro text-[var(--text-muted)] shrink-0">
                         {m.aspect}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-[var(--text-muted)] truncate">{m.badge}</div>
+                    <div className="mt-0.5 text-micro text-[var(--text-muted)] truncate">{m.badge}</div>
                   </button>
                 );
               })}
@@ -772,7 +772,7 @@ export default function App() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               创建期次
             </button>
@@ -816,15 +816,15 @@ export default function App() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-semibold text-[var(--text-primary)] truncate">{m.name}</span>
+                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.name}</span>
                       {isCurrent && <Check className="size-3.5 text-(--accent-orange-text) shrink-0" />}
                     </div>
-                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] shrink-0">
+                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro text-[var(--text-secondary)] shrink-0">
                       {m.badge}
                     </span>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
-                  <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-[var(--text-muted)] pt-0.5">
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
+                  <div className="flex flex-wrap gap-1.5 text-micro font-mono text-[var(--text-muted)] pt-0.5">
                     <span>默认 {m.default_duration_sec}s</span>
                     <span>· HUD: {m.hud_style}</span>
                     <span>· BGM {m.bgm_base_db}dB</span>
@@ -861,7 +861,7 @@ export default function App() {
               readOnly
               value={handoffText}
               rows={14}
-              className="studio-scroll w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+              className="studio-scroll w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -874,7 +874,7 @@ export default function App() {
                     toast('请全选上方文本框手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
               >
                 <ClipboardCopy className="size-3.5" />
                 再次复制
