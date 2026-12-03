@@ -69,7 +69,7 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; icon: Reac
   visual_director: {
     title: '02 视觉编导与分镜单',
     sub: 'VisualDirector · 全原速 1.0x 节奏编排',
-    icon: <Sliders className="size-4 text-orange-400" />,
+    icon: <Sliders className="size-4 text-(--accent-orange-text)" />,
   },
   gate_1_shotlist: {
     title: '闸门 1 · 分镜人工审批',

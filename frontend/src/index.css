@@ -2,11 +2,13 @@
 @import "@xyflow/react/dist/style.css";
 
 /* ==========================================================================
-   Design Tokens · Vercel / Tersa / Linear Cinema Studio Aesthetic
+   Design Tokens · Cinema Studio palette with VeloTrace's type, radii and
+   frosted-surface language (colors stay VeloCut's own: orange + cool black)
    ========================================================================== */
 :root {
   color-scheme: dark light;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  /* Same stack as VeloTrace: Inter for Latin and digits, the platform CJK UI font for Chinese. */
+  --font-sans: "Inter Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   /* Dark (Default Obsidian Cinema Studio) */
@@ -25,7 +27,9 @@
   --text-primary: #f4f4f6;
   --text-secondary: #a1a1aa;
   --text-muted: #686b78;
-  --accent-orange: #f97316;
+  /* Strava orange: the one accent for primary actions and selection. */
+  --accent-orange: #fc4c02;
+  --accent-orange-text: #ff8a57;
   --accent-cyan: #38bdf8;
   --accent-emerald: #10b981;
   --accent-amber: #f59e0b;
@@ -34,6 +38,16 @@
   --shadow-node: 0 14px 36px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --scrollbar-thumb: #4b5263;
   --scrollbar-track: transparent;
+  /* Radii, VeloTrace scale: cards 16, inputs and buttons 8, badges pill. */
+  --radius-card: 16px;
+  --radius-input: 8px;
+  /* Frosted surface (VeloTrace "surface"): translucent pane, top sheen, hairline rim, soft drop. */
+  --page-glow: rgba(252, 76, 2, 0.06);
+  --page-glow-2: rgba(56, 189, 248, 0.035);
+  --surface-sheen: rgba(255, 255, 255, 0.05);
+  --surface-sheen-end: rgba(255, 255, 255, 0.01);
+  --card-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+  --grain-opacity: 0.035;
   accent-color: var(--accent-orange);
 }
 
@@ -58,7 +72,8 @@
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #64748b;
-  --accent-orange: #ea580c;
+  --accent-orange: #fc4c02;
+  --accent-orange-text: #c93d00;
   --accent-cyan: #0284c7;
   --accent-emerald: #059669;
   --accent-amber: #d97706;
@@ -67,6 +82,12 @@
   --shadow-node: 0 12px 30px -10px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --scrollbar-thumb: #94a3b8;
   --scrollbar-track: transparent;
+  --page-glow: rgba(252, 76, 2, 0.06);
+  --page-glow-2: rgba(255, 255, 255, 0.7);
+  --surface-sheen: rgba(255, 255, 255, 0.75);
+  --surface-sheen-end: rgba(255, 255, 255, 0.2);
+  --card-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
+  --grain-opacity: 0.025;
 }
 
 *,
@@ -87,11 +108,40 @@ body,
   background-color: var(--canvas-bg);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
+  /* Inter open digits (ss01) keep 3/6/9 distinct at small sizes, as in VeloTrace. */
+  font-feature-settings: "ss01" 1;
 }
 
+/* Page light and grain behind every view (VeloTrace's page backdrop, in VeloCut's own hues). */
+body {
+  background-image:
+    radial-gradient(1100px 620px at 12% -8%, var(--page-glow), transparent 65%),
+    radial-gradient(900px 520px at 100% 0%, var(--page-glow-2), transparent 60%);
+  background-attachment: fixed;
+}
+
+#root {
+  background: transparent;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+/* Numbers use Inter's tabular figures (aligned, no jitter while updating), not a monospace face. */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
 }
 
 /* Scrollbar theming (modern-web-guidance: customize-scrollbar-color-and-thickness) */
@@ -134,13 +184,13 @@ progress.studio-progress::-webkit-progress-bar {
 }
 
 progress.studio-progress::-webkit-progress-value {
-  background: linear-gradient(90deg, var(--accent-cyan), var(--accent-orange));
+  background: var(--accent-orange);
   border-radius: 999px;
   transition: inline-size 0.25s ease;
 }
 
 progress.studio-progress::-moz-progress-bar {
-  background: linear-gradient(90deg, var(--accent-cyan), var(--accent-orange));
+  background: var(--accent-orange);
   border-radius: 999px;
   transition: inline-size 0.25s ease;
 }
@@ -149,7 +199,7 @@ progress.studio-progress::-moz-progress-bar {
 dialog.studio-dialog {
   padding: 0;
   border: 1px solid var(--border-default);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--surface-glass-strong);
   color: var(--text-primary);
   box-shadow: var(--shadow-floating);
@@ -169,7 +219,7 @@ dialog.studio-dialog::backdrop {
    React Flow Overrides & NodeStatusIndicator Animated Border
    ========================================================================== */
 .react-flow {
-  background-color: var(--canvas-bg) !important;
+  background-color: transparent !important;
 }
 
 .react-flow__node {
@@ -216,7 +266,7 @@ dialog.studio-dialog::backdrop {
 
 .node-shell {
   position: relative;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   padding: 1.5px;
   background: var(--border-default);
   box-shadow: var(--shadow-node);
@@ -227,27 +277,28 @@ dialog.studio-dialog::backdrop {
   background: var(--border-strong);
 }
 
-.node-shell[data-selected="true"] {
-  background: linear-gradient(135deg, rgba(249, 115, 22, 0.85), rgba(56, 189, 248, 0.75));
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16), var(--shadow-floating);
-}
-
+/* Status rims are flat colors (no gradients); the hue alone carries the state. */
 .node-shell[data-status="completed"] {
-  background: linear-gradient(160deg, rgba(16, 185, 129, 0.42), var(--border-default) 55%);
+  background: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
 }
 
 .node-shell[data-status="waiting_gate"] {
-  background: linear-gradient(160deg, rgba(245, 158, 11, 0.75), rgba(249, 115, 22, 0.35));
+  background: color-mix(in oklab, var(--accent-amber) 70%, transparent);
 }
 
 .node-shell[data-status="failed"] {
-  background: linear-gradient(160deg, rgba(244, 63, 94, 0.8), rgba(244, 63, 94, 0.25));
+  background: color-mix(in oklab, var(--accent-rose) 75%, transparent);
+}
+
+.node-shell[data-selected="true"] {
+  background: var(--accent-orange);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent-orange) 16%, transparent), var(--shadow-node);
 }
 
 .node-shell[data-status="running"] {
   overflow: hidden;
   background: transparent;
-  box-shadow: 0 0 36px -8px rgba(56, 189, 248, 0.45), var(--shadow-floating);
+  box-shadow: var(--shadow-node);
 }
 
 .node-shell[data-status="running"]::before {
@@ -261,8 +312,8 @@ dialog.studio-dialog::backdrop {
     from 0deg,
     transparent 0deg,
     transparent 230deg,
-    #38bdf8 295deg,
-    #f97316 345deg,
+    var(--accent-cyan) 295deg,
+    var(--accent-orange) 345deg,
     transparent 360deg
   );
   animation: velocut-border-spin 2.4s linear infinite;
@@ -278,9 +329,10 @@ dialog.studio-dialog::backdrop {
 .node-inner {
   position: relative;
   z-index: 1;
-  border-radius: 14.5px;
-  background: var(--node-bg);
-  backdrop-filter: blur(18px);
+  border-radius: calc(var(--radius-card) - 1.5px);
+  background-color: var(--node-bg);
+  background-image: linear-gradient(180deg, var(--surface-sheen), var(--surface-sheen-end) 70%);
+  box-shadow: var(--card-highlight);
   overflow: hidden;
 }
 
@@ -307,10 +359,11 @@ dialog.studio-dialog::backdrop {
 
 /* Glass Surface helper */
 .glass-panel {
-  background: var(--surface-glass);
-  backdrop-filter: blur(22px) saturate(140%);
+  background-color: var(--surface-glass);
+  background-image: linear-gradient(135deg, var(--surface-sheen), transparent 42%);
+  backdrop-filter: blur(16px) saturate(170%);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-floating);
+  box-shadow: var(--card-highlight), var(--shadow-floating);
 }
 
 /* Media block display (prevent inline gap & CLS) */

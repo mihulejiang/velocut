@@ -269,7 +269,7 @@ export default function App() {
         {/* Left: Brand & Episode Picker */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-600 text-white shadow-sm">
+            <span className="inline-flex size-7 items-center justify-center rounded-lg bg-(--accent-orange) text-white">
               <Film className="size-3.5" />
             </span>
             <h1 className="text-[13.5px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
@@ -384,7 +384,7 @@ export default function App() {
             type="button"
             disabled={isRunning}
             onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-[0_0_20px_-4px_rgba(249,115,22,0.65)] hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
@@ -738,13 +738,13 @@ export default function App() {
                     className={cn(
                       'rounded-xl border p-2 text-start transition cursor-pointer',
                       active
-                        ? 'border-[var(--accent-orange)] bg-orange-500/12'
+                        ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12'
                         : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[11.5px] font-semibold text-[var(--text-primary)] truncate">{m.short_name}</span>
-                      <span className="rounded bg-white/5 px-1.5 py-[1px] text-[9.5px] text-[var(--text-muted)] shrink-0">
+                      <span className="rounded-full bg-white/5 px-1.5 py-[1px] text-[9.5px] text-[var(--text-muted)] shrink-0">
                         {m.aspect}
                       </span>
                     </div>
@@ -810,14 +810,14 @@ export default function App() {
                   className={cn(
                     'rounded-xl border p-3 text-start transition cursor-pointer space-y-1.5',
                     isCurrent
-                      ? 'border-[var(--accent-orange)] bg-orange-500/12 ring-1 ring-orange-400/40'
+                      ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12 ring-1 ring-(--accent-orange)/40'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--accent-cyan)]'
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-xs font-semibold text-[var(--text-primary)] truncate">{m.name}</span>
-                      {isCurrent && <Check className="size-3.5 text-orange-400 shrink-0" />}
+                      {isCurrent && <Check className="size-3.5 text-(--accent-orange-text) shrink-0" />}
                     </div>
                     <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] shrink-0">
                       {m.badge}

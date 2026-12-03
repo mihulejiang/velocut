@@ -85,10 +85,10 @@ export function RawClipPreview({
               stopAtRef.current = null;
             }
           }}
-          className="w-full rounded-md bg-black aspect-video"
+          className="w-full rounded-lg bg-black aspect-video"
         />
         {proxyBusy && (
-          <div className="absolute inset-0 grid place-items-center rounded-md bg-black/60 text-[11px] text-[var(--text-secondary)]">
+          <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/60 text-[11px] text-[var(--text-secondary)]">
             浏览器无法直接解码原片，正在生成预览代理…
           </div>
         )}
@@ -101,7 +101,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetIn(round2(now))}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 hover:border-emerald-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-emerald-400 cursor-pointer"
         >
           <LogIn className="size-3" />
           设为入点
@@ -109,7 +109,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetOut(round2(now))}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 hover:border-rose-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-rose-400 cursor-pointer"
         >
           <LogOut className="size-3" />
           设为出点
@@ -117,7 +117,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={playShot}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 hover:border-sky-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-sky-400 cursor-pointer"
         >
           <Play className="size-3" />
           试看本镜

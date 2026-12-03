@@ -219,7 +219,7 @@ export function RenderExportPanel({
             className={cn(
               'rounded-xl border p-2.5 text-start transition cursor-pointer space-y-1',
               activeGradeKey === k
-                ? 'border-[var(--accent-orange)] bg-orange-500/10'
+                ? 'border-[var(--accent-orange)] bg-(--accent-orange)/10'
                 : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
             )}
           >
@@ -407,7 +407,7 @@ export function RenderExportPanel({
               aria-label="渲染 HUD 皮肤"
               value={hudStyle}
               onChange={(e) => onHudStyleChange(e.target.value)}
-              className="rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px]"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px]"
             >
               {hudThemes.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -419,7 +419,7 @@ export function RenderExportPanel({
               type="button"
               disabled={hudSettingBusy}
               onClick={handleSaveRenderSettings}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px] font-medium hover:border-[var(--accent-orange)] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-[10.5px] font-medium hover:border-[var(--accent-orange)] disabled:opacity-50 cursor-pointer"
             >
               <Save className="size-2.5" />
               保存
@@ -434,7 +434,7 @@ export function RenderExportPanel({
               <label htmlFor={renderHudScaleId} className="text-[var(--text-secondary)]">
                 HUD 缩放
               </label>
-              <span className="tabular-nums font-semibold text-orange-300">{hudScale.toFixed(2)}×</span>
+              <span className="tabular-nums font-semibold text-(--accent-orange-text)">{hudScale.toFixed(2)}×</span>
             </div>
             <input
               id={renderHudScaleId}
@@ -503,7 +503,7 @@ export function RenderExportPanel({
                 <label htmlFor={routeSecId} className="text-[var(--text-muted)]">
                   轨迹动画时长
                 </label>
-                <span className="tabular-nums font-semibold text-orange-300">{routeIntroSec.toFixed(1)}s</span>
+                <span className="tabular-nums font-semibold text-(--accent-orange-text)">{routeIntroSec.toFixed(1)}s</span>
               </div>
               <input
                 id={routeSecId}
@@ -539,9 +539,9 @@ export function RenderExportPanel({
                   key={val}
                   htmlFor={radioId}
                   className={cn(
-                    'flex items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10.5px] cursor-pointer transition',
+                    'flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] cursor-pointer transition',
                     summaryPosition === val
-                      ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-200 font-semibold'
+                      ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text) font-semibold'
                       : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                   )}
                 >
@@ -815,7 +815,7 @@ export function RenderExportPanel({
                 type="button"
                 onClick={() => setVertDur(sec)}
                 className={cn(
-                  'rounded-md border px-2 py-1 tabular-nums text-[10.5px] cursor-pointer',
+                  'rounded-lg border px-2 py-1 tabular-nums text-[10.5px] cursor-pointer',
                   vertDur === sec
                     ? 'border-violet-400 bg-violet-500/20 text-violet-200 font-semibold'
                     : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
@@ -871,7 +871,7 @@ export function RenderExportPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-500 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
         >
           <Smartphone className="size-3.5" />
           派生 9:16 竖屏高光 (vertical-vN.mp4)

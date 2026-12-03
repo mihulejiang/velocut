@@ -86,14 +86,14 @@ function AnimatedBeamEdge({
         <path
           d={edgePath}
           fill="none"
-          stroke={active ? '#f97316' : 'rgba(56, 189, 248, 0.45)'}
+          stroke={active ? 'var(--accent-orange)' : 'rgba(56, 189, 248, 0.45)'}
           strokeWidth={active ? 2.4 : 1.4}
           className={active ? 'edge-flow-active' : ''}
           opacity={active ? 0.95 : 0.45}
         />
       )}
       {active && (
-        <circle r="3.5" fill="#f97316">
+        <circle r="3.5" fill="var(--accent-orange)">
           <animateMotion dur="1.4s" repeatCount="indefinite" path={edgePath} />
         </circle>
       )}
@@ -133,7 +133,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
           {sheets.length > 0 ? (
             <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden">
               {sheets.map((s) => (
-                <div key={s.name} className="relative aspect-video bg-black/50 overflow-hidden rounded-md border border-white/5">
+                <div key={s.name} className="relative aspect-video bg-black/50 overflow-hidden rounded-lg border border-white/5">
                   <img
                     src={mediaUrl(s.rel_path)}
                     alt={s.name}
@@ -142,7 +142,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
                     loading="lazy"
                     className="size-full object-cover"
                   />
-                  <span className="absolute bottom-1 start-1 rounded bg-black/70 px-1 text-[9px] font-mono text-white/90">
+                  <span className="absolute bottom-1 start-1 rounded-full bg-black/70 px-1 text-[9px] tabular-nums text-white/90">
                     {s.name.replace('.jpg', '')}
                   </span>
                 </div>
@@ -161,7 +161,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
 
           <div className="flex items-center justify-between rounded-lg bg-[var(--surface-0)]/65 border border-[var(--border-subtle)] px-2.5 py-1.5 text-[10.5px]">
             <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-              <Sparkles className="size-3 text-orange-400" />
+              <Sparkles className="size-3 text-(--accent-orange-text)" />
               <span>{ep?.video_mode_meta?.short_name || 'SAFA 高光'}</span>
             </span>
             <span className={ep?.use_hud ? 'text-sky-400 font-medium' : 'text-[var(--text-muted)]'}>
@@ -211,11 +211,11 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     visual_director: {
       step: '02',
       icon: <Clapperboard className="size-3.5" />,
-      accent: 'text-orange-400 bg-orange-500/12',
+      accent: 'text-(--accent-orange-text) bg-(--accent-orange)/12',
       body: (() => {
         const shots = ep?.shotlist?.shots || [];
         const total = shots.reduce((s, x) => s + Math.max(0.5, (x.end_sec || 0) - (x.start_sec || 0)), 0) || 1;
-        const colors = ['#38bdf8', '#f59e0b', '#10b981', '#f97316'];
+        const colors = ['#38bdf8', '#f59e0b', '#10b981', '#fc4c02'];
         const acts = Array.from(new Set(shots.map((s) => s.act || 'Act')));
         return (
           <div className="space-y-2">
@@ -249,12 +249,12 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           : [28, 42, 50, 38, 65, 80, 74, 88, 62, 76, 92, 85, 70, 82, 60, 48, 35, 25];
         return (
           <div className="space-y-2">
-            <div className="flex items-end gap-[2px] h-7 px-1 rounded-md bg-[var(--surface-0)]/65 py-1">
+            <div className="flex items-end gap-[2px] h-7 px-1 rounded-lg bg-[var(--surface-0)]/65 py-1">
               {bars.map((h, i) => (
                 <span
                   key={i}
                   style={{ height: `${h}%` }}
-                  className={cn('flex-1 rounded-full', i > 12 ? 'bg-orange-400/80' : 'bg-sky-400/70')}
+                  className={cn('flex-1 rounded-full', i > 12 ? 'bg-(--accent-orange)/80' : 'bg-sky-400/70')}
                 />
               ))}
             </div>
@@ -349,7 +349,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                   onRun(agent.id);
                 }}
                 aria-label={`单独运行 ${agent.title}`}
-                className="nodrag nopan inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-[10.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] hover:text-[var(--accent-cyan)] transition shrink-0 cursor-pointer"
+                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-[10.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] hover:text-[var(--accent-cyan)] transition shrink-0 cursor-pointer"
               >
                 <Play className="size-2.5 fill-current" />
                 运行
@@ -457,7 +457,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
             {latest && (
               <>
-                <span className="absolute top-2 start-2 rounded-md bg-black/70 border border-white/15 px-1.5 py-0.5 text-[10px] font-mono text-white">
+                <span className="absolute top-2 start-2 rounded-lg bg-black/70 border border-white/15 px-1.5 py-0.5 text-[10px] font-mono text-white">
                   {latest.filename}
                 </span>
                 <button
@@ -766,7 +766,7 @@ function WorkflowCanvasInner({
           nodeColor={(n) => {
             if (n.id === 'gate_1_shotlist') return '#f59e0b';
             if (n.id === 'qa_publisher') return '#10b981';
-            if (n.id === 'input_media') return '#f97316';
+            if (n.id === 'input_media') return '#fc4c02';
             return '#38bdf8';
           }}
           nodeStrokeColor="rgba(255,255,255,0.45)"

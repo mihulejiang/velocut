@@ -18,10 +18,10 @@ import { cn, StatusPill } from './ui';
 import { WaveSurferTrack } from './WaveSurferTrack';
 
 const ACT_COLORS = [
-  'from-sky-500/30 to-sky-500/15 border-sky-400/40 text-sky-200',
-  'from-amber-500/30 to-amber-500/15 border-amber-400/40 text-amber-200',
-  'from-emerald-500/30 to-emerald-500/15 border-emerald-400/40 text-emerald-200',
-  'from-orange-500/35 to-rose-500/20 border-orange-400/45 text-orange-200',
+  'bg-sky-500/20 border-sky-400/40 text-sky-200',
+  'bg-amber-500/20 border-amber-400/40 text-amber-200',
+  'bg-emerald-500/20 border-emerald-400/40 text-emerald-200',
+  'bg-(--accent-orange)/25 border-(--accent-orange)/45 text-(--accent-orange-text)',
 ];
 
 export function TimelineStudio({
@@ -160,14 +160,14 @@ export function TimelineStudio({
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition cursor-pointer whitespace-nowrap',
                       active
-                        ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-300'
+                        ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                         : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
                     )}
                   >
                     <Film className="size-3" />
                     <span className="tabular-nums">{ex.filename}</span>
                     {isVert && (
-                      <span className="rounded bg-violet-500/25 px-1 text-[9.5px] font-semibold text-violet-300">9:16</span>
+                      <span className="rounded-full bg-violet-500/25 px-1 text-[9.5px] font-semibold text-violet-300">9:16</span>
                     )}
                     <span className="text-[10px] opacity-70">{ex.size_mb}M</span>
                   </button>
@@ -247,7 +247,7 @@ export function TimelineStudio({
                 {fmtTime(curTime)} <span className="text-zinc-600">/</span> {fmtTime(totalTimeline)}
               </span>
               {currentShot && (
-                <span className="ms-2 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
+                <span className="ms-2 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300">
                   {currentShot.shot_id} · {currentShot.act}
                 </span>
               )}
@@ -354,7 +354,7 @@ export function TimelineStudio({
                           loading="lazy"
                           className="size-full object-cover group-hover:scale-105 transition duration-300"
                         />
-                        <span className="absolute bottom-1 inset-x-1 truncate rounded bg-black/70 px-1.5 py-0.5 text-[9.5px] font-mono text-white">
+                        <span className="absolute bottom-1 inset-x-1 truncate rounded-full bg-black/70 px-1.5 py-0.5 text-[9.5px] tabular-nums text-white">
                           {f.name}
                         </span>
                       </button>
@@ -497,7 +497,7 @@ export function TimelineStudio({
             const ratio = (e.clientX - rect.left) / rect.width;
             seekTo(ratio * totalTimeline);
           }}
-          className="relative h-5 rounded-md bg-[var(--surface-1)] border border-[var(--border-subtle)] cursor-pointer select-none overflow-hidden"
+          className="relative h-5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] cursor-pointer select-none overflow-hidden"
         >
           {[0, 0.2, 0.4, 0.6, 0.8, 1].map((p) => (
             <span
@@ -533,7 +533,7 @@ export function TimelineStudio({
                   style={{ width: `${widthPct}%` }}
                   title={`${s.shot_id} ${s.act} · ${s.filename} (${s._dur.toFixed(1)}s)`}
                   className={cn(
-                    'h-full rounded-lg border bg-gradient-to-b px-1.5 text-start overflow-hidden transition cursor-pointer flex flex-col justify-center min-w-[22px]',
+                    'h-full rounded-lg border px-1.5 text-start overflow-hidden transition cursor-pointer flex flex-col justify-center min-w-[22px]',
                     ACT_COLORS[s._actIdx % ACT_COLORS.length],
                     isPlayingShot && 'ring-2 ring-white/80 brightness-125'
                   )}

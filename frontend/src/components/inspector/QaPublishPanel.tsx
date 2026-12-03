@@ -243,7 +243,7 @@ export function QaPublishPanel({
                     <span className="font-mono truncate">{it.filename}</span>
                     <span
                       className={cn(
-                        'rounded px-1 text-[9.5px] shrink-0',
+                        'rounded-full px-1 text-[9.5px] shrink-0',
                         it.protected
                           ? 'bg-emerald-500/15 text-emerald-300'
                           : it.recommended
@@ -371,7 +371,7 @@ export function QaPublishPanel({
                   />
                   <span className="font-mono truncate">{it.name}</span>
                   {!it.safe && (
-                    <span className="rounded bg-amber-500/15 px-1 text-[9.5px] text-amber-300 shrink-0">建议保留</span>
+                    <span className="rounded-full bg-amber-500/15 px-1 text-[9.5px] text-amber-300 shrink-0">建议保留</span>
                   )}
                 </span>
                 <span className="tabular-nums text-[var(--text-muted)] shrink-0">{it.size_mb} MB</span>

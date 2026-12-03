@@ -240,27 +240,27 @@ export function BgmLibraryPanel({
           {episode.beats_summary && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] tabular-nums text-[var(--text-secondary)]">
               {episode.beats_summary.bpm && (
-                <span className="rounded border border-[var(--border-subtle)] bg-[var(--surface-0)] px-1.5 py-0.5">
+                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-0)] px-1.5 py-0.5">
                   {episode.beats_summary.bpm} BPM
                 </span>
               )}
               {Array.isArray(episode.beats_summary.drop_points) && episode.beats_summary.drop_points.length > 0 && (
-                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
                   Drop {episode.beats_summary.drop_points[0]}s
                 </span>
               )}
               {Array.isArray(episode.beats_summary.breakdowns) && episode.beats_summary.breakdowns.length > 0 && (
-                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
+                <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
                   抒情段 {episode.beats_summary.breakdowns.length} 处
                 </span>
               )}
               {Array.isArray(episode.beats_summary.silent_pauses) && episode.beats_summary.silent_pauses.length > 0 && (
-                <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
+                <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
                   蓄力停顿 {episode.beats_summary.silent_pauses.length} 处
                 </span>
               )}
               {episode.beats_summary.natural_outro_sec != null && (
-                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
                   自然收尾 {Number(episode.beats_summary.natural_outro_sec).toFixed(1)}s
                 </span>
               )}
@@ -287,7 +287,7 @@ export function BgmLibraryPanel({
             className={cn(
               'rounded-full border px-2.5 py-0.5 text-[10.5px] cursor-pointer transition',
               bgmScene === 'all'
-                ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-300'
+                ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
             )}
           >
@@ -301,7 +301,7 @@ export function BgmLibraryPanel({
               className={cn(
                 'rounded-full border px-2.5 py-0.5 text-[10.5px] cursor-pointer transition',
                 bgmScene === sid
-                  ? 'border-[var(--accent-orange)] bg-orange-500/15 text-orange-300'
+                  ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
                   : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
               )}
             >

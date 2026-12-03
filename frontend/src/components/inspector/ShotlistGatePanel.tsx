@@ -259,7 +259,7 @@ export function ShotlistGatePanel({
               onChange={(e) => setMinDurSec(e.target.value)}
               placeholder="如 120"
               aria-label="目标最小时长秒"
-              className="w-[76px] rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
             />
             <span className="text-[var(--text-muted)]">–</span>
             <input
@@ -271,7 +271,7 @@ export function ShotlistGatePanel({
               onChange={(e) => setMaxDurSec(e.target.value)}
               placeholder="如 150"
               aria-label="目标最大时长秒"
-              className="w-[76px] rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
+              className="w-[76px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-[10.5px]"
             />
           </div>
           {draft?.duration_bounds_report &&
@@ -318,13 +318,13 @@ export function ShotlistGatePanel({
                     title={shot.is_climax ? '取消高潮镜标记' : '设为撞 Drop 高潮镜'}
                     aria-label="标记高潮镜"
                     className={cn(
-                      'p-0.5 rounded transition cursor-pointer',
+                      'p-0.5 rounded-lg transition cursor-pointer',
                       shot.is_climax ? 'text-amber-400' : 'text-[var(--text-muted)] hover:text-amber-300'
                     )}
                   >
                     <Star className={cn('size-3.5', shot.is_climax && 'fill-amber-400')} />
                   </button>
-                  <span className="tabular-nums rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-bold text-orange-300">
+                  <span className="tabular-nums rounded-lg bg-(--accent-orange)/15 px-1.5 py-0.5 text-[11px] font-bold text-(--accent-orange-text)">
                     {shot.shot_id}
                   </span>
                   {(() => {
@@ -333,14 +333,14 @@ export function ShotlistGatePanel({
                     return style ? (
                       <span
                         title={(cur.reasons || []).join('；')}
-                        className={cn('rounded border px-1 py-[1px] text-[9.5px] font-semibold', style[1])}
+                        className={cn('rounded-full border px-1 py-[1px] text-[9.5px] font-semibold', style[1])}
                       >
                         {style[0]} {cur.score}
                       </span>
                     ) : null;
                   })()}
                   {shot.drop_locked && (
-                    <span className="rounded bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
+                    <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-[9.5px] font-semibold text-amber-300">
                       ⚡Drop
                     </span>
                   )}
@@ -349,7 +349,7 @@ export function ShotlistGatePanel({
                     value={shot.act || ''}
                     onChange={(e) => updateShot(idx, { act: e.target.value })}
                     aria-label="幕次"
-                    className="w-24 rounded bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
+                    className="w-24 rounded-lg bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:bg-[var(--surface-0)] focus:outline-none px-1"
                   />
                   <span className="tabular-nums text-[10.5px] text-[var(--text-muted)] truncate">
                     {dur.toFixed(1)}s · 1.0x

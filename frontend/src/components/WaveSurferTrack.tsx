@@ -41,7 +41,7 @@ export function WaveSurferTrack({
       container: el,
       height,
       waveColor: 'rgba(148, 163, 184, 0.38)',
-      progressColor: '#f97316',
+      progressColor: '#fc4c02',
       cursorColor: '#38bdf8',
       cursorWidth: 1.5,
       barWidth: 2,
@@ -138,9 +138,9 @@ export function WaveSurferTrack({
                 <div
                   key={`${d}-${i}`}
                   style={{ left: `${pct}%` }}
-                  className="absolute top-0 bottom-0 w-px bg-orange-400/55"
+                  className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded bg-orange-500/85 px-1 py-[1px] text-[9px] font-mono text-white">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-[9px] tabular-nums text-white">
                     {Math.round(d)}s
                   </span>
                 </div>
