@@ -480,6 +480,7 @@ def update_episode_settings(
     summary_position: str | None = None,
     outro_fade_sec: float | None = None,
     disable_bgm: bool | None = None,
+    intro_source: str | None = None,
 ) -> dict[str, Any]:
     """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
@@ -540,6 +541,17 @@ def update_episode_settings(
 
         if telemetry_file is not None:
             state["telemetry_file"] = str(telemetry_file).strip() or None
+
+        if intro_source is not None:
+            src = str(intro_source).strip()
+            if src not in ("route", "velotrace_film"):
+                raise ValueError(f"不支持的开场来源：{src}（可选 route / velotrace_film）")
+            if src == "velotrace_film" and not (state.get("velotrace_film") or {}).get("file"):
+                raise ValueError("还没有导入骑迹实况，无法设为开场")
+            if src != (state.get("intro_source") or "route"):
+                label = {"route": "轨迹开场", "velotrace_film": "骑迹实况"}
+                log_changes.append(f"- **开场来源**：`{label[state.get('intro_source') or 'route']}` -> `{label[src]}`")
+            state["intro_source"] = src
 
         if style_note is not None:
             state["style_note"] = str(style_note).strip()
@@ -1061,6 +1073,8 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
         "velotrace": state.get("velotrace") or None,
+        "velotrace_film": state.get("velotrace_film") or None,
+        "intro_source": state.get("intro_source") or "route",
         "selected_final": state.get("selected_final") or None,
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,

@@ -306,6 +306,18 @@ export interface HighlightExport {
   exported_at: string | null;
 }
 
+/** 导入的骑迹骑行实况（渲染时作为开场）。 */
+export interface VelotraceFilm {
+  file: string;
+  rel_path: string;
+  source_name: string;
+  duration_sec: number;
+  width: number;
+  height: number;
+  vcodec?: string;
+  imported_at: string;
+}
+
 export interface EpisodeDetail {
   name: string;
   video_mode?: string;
@@ -324,6 +336,8 @@ export interface EpisodeDetail {
   style_note?: string;
   velotrace?: VelotraceLink | null;
   highlight_exports?: HighlightExport[];
+  velotrace_film?: VelotraceFilm | null;
+  intro_source?: 'route' | 'velotrace_film';
   selected_final?: { filename: string; selected_at: string; comment?: string } | null;
   gates: {
     gate_1_shotlist: GateRecord;

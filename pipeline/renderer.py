@@ -44,6 +44,7 @@ from pipeline.episode_store import (
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
 from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
+from pipeline.velotrace_film import build_film_segment_cmd, film_segment_fingerprint, resolve_film_intro
 from pipeline.voiceover import build_timeline_srt, render_srt_overlay_video
 
 FORBIDDEN_FILTERS = ("tmix", "tblend", "minterpolate", "zoompan", "boxblur", "gblur", "avgblur")
@@ -725,6 +726,10 @@ def render_episode(
         if opts.get("enable_route_intro") is not None
         else bool(mode_meta.get("enable_route_intro", False))
     )
+    # 开场来源：内置 2D 轨迹开场，或导入的骑迹骑行实况（选了实况即启用开场）
+    film_intro = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
+    if film_intro is not None:
+        enable_route_intro = True
     enable_summary_outro = (
         bool(opts["enable_summary_outro"])
         if opts.get("enable_summary_outro") is not None
@@ -836,7 +841,50 @@ def render_episode(
     )
     intro_dur_actual = 0.0
 
-    if enable_route_intro:
+    if film_intro is not None:
+        _check_cancelled(episode_name)
+        film_fade_out = (intro_summary_xfade is None) if summary_at_intro else (intro_xfade is None)
+        film_dur_src, _, _ = _probe_media_duration_and_audio(film_intro)
+        enc_args_film = (
+            ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+            if use_vt
+            else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+        )
+        film_hash = film_segment_fingerprint(film_intro, out_w, out_h, fps, film_fade_out, vcodec)
+        cached_film = cache_dir / f"vtfilm_{film_hash}.mp4"
+        if use_cache and cached_film.is_file() and cached_film.stat().st_size > 1024:
+            card_cache_hits += 1
+            intro_mp4 = cached_film
+            emit_progress(progress_cb, 4, "⚡ 复用缓存的骑迹实况开场...")
+        else:
+            card_cache_misses += 1
+            emit_progress(progress_cb, 4, f"规格化 {film_dur_src:.1f} 秒骑迹实况开场...")
+            target_film = cached_film if use_cache else (seg_dir / "velotrace_film_intro.mp4")
+            tmp_film = target_film.with_name(f".tmp_{target_film.name}")
+            assert_not_raw_write(tmp_film, raw_dirs=raw_dirs)
+            _run_ffmpeg(
+                build_film_segment_cmd(
+                    film_intro,
+                    tmp_film,
+                    out_w=out_w,
+                    out_h=out_h,
+                    fps=fps,
+                    duration_sec=film_dur_src,
+                    fade_out=film_fade_out,
+                    enc_args=enc_args_film,
+                ),
+                "骑迹实况开场规格化失败",
+                episode_name=episode_name,
+            )
+            tmp_film.replace(target_film)
+            intro_mp4 = target_film
+        intro_dur_actual = round(max(1, int(round(film_dur_src * fps))) / float(fps), 3)
+        seg_files.append(intro_mp4)
+        seg_durs.append(intro_dur_actual)
+        seg_transitions.append("cut")
+        timeline_cursor += intro_dur_actual
+        route_intro_included = True
+    elif enable_route_intro:
         _check_cancelled(episode_name)
         intro_dur_req = float(
             opts["route_intro_sec"]
@@ -1772,7 +1820,8 @@ def render_episode(
             extra_s = f"，{', '.join(hud_extra)}" if hud_extra else ""
             hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec:+.1f}s{extra_s}）"
 
-    intro_tag = f" · 含 {intro_dur_actual:.1f}s 动态底图轨迹开场" if (enable_route_intro and intro_dur_actual > 0) else ""
+    intro_kind = "骑迹实况开场" if film_intro is not None else "动态底图轨迹开场"
+    intro_tag = f" · 含 {intro_dur_actual:.1f}s {intro_kind}" if (enable_route_intro and intro_dur_actual > 0) else ""
     summary_tag = (
         " · 含片头数据概览卡"
         if summary_at_intro

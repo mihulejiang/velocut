@@ -48,6 +48,21 @@ export function RenderExportPanel({
   const [hudSettingBusy, setHudSettingBusy] = useState(false);
 
   const [disableBgm, setDisableBgm] = useState(false);
+  const [introBusy, setIntroBusy] = useState(false);
+  const introSource = episode.intro_source ?? 'route';
+  const changeIntroSource = async (val: 'route' | 'velotrace_film') => {
+    if (val === introSource) return;
+    setIntroBusy(true);
+    try {
+      await api.updateEpisodeSettings(episode.name, { intro_source: val });
+      onToast(val === 'velotrace_film' ? '开场改为骑迹实况' : '开场改回轨迹动画', 'ok');
+      await onRefresh();
+    } catch (err: any) {
+      onToast(err.message, 'err');
+    } finally {
+      setIntroBusy(false);
+    }
+  };
   const [enableRouteIntro, setEnableRouteIntro] = useState(false);
   const [routeIntroSec, setRouteIntroSec] = useState(6.5);
   const [summaryPosition, setSummaryPosition] = useState<'after_intro' | 'outro' | 'none'>('after_intro');
@@ -493,11 +508,78 @@ export function RenderExportPanel({
 
         {/* Route Intro Toggle & Duration Slider */}
         <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/50 p-2">
-          <label className="flex items-center justify-between text-xs cursor-pointer">
-            <span className="text-[var(--text-secondary)]">满屏深暗底图 GPS 轨迹生长开场动画</span>
-            <input type="checkbox" checked={enableRouteIntro} onChange={(e) => setEnableRouteIntro(e.target.checked)} />
-          </label>
-          {enableRouteIntro && (
+          <div role="radiogroup" aria-label="开场来源" className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ['route', '轨迹动画', '内置 2D 底图轨迹生长'],
+                ['velotrace_film', '骑迹实况', episode.velotrace_film ? `${episode.velotrace_film.duration_sec.toFixed(1)}s · 3D 飞越` : '先导入实况 MP4'],
+              ] as const
+            ).map(([val, label, desc]) => {
+              const active = introSource === val;
+              const disabled = introBusy || (val === 'velotrace_film' && !episode.velotrace_film);
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={disabled}
+                  onClick={() => changeIntroSource(val)}
+                  className={cn(
+                    'rounded-lg border p-1.5 text-start transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                    active
+                      ? 'border-(--accent-cyan) bg-(--accent-cyan)/15 text-(--accent-cyan-text)'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                  )}
+                >
+                  <span className="block text-xs font-medium">{label}</span>
+                  <span className="block text-micro text-[var(--text-muted)]">{desc}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-micro text-[var(--text-muted)]">
+            <span className="min-w-0 truncate" title={episode.velotrace_film?.rel_path}>
+              {episode.velotrace_film
+                ? `已导入 ${episode.velotrace_film.source_name}（${episode.velotrace_film.width}×${episode.velotrace_film.height}）`
+                : '在骑迹「骑行实况」导出 MP4 后导入，作为开场'}
+            </span>
+            <label className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
+              <Clapperboard className="size-3" />
+              {introBusy ? '导入中…' : episode.velotrace_film ? '重新导入' : '导入骑迹实况'}
+              <input
+                type="file"
+                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm"
+                className="sr-only"
+                disabled={introBusy}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setIntroBusy(true);
+                  try {
+                    await api.uploadVelotraceFilm(episode.name, file);
+                    onToast('已导入骑迹实况，渲染时作为开场', 'ok');
+                    await onRefresh();
+                  } catch (err: any) {
+                    onToast(err.message, 'err');
+                  } finally {
+                    setIntroBusy(false);
+                  }
+                }}
+              />
+            </label>
+          </div>
+          {introSource === 'velotrace_film' && (
+            <p className="text-micro text-[var(--text-muted)]">实况自带数据仪表：不调色、不叠 HUD，原声去掉，配乐照常铺；画面按成片分辨率缩放补边。</p>
+          )}
+          {introSource === 'route' && (
+            <label className="flex items-center justify-between text-xs cursor-pointer">
+              <span className="text-[var(--text-secondary)]">满屏深暗底图 GPS 轨迹生长开场动画</span>
+              <input type="checkbox" checked={enableRouteIntro} onChange={(e) => setEnableRouteIntro(e.target.checked)} />
+            </label>
+          )}
+          {introSource === 'route' && enableRouteIntro && (
             <div className="space-y-0.5 pt-1">
               <div className="flex items-center justify-between text-micro">
                 <label htmlFor={routeSecId} className="text-[var(--text-muted)]">

@@ -62,6 +62,7 @@ export const api = {
       telemetry_file?: string;
       style_note?: string;
       custom_hud_mov?: string;
+      intro_source?: 'route' | 'velotrace_film';
     }
   ) =>
     apiRequest<{ ok: boolean; state?: any; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(
@@ -233,6 +234,24 @@ export const api = {
     if (!res.ok) {
       throw new Error(data?.error || `HTTP ${res.status}`);
     }
+    return data;
+  },
+
+  uploadVelotraceFilm: async (name: string, file: File): Promise<{ ok: boolean; velotrace_film: any }> => {
+    const params = new URLSearchParams({ filename: file.name });
+    const res = await fetch(`/api/episodes/${encodeURIComponent(name)}/velotrace-film?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    const text = await res.text();
+    let data: any = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     return data;
   },
 

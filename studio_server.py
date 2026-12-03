@@ -31,6 +31,7 @@ from pipeline import (
     renderer,
     route_intro,
     telemetry,
+    velotrace_film,
     velotrace_link,
     voiceover,
 )
@@ -649,6 +650,21 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "track": track, "catalog": beat_sync.list_bgm_catalog()}, HTTPStatus.CREATED)
                 return
 
+            m_film = re.match(r"^/api/episodes/([^/]+)/velotrace-film$", path)
+            if m_film:
+                # 原始视频流上传（不经 JSON），边读边写盘
+                film_ep = urllib.parse.unquote(m_film.group(1))
+                qs = urllib.parse.parse_qs(parsed.query)
+                film = velotrace_film.import_film(
+                    film_ep,
+                    qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "",
+                    self.rfile,
+                    int(self.headers.get("Content-Length", "0") or "0"),
+                )
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": film_ep, "action": "velotrace_film"})
+                self._send_json({"ok": True, "velotrace_film": film}, HTTPStatus.CREATED)
+                return
+
             body = self._read_json_body()
 
             if path == "/api/episodes":
@@ -1109,6 +1125,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     kwargs["outro_fade_sec"] = float(body["outro_fade_sec"])
                 if "disable_bgm" in body and body["disable_bgm"] is not None:
                     kwargs["disable_bgm"] = bool(body["disable_bgm"])
+                if "intro_source" in body and body["intro_source"] is not None:
+                    kwargs["intro_source"] = str(body["intro_source"])
                 if "telemetry_file" in body:
                     raw_tel = body["telemetry_file"]
                     if raw_tel is None or str(raw_tel).strip() == "":
