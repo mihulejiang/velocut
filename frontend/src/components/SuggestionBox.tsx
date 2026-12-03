@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Check, CornerDownLeft, MessageSquarePlus, RotateCcw, X } from 'lucide-react';
+import { ArrowUp, Check, MessageSquarePlus, RotateCcw, X } from 'lucide-react';
 import { fmtTime } from '../api';
 import type { GateRecord } from '../types';
 import { formatSuggestions, useSuggestions, type Suggestion } from '../suggestions';
-import { cn, StatusPill } from './ui';
+import { cn, HoverInfo, StatusPill } from './ui';
 
 export interface SuggestionAnchor {
   time_sec?: number;
@@ -85,166 +85,176 @@ export function SuggestionBox({
     <section
       aria-label="剪辑建议"
       className={cn(
-        'flex min-h-0 flex-col rounded-2xl border border-(--accent-orange)/35 bg-(--accent-orange)/[0.05] shadow-[inset_3px_0_0_0_var(--accent-orange)]',
+        'flex min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] shadow-[inset_0_2px_0_0_var(--accent-orange)]',
         className
       )}
     >
-      <header className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2">
-        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
-          <MessageSquarePlus className="size-4 text-(--accent-orange-text)" />
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4">
+        <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+          <span className="grid size-5 place-items-center rounded-md bg-(--accent-orange)/15">
+            <MessageSquarePlus className="size-3 text-(--accent-orange-text)" />
+          </span>
           剪辑建议
           {items.length > 0 && (
-            <span key={items.length} className="anim-pop tabular-nums rounded-full bg-(--accent-orange)/20 px-1.5 text-xs text-(--accent-orange-text)">
+            <span
+              key={items.length}
+              className="anim-pop grid h-4 min-w-4 place-items-center rounded-full bg-(--accent-orange) px-1 tabular-nums text-micro font-medium text-white"
+            >
               {items.length}
             </span>
           )}
         </span>
-        {gate && (gate.status === 'approved' || gate.status === 'revision_requested') && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-            {gateLabel}
-            <StatusPill status={gate.status} />
-          </span>
+        {submitted && (
+          <HoverInfo
+            align="end"
+            title={`上次提交${submitted.version ? ` · ${submitted.version}` : ''}`}
+            rows={[['内容', <span className="whitespace-pre-wrap">{submitted.comment}</span>]]}
+          >
+            <StatusPill className="cursor-default" status={submitted.status} label={`${gateLabel} · ${submitted.status === 'approved' ? '已通过' : '待修改'}`} />
+          </HoverInfo>
         )}
       </header>
 
-      <ol className="studio-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3.5">
+      <ol className="studio-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {items.length === 0 && (
-          <li className="py-2 text-xs leading-relaxed text-[var(--text-muted)]">
-            {anchor
-              ? '边看边写，每条建议会自动记下当时的时间点和镜头；写完后统一退回修改或批准。'
-              : '把想改的地方写在这里，写完后统一退回修改或批准。'}
+          <li className="flex h-full min-h-24 flex-col items-center justify-center gap-1.5 px-6 text-center">
+            <span className="grid size-8 place-items-center rounded-full bg-[var(--surface-2)]">
+              <MessageSquarePlus className="size-4 text-[var(--text-muted)]" />
+            </span>
+            <span className="text-xs text-[var(--text-secondary)]">边看边写想改的地方</span>
+            <span className="text-micro leading-relaxed text-[var(--text-muted)]">
+              {anchor ? '每条会自动记下当时的时间点和镜头' : '写完后统一退回修改或通过'}
+            </span>
           </li>
         )}
         {items.map((s) => (
           <li
             key={s.id}
-            className="anim-enter group flex items-start gap-2 rounded-lg bg-[var(--surface-0)]/70 px-2.5 py-2 text-xs transition-colors duration-150 hover:bg-[var(--surface-0)]"
+            className="anim-enter group relative rounded-lg border border-transparent bg-[var(--surface-0)] px-3 py-2.5 transition-colors duration-150 hover:border-[var(--border-default)]"
           >
-            <div className="min-w-0 flex-1">
-              {anchorText(s) && (
-                <button
-                  type="button"
-                  disabled={s.time_sec === undefined || !onSeek}
-                  onClick={() => s.time_sec !== undefined && onSeek?.(s.time_sec)}
-                  className="mb-0.5 inline-flex tabular-nums text-micro text-(--accent-orange-text) enabled:hover:underline enabled:cursor-pointer"
-                >
-                  {anchorText(s)}
-                </button>
-              )}
-              <p className="whitespace-pre-wrap break-words leading-relaxed text-[var(--text-primary)]">{s.text}</p>
-            </div>
+            {(s.time_sec !== undefined || s.shot_id) && (
+              <div className="mb-1 flex items-center gap-1.5">
+                {s.time_sec !== undefined && (
+                  <button
+                    type="button"
+                    disabled={!onSeek}
+                    onClick={() => onSeek?.(s.time_sec!)}
+                    title="跳到这里"
+                    className="press rounded-md bg-(--accent-orange)/15 px-1.5 py-px tabular-nums text-micro font-medium text-(--accent-orange-text) enabled:hover:bg-(--accent-orange)/25 enabled:cursor-pointer"
+                  >
+                    {fmtTime(s.time_sec)}
+                  </button>
+                )}
+                {s.shot_id && (
+                  <span className="rounded-md bg-[var(--surface-2)] px-1.5 py-px text-micro text-[var(--text-secondary)]">{s.shot_id}</span>
+                )}
+              </div>
+            )}
+            <p className="whitespace-pre-wrap break-words pe-5 text-xs leading-relaxed text-[var(--text-primary)]">{s.text}</p>
             <button
               type="button"
               onClick={() => remove(s.id)}
               aria-label="删除这条建议"
-              className="shrink-0 rounded-md p-0.5 text-[var(--text-muted)] opacity-0 transition hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+              className="press absolute end-1.5 top-1.5 rounded-md p-1 text-[var(--text-muted)] opacity-0 hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
             >
-              <X className="size-3.5" />
+              <X className="size-3" />
             </button>
           </li>
         ))}
       </ol>
 
-      <div className="space-y-2 px-3.5 pt-2 pb-3">
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] transition-[border-color,box-shadow] duration-200 focus-within:border-(--accent-orange)/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-orange)_15%,transparent)]">
-          {anchor && !usePin && (
-            <div className="px-2.5 pt-2 text-micro">
-              <button
-                type="button"
-                onClick={() => setUsePin(true)}
-                className="text-[var(--text-muted)] hover:text-(--accent-orange-text) cursor-pointer"
-              >
-                + 关联当前时间点
-              </button>
-            </div>
-          )}
-          {anchor && usePin && anchorText(live) && (
-            <div className="flex items-center gap-1 px-2.5 pt-2 text-micro text-(--accent-orange-text)">
-              <span className="tabular-nums">@ {anchorText(live)}</span>
-              {pinned && (
+      <div className="shrink-0 space-y-2.5 p-3 pt-0">
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] transition-[border-color,box-shadow] duration-200 focus-within:border-(--accent-orange)/60 focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent-orange)_14%,transparent)]">
+          {anchor && (
+            <div className="flex items-center gap-1 px-3 pt-2 text-micro">
+              {usePin && anchorText(live) ? (
+                <span className="inline-flex items-center gap-0.5 rounded-md bg-(--accent-orange)/12 py-px ps-1.5 pe-0.5 tabular-nums text-(--accent-orange-text)">
+                  {anchorText(live)}
+                  {pinned && (
+                    <button
+                      type="button"
+                      onClick={() => setPinned(anchor ?? null)}
+                      aria-label="改为当前播放位置"
+                      title="改为当前播放位置"
+                      className="press rounded p-0.5 hover:bg-(--accent-orange)/20 cursor-pointer"
+                    >
+                      <RotateCcw className="size-2.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setUsePin(false)}
+                    aria-label="不关联时间点"
+                    title="不关联时间点"
+                    className="press rounded p-0.5 hover:bg-(--accent-orange)/20 cursor-pointer"
+                  >
+                    <X className="size-2.5" />
+                  </button>
+                </span>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setPinned(anchor ?? null)}
-                  aria-label="改为当前播放位置"
-                  title="改为当前播放位置"
-                  className="rounded p-0.5 hover:bg-(--accent-orange)/15 cursor-pointer"
+                  onClick={() => setUsePin(true)}
+                  className="rounded-md px-1 text-[var(--text-muted)] hover:text-(--accent-orange-text) cursor-pointer"
                 >
-                  <RotateCcw className="size-3" />
+                  + 关联当前时间点
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setUsePin(false)}
-                aria-label="不关联时间点"
-                title="不关联时间点"
-                className="rounded p-0.5 hover:bg-(--accent-orange)/15 cursor-pointer"
-              >
-                <X className="size-3" />
-              </button>
             </div>
           )}
-          <textarea
-            rows={2}
-            value={text}
-            onFocus={() => {
-              if (!pinned && anchor) setPinned(anchor);
-            }}
-            onChange={(e) => {
-              if (!pinned && anchor) setPinned(anchor);
-              setText(e.target.value);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                submitNote();
-              }
-            }}
-            placeholder="写下想怎么改，如：这段转场再慢一点"
-            className="block w-full resize-none bg-transparent px-2.5 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-          />
-          <div className="flex items-center justify-between px-2.5 pb-1.5 text-micro text-[var(--text-muted)]">
-            <span>Enter 添加 · Shift+Enter 换行</span>
+          <div className="flex items-end gap-2 p-2 ps-3">
+            <textarea
+              rows={2}
+              value={text}
+              onFocus={() => {
+                if (!pinned && anchor) setPinned(anchor);
+              }}
+              onChange={(e) => {
+                if (!pinned && anchor) setPinned(anchor);
+                setText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitNote();
+                }
+              }}
+              placeholder="想怎么改？如：这段转场再慢一点"
+              className="block min-h-9 flex-1 resize-none bg-transparent py-1 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
             <button
               type="button"
               onClick={submitNote}
               disabled={!text.trim()}
-              className="press inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-(--accent-orange-text) enabled:hover:bg-(--accent-orange)/15 disabled:opacity-40 enabled:cursor-pointer"
+              aria-label="添加建议（Enter）"
+              title="添加（Enter），Shift+Enter 换行"
+              className="press grid size-7 shrink-0 place-items-center rounded-full bg-(--accent-orange) text-white enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
             >
-              <CornerDownLeft className="size-3" />
-              添加
+              <ArrowUp className="size-3.5" />
             </button>
           </div>
         </div>
 
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={busy || items.length === 0}
-            onClick={() => runGate('reject')}
-            className="press flex-1 rounded-lg bg-(--accent-orange) py-1.5 text-xs font-medium text-white enabled:hover:brightness-110 disabled:opacity-40 enabled:cursor-pointer"
-          >
-            {rejectLabel}
-            {items.length > 0 ? `（${items.length} 条）` : ''}
-          </button>
+        <div className="grid grid-cols-[auto_1fr] gap-2">
           <button
             type="button"
             disabled={busy}
             onClick={() => runGate('approve')}
-            className="press inline-flex items-center gap-1 rounded-lg border border-(--accent-emerald)/40 bg-(--accent-emerald)/10 px-3 py-1.5 text-xs font-medium text-(--accent-emerald-text) enabled:hover:bg-(--accent-emerald)/20 disabled:opacity-40 enabled:cursor-pointer"
+            className="press inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] px-3 text-xs font-medium text-[var(--text-secondary)] enabled:hover:border-(--accent-emerald)/50 enabled:hover:text-(--accent-emerald-text) disabled:opacity-40 enabled:cursor-pointer"
           >
             <Check className="size-3.5" />
             {approveLabel}
           </button>
+          <button
+            type="button"
+            disabled={busy || items.length === 0}
+            onClick={() => runGate('reject')}
+            className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-medium text-white enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
+          >
+            {rejectLabel}
+            {items.length > 0 ? ` · ${items.length} 条` : ''}
+          </button>
         </div>
-
-        {submitted && (
-          <details className="text-micro text-[var(--text-muted)]">
-            <summary className="cursor-pointer select-none hover:text-[var(--text-secondary)]">
-              上次提交{submitted.version ? ` · ${submitted.version}` : ''}
-            </summary>
-            <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--text-secondary)]">{submitted.comment}</p>
-          </details>
-        )}
       </div>
     </section>
   );

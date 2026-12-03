@@ -6,13 +6,16 @@ import React, { useEffect, useState } from 'react';
  */
 export function MusicWave({
   url,
+  label,
   startSec,
   durSec,
   bars = 180,
-  height = 36,
+  height = 40,
   onSeekFraction,
 }: {
   url: string;
+  /** Track name shown on the clip, like an editor's audio clip. */
+  label?: string;
   startSec: number;
   durSec: number;
   bars?: number;
@@ -60,21 +63,24 @@ export function MusicWave({
         onSeekFraction?.((e.clientX - r.left) / r.width);
       }}
       style={{ height }}
-      className="relative cursor-pointer overflow-hidden rounded-lg bg-[var(--surface-1)]"
+      className="group relative cursor-pointer overflow-hidden rounded-md bg-(--accent-cyan)/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent-cyan)_22%,transparent)] transition-[box-shadow] duration-150 hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent-cyan)_45%,transparent)]"
     >
       {peaks === null ? (
         <span className="anim-delayed-fade flex h-full items-center justify-center text-micro text-[var(--text-muted)]">载入音乐…</span>
       ) : (
         <>
-          <div className="anim-enter absolute inset-0 flex items-center gap-px px-1">{row('bg-(--accent-cyan)/30')}</div>
+          <div className="anim-enter absolute inset-0 flex items-center gap-px px-1 pt-3">{row('bg-(--accent-cyan)/45')}</div>
           {/* Played part: same bars, clipped by the playhead's --p, so it moves every frame. */}
           <div
             aria-hidden="true"
             style={{ clipPath: 'inset(0 calc((1 - var(--p, 0)) * 100%) 0 0)' }}
-            className="absolute inset-0 flex items-center gap-px px-1"
+            className="absolute inset-0 flex items-center gap-px px-1 pt-3"
           >
             {row('bg-(--accent-cyan)')}
           </div>
+          {label && (
+            <span className="absolute top-0.5 start-1.5 truncate text-micro font-medium text-(--accent-cyan-text)/90">{label}</span>
+          )}
         </>
       )}
     </div>

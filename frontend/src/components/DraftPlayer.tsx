@@ -34,8 +34,10 @@ export const DraftPlayer = forwardRef<
     onPlayingChange: (playing: boolean) => void;
     /** Offered when the draft can't play, to watch the latest export instead. */
     onShowExport?: () => void;
+    /** A frame of the current shot, shown blurred behind the empty / missing states. */
+    backdrop?: React.CSSProperties | null;
   }
->(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onFrame, onPlayingChange, onShowExport }, ref) {
+>(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onFrame, onPlayingChange, onShowExport, backdrop }, ref) {
   const videoRefs = [useRef<HTMLVideoElement | null>(null), useRef<HTMLVideoElement | null>(null)];
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [slots, setSlots] = useState<[SlotState | null, SlotState | null]>([null, null]);
@@ -297,6 +299,15 @@ export const DraftPlayer = forwardRef<
             {status === 'proxy' ? '首次播放这段素材，正在生成预览文件…' : '加载中…'}
           </span>
         </div>
+      )}
+      {(status === 'missing' || !shots.length) && backdrop && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <span
+            style={{ ...backdrop, transform: 'translate(-50%, -50%) scale(3.2)' }}
+            className="absolute top-1/2 left-1/2 opacity-40 blur-2xl saturate-150"
+          />
+          <span className="absolute inset-0 bg-black/45" />
+        </span>
       )}
       {status === 'missing' && (
         <div className="anim-enter absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
