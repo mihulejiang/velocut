@@ -18,9 +18,9 @@ import { cn, StatusPill } from './ui';
 import { WaveSurferTrack } from './WaveSurferTrack';
 
 const ACT_COLORS = [
-  'bg-sky-500/20 border-sky-400/40 text-sky-200',
-  'bg-amber-500/20 border-amber-400/40 text-amber-200',
-  'bg-emerald-500/20 border-emerald-400/40 text-emerald-200',
+  'bg-(--accent-cyan)/20 border-(--accent-cyan)/40 text-(--accent-cyan-text)',
+  'bg-(--accent-amber)/20 border-(--accent-amber)/40 text-(--accent-amber-text)',
+  'bg-(--accent-emerald)/20 border-(--accent-emerald)/40 text-(--accent-emerald-text)',
   'bg-(--accent-orange)/25 border-(--accent-orange)/45 text-(--accent-orange-text)',
 ];
 
@@ -161,13 +161,13 @@ export function TimelineStudio({
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap',
                       active
                         ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
-                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                        : 'border-(--text-primary)/10 bg-(--text-primary)/[0.03] text-(--text-secondary) hover:text-(--text-primary)'
                     )}
                   >
                     <Film className="size-3" />
                     <span className="tabular-nums">{ex.filename}</span>
                     {isVert && (
-                      <span className="rounded-full bg-violet-500/25 px-1 text-micro font-medium text-violet-300">9:16</span>
+                      <span className="rounded-full bg-(--accent-violet)/25 px-1 text-micro font-medium text-(--accent-violet-text)">9:16</span>
                     )}
                     <span className="text-micro opacity-70">{ex.size_mb}M</span>
                   </button>
@@ -179,7 +179,7 @@ export function TimelineStudio({
               <a
                 href={mediaUrl(activeExport.rel_path)}
                 download={activeExport.filename}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-zinc-300 hover:bg-white/10 transition whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-3 py-1 text-xs text-(--text-secondary) hover:bg-(--text-primary)/10 transition whitespace-nowrap"
               >
                 <Download className="size-3.5" />
                 下载成片
@@ -211,7 +211,7 @@ export function TimelineStudio({
                 )}
               />
             ) : (
-              <div className="text-sm text-zinc-500">当前期次尚未导出成片，请在画布中执行 Stage 2 预览渲染</div>
+              <div className="text-sm text-(--text-muted)">当前期次尚未导出成片，请在画布中执行阶段 2 预览渲染</div>
             )}
           </div>
 
@@ -222,7 +222,7 @@ export function TimelineStudio({
                 type="button"
                 onClick={() => stepFrame(-1)}
                 aria-label="后退一帧"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10 cursor-pointer"
+                className="inline-flex size-8 items-center justify-center rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] text-(--text-secondary) hover:bg-(--text-primary)/10 cursor-pointer"
               >
                 <SkipBack className="size-3.5" />
               </button>
@@ -239,15 +239,15 @@ export function TimelineStudio({
                 type="button"
                 onClick={() => stepFrame(1)}
                 aria-label="前进一帧"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10 cursor-pointer"
+                className="inline-flex size-8 items-center justify-center rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] text-(--text-secondary) hover:bg-(--text-primary)/10 cursor-pointer"
               >
                 <SkipForward className="size-3.5" />
               </button>
-              <span className="ms-2 tabular-nums text-xs text-zinc-300">
-                {fmtTime(curTime)} <span className="text-zinc-600">/</span> {fmtTime(totalTimeline)}
+              <span className="ms-2 tabular-nums text-xs text-(--text-secondary)">
+                {fmtTime(curTime)} <span className="text-(--text-muted)">/</span> {fmtTime(totalTimeline)}
               </span>
               {currentShot && (
-                <span className="ms-2 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-xs text-zinc-300">
+                <span className="ms-2 rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2 py-0.5 text-xs text-(--text-secondary)">
                   {currentShot.shot_id} · {currentShot.act}
                 </span>
               )}
@@ -260,7 +260,7 @@ export function TimelineStudio({
                 setGateComment((prev) => `${prev ? prev + '；' : ''}[${stamp}] `);
                 setSideTab('qa');
               }}
-              className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-zinc-300 hover:border-amber-400/50 hover:text-amber-300 transition cursor-pointer"
+              className="rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2.5 py-1.5 text-xs text-(--text-secondary) hover:border-(--accent-amber)/50 hover:text-(--accent-amber-text) transition cursor-pointer"
             >
               + 标记当前时间点 ({fmtTime(curTime)}) 到审片意见
             </button>
@@ -379,7 +379,7 @@ export function TimelineStudio({
                     <button
                       type="button"
                       onClick={() => onApproveGate2(activeExport?.filename || '', gateComment || '预览验收通过')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white transition cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white transition cursor-pointer"
                     >
                       <Check className="size-3.5" />
                       批准预览
@@ -387,7 +387,7 @@ export function TimelineStudio({
                     <button
                       type="button"
                       onClick={() => onRejectGate2(activeExport?.filename || '', gateComment || '需按时间点微调')}
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
+                      className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/20 transition cursor-pointer"
                     >
                       退回迭代
                     </button>
@@ -401,7 +401,7 @@ export function TimelineStudio({
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="tabular-nums text-sm font-medium text-[var(--accent-orange)]">{currentShot.shot_id}</span>
-                    <span className="rounded-full bg-white/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]">
+                    <span className="rounded-full bg-(--text-primary)/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]">
                       {currentShot.act}
                     </span>
                   </div>
@@ -476,7 +476,7 @@ export function TimelineStudio({
                   <a
                     href={mediaUrl(episode.fcpxml_files[0].rel_path)}
                     download
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] py-1.5 text-xs text-[var(--accent-cyan)] hover:bg-sky-500/10"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] py-1.5 text-xs text-[var(--accent-cyan)] hover:bg-(--accent-cyan)/10"
                   >
                     <Download className="size-3.5" />
                     下载 DaVinci / FCP 工程 ({episode.fcpxml_files[0].name})
@@ -535,7 +535,7 @@ export function TimelineStudio({
                   className={cn(
                     'h-full rounded-lg border px-1.5 text-start overflow-hidden transition cursor-pointer flex flex-col justify-center min-w-[22px]',
                     ACT_COLORS[s._actIdx % ACT_COLORS.length],
-                    isPlayingShot && 'ring-2 ring-white/80 brightness-125'
+                    isPlayingShot && 'ring-2 ring-(--text-primary)/80 brightness-125'
                   )}
                 >
                   <div className="tabular-nums text-micro font-medium truncate leading-tight">{s.shot_id}</div>

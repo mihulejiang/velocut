@@ -69,9 +69,9 @@ export function QaPublishPanel({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium">
               {latestExport.qa_report.passed === false ? (
-                <AlertTriangle className="size-3.5 text-rose-400" />
+                <AlertTriangle className="size-3.5 text-(--accent-rose-text)" />
               ) : (
-                <CheckCircle2 className="size-3.5 text-emerald-400" />
+                <CheckCircle2 className="size-3.5 text-(--accent-emerald-text)" />
               )}
               技术与视觉异常 QA 质检
             </span>
@@ -99,8 +99,8 @@ export function QaPublishPanel({
                   className={cn(
                     'rounded-lg border px-2 py-1.5 text-micro',
                     an.severity === 'error'
-                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-                      : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                      ? 'border-(--accent-rose)/40 bg-(--accent-rose)/10 text-(--accent-rose-text)'
+                      : 'border-(--accent-amber)/35 bg-(--accent-amber)/10 text-(--accent-amber-text)'
                   )}
                 >
                   <div className="font-medium">
@@ -111,7 +111,7 @@ export function QaPublishPanel({
               ))}
             </div>
           ) : (
-            <div className="text-micro text-emerald-400/90">
+            <div className="text-micro text-(--accent-emerald-text)/90">
               视觉异常检测通过：未检出黑帧掉帧、片头缺瓦片黑块或严重过曝。
             </div>
           )}
@@ -143,7 +143,7 @@ export function QaPublishPanel({
               onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
               await onRefresh();
             }}
-            className="flex-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white cursor-pointer"
+            className="flex-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white cursor-pointer"
           >
             批准预览
           </button>
@@ -158,7 +158,7 @@ export function QaPublishPanel({
               onToast('已记录退回迭代意见', 'info');
               await onRefresh();
             }}
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 cursor-pointer"
+            className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs text-(--accent-amber-text) cursor-pointer"
           >
             退回修改
           </button>
@@ -209,7 +209,7 @@ export function QaPublishPanel({
           <button
             type="button"
             onClick={loadExportPlan}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-white/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 cursor-pointer"
           >
             {exportPlan ? '刷新' : '查看版本'}
           </button>
@@ -218,7 +218,7 @@ export function QaPublishPanel({
           <div className="space-y-1.5">
             <div className="text-xs text-[var(--text-secondary)]">
               共 <strong className="tabular-nums">{exportPlan.total_mb} MB</strong>，建议移走{' '}
-              <strong className="tabular-nums text-emerald-400">{exportPlan.reclaimable_mb} MB</strong>
+              <strong className="tabular-nums text-(--accent-emerald-text)">{exportPlan.reclaimable_mb} MB</strong>
               （选定终版与闸门 2 审批版本受保护）
             </div>
             {exportPlan.items.map((it) => {
@@ -245,10 +245,10 @@ export function QaPublishPanel({
                       className={cn(
                         'rounded-full px-1 text-micro shrink-0',
                         it.protected
-                          ? 'bg-emerald-500/15 text-emerald-300'
+                          ? 'bg-(--accent-emerald)/15 text-(--accent-emerald-text)'
                           : it.recommended
-                            ? 'bg-white/5 text-[var(--text-muted)]'
-                            : 'bg-amber-500/15 text-amber-300'
+                            ? 'bg-(--text-primary)/5 text-[var(--text-muted)]'
+                            : 'bg-(--accent-amber)/15 text-(--accent-amber-text)'
                       )}
                     >
                       {it.reason}
@@ -268,7 +268,7 @@ export function QaPublishPanel({
                             onToast(e.message, 'err');
                           }
                         }}
-                        className="text-sky-300 hover:underline cursor-pointer"
+                        className="text-(--accent-cyan-text) hover:underline cursor-pointer"
                       >
                         设为选定终版
                       </button>
@@ -282,7 +282,7 @@ export function QaPublishPanel({
               type="button"
               disabled={exportSelected.length === 0}
               onClick={() => setTrashConfirmOpen(true)}
-              className="w-full rounded-lg border border-rose-500/40 bg-rose-500/12 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-35 cursor-pointer"
+              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
               把已选 {exportSelected.length} 个版本移到废纸篓…
             </button>
@@ -324,7 +324,7 @@ export function QaPublishPanel({
                   onToast(e.message, 'err');
                 }
               }}
-              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               移到废纸篓
             </button>
@@ -343,7 +343,7 @@ export function QaPublishPanel({
               setCleanupPlan(plan);
               setCleanupSelected(plan.items.filter((i) => i.safe).map((i) => i.name));
             }}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-white/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 cursor-pointer"
           >
             扫描缓存
           </button>
@@ -351,7 +351,7 @@ export function QaPublishPanel({
         {cleanupPlan && (
           <div className="space-y-1.5">
             <div className="text-xs text-[var(--text-secondary)]">
-              可安全释放：<strong className="tabular-nums text-emerald-400">{cleanupPlan.reclaimable_mb} MB</strong>
+              可安全释放：<strong className="tabular-nums text-(--accent-emerald-text)">{cleanupPlan.reclaimable_mb} MB</strong>
               （自动保护 QA 证据目录）
             </div>
             {cleanupPlan.items.map((it) => (
@@ -371,7 +371,7 @@ export function QaPublishPanel({
                   />
                   <span className="font-mono truncate">{it.name}</span>
                   {!it.safe && (
-                    <span className="rounded-full bg-amber-500/15 px-1 text-micro text-amber-300 shrink-0">建议保留</span>
+                    <span className="rounded-full bg-(--accent-amber)/15 px-1 text-micro text-(--accent-amber-text) shrink-0">建议保留</span>
                   )}
                 </span>
                 <span className="tabular-nums text-[var(--text-muted)] shrink-0">{it.size_mb} MB</span>
@@ -381,7 +381,7 @@ export function QaPublishPanel({
               type="button"
               disabled={cleanupSelected.length === 0}
               onClick={() => setCleanupConfirmOpen(true)}
-              className="w-full rounded-lg border border-rose-500/40 bg-rose-500/12 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-35 cursor-pointer"
+              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
               清理已选 {cleanupSelected.length} 项缓存…
             </button>
@@ -419,7 +419,7 @@ export function QaPublishPanel({
                 onToast(`已安全清理 ${res.deleted.length} 项，释放 ${res.freed_mb} MB`, 'ok');
                 await onRefresh();
               }}
-              className="rounded-lg bg-rose-500 hover:bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               确认永久清理
             </button>

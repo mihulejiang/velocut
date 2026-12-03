@@ -89,10 +89,10 @@ export function BgmLibraryPanel({
   return (
     <>
       {/* Pure Wind / No-BGM Mode Toggle */}
-      <label className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3 text-xs cursor-pointer select-none">
+      <label className="flex items-center justify-between gap-2 rounded-xl border border-(--accent-amber)/25 bg-(--accent-amber)/[0.06] p-3 text-xs cursor-pointer select-none">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 font-medium text-amber-200">
-            <VolumeX className="size-3.5 text-amber-400 shrink-0" />
+          <div className="inline-flex items-center gap-1.5 font-medium text-(--accent-amber-text)">
+            <VolumeX className="size-3.5 text-(--accent-amber-text) shrink-0" />
             <span>纯破风无 BGM 模式（发片套平台正版曲库）</span>
           </div>
           <div className="mt-0.5 text-micro text-[var(--text-muted)]">
@@ -121,7 +121,7 @@ export function BgmLibraryPanel({
             }}
             className="peer sr-only"
           />
-          <span className="h-5 w-9 rounded-full bg-zinc-600/70 transition-colors peer-checked:bg-amber-500 peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-amber-400 after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+          <span className="h-5 w-9 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-amber) peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-(--accent-amber) after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
         </span>
       </label>
 
@@ -129,11 +129,11 @@ export function BgmLibraryPanel({
       <form
         aria-labelledby={uploadHeadingId}
         onSubmit={handleUploadSubmit}
-        className="rounded-xl border border-sky-500/25 bg-sky-500/[0.05] p-3 space-y-2"
+        className="rounded-xl border border-(--accent-cyan)/25 bg-(--accent-cyan)/[0.05] p-3 space-y-2"
       >
         <div className="flex items-center justify-between gap-2">
-          <span id={uploadHeadingId} className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-200">
-            <Upload className="size-3.5 text-sky-400" />
+          <span id={uploadHeadingId} className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-cyan-text)">
+            <Upload className="size-3.5 text-(--accent-cyan-text)" />
             导入本地 BGM（.mp3 / .wav / .m4a / .flac）
           </span>
           <span className="text-micro text-[var(--text-muted)]">≤ 40MB · 自动测 BPM</span>
@@ -158,7 +158,7 @@ export function BgmLibraryPanel({
           />
           <label
             htmlFor={fileInputId}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-sky-400/45 bg-[var(--surface-0)] px-3 py-1.5 text-xs font-medium text-sky-200 hover:border-sky-400 cursor-pointer truncate flex-1"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-(--accent-cyan)/45 bg-[var(--surface-0)] px-3 py-1.5 text-xs font-medium text-(--accent-cyan-text) hover:border-(--accent-cyan) cursor-pointer truncate flex-1"
           >
             <Upload className="size-3 shrink-0" />
             <span className="truncate">{selectedFile ? selectedFile.name : '点击选择本地音频文件…'}</span>
@@ -166,7 +166,7 @@ export function BgmLibraryPanel({
           <button
             type="submit"
             disabled={uploading}
-            className="rounded-lg bg-sky-500/90 hover:bg-sky-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 shrink-0 cursor-pointer"
+            className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 shrink-0 cursor-pointer"
           >
             {uploading ? '导入中…' : '上传入库'}
           </button>
@@ -245,22 +245,22 @@ export function BgmLibraryPanel({
                 </span>
               )}
               {Array.isArray(episode.beats_summary.drop_points) && episode.beats_summary.drop_points.length > 0 && (
-                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                <span className="rounded-full border border-(--accent-amber)/30 bg-(--accent-amber)/10 px-1.5 py-0.5 text-(--accent-amber-text)">
                   Drop {episode.beats_summary.drop_points[0]}s
                 </span>
               )}
               {Array.isArray(episode.beats_summary.breakdowns) && episode.beats_summary.breakdowns.length > 0 && (
-                <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
+                <span className="rounded-full border border-(--accent-cyan)/30 bg-(--accent-cyan)/10 px-1.5 py-0.5 text-(--accent-cyan-text)">
                   抒情段 {episode.beats_summary.breakdowns.length} 处
                 </span>
               )}
               {Array.isArray(episode.beats_summary.silent_pauses) && episode.beats_summary.silent_pauses.length > 0 && (
-                <span className="rounded-full border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
+                <span className="rounded-full border border-(--accent-violet)/30 bg-(--accent-violet)/10 px-1.5 py-0.5 text-(--accent-violet-text)">
                   蓄力停顿 {episode.beats_summary.silent_pauses.length} 处
                 </span>
               )}
               {episode.beats_summary.natural_outro_sec != null && (
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                <span className="rounded-full border border-(--accent-emerald)/30 bg-(--accent-emerald)/10 px-1.5 py-0.5 text-(--accent-emerald-text)">
                   自然收尾 {Number(episode.beats_summary.natural_outro_sec).toFixed(1)}s
                 </span>
               )}
@@ -322,7 +322,7 @@ export function BgmLibraryPanel({
               className={cn(
                 'rounded-xl border p-3 transition space-y-1.5',
                 isAud
-                  ? 'border-[var(--accent-cyan)] bg-sky-500/[0.06]'
+                  ? 'border-[var(--accent-cyan)] bg-(--accent-cyan)/[0.06]'
                   : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
               )}
             >
@@ -331,7 +331,7 @@ export function BgmLibraryPanel({
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-medium text-[var(--text-primary)] truncate">{t.title}</span>
                     {isBound && (
-                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-[1px] text-micro text-emerald-400">
+                      <span className="rounded-full bg-(--accent-emerald)/15 border border-(--accent-emerald)/30 px-1.5 py-[1px] text-micro text-(--accent-emerald-text)">
                         当期绑定
                       </span>
                     )}

@@ -8,13 +8,11 @@ import {
   Film,
   Layers,
   Loader2,
-  Moon,
   Play,
   Plus,
   RefreshCw,
   Sparkles,
   Square,
-  Sun,
   Terminal,
   Trash2,
   Workflow,
@@ -42,9 +40,6 @@ const TimelineStudio = lazy(() =>
 );
 
 export default function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
-  );
   const [viewMode, setViewMode] = useState<'canvas' | 'timeline'>('canvas');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeListItem[]>([]);
@@ -88,17 +83,6 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-3), { id, msg, type }]);
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3400);
   }, []);
-
-  const toggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem('velocut-theme', next);
-      const meta = document.querySelector('meta[name="color-scheme"]');
-      if (meta) meta.setAttribute('content', next);
-    } catch {}
-  };
 
   const loadEpisodeDetail = useCallback(
     async (name: string) => {
@@ -307,11 +291,11 @@ export default function App() {
               type="button"
               onClick={() => setModeModalOpen(true)}
               title="切换本期骑行视频模式（6 大模式）"
-              className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/20 transition cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-(--accent-cyan)/30 bg-(--accent-cyan)/10 px-2.5 py-1 text-xs font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/20 transition cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Sparkles className="size-3 text-sky-400 shrink-0" />
+              <Sparkles className="size-3 text-(--accent-cyan-text) shrink-0" />
               <span>{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
-              <span className="hidden 2xl:inline text-micro text-sky-200/70">
+              <span className="hidden 2xl:inline text-micro text-(--accent-cyan-text)/70">
                 · {episode.video_mode_meta?.aspect || '16:9'}
               </span>
             </button>
@@ -330,7 +314,7 @@ export default function App() {
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
               viewMode === 'canvas'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-white/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
@@ -344,7 +328,7 @@ export default function App() {
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
               viewMode === 'timeline'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-white/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
@@ -353,7 +337,7 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Right: Primary Orchestrator CTA + AI Handoff + Engine Pill + Theme */}
+        {/* Right: Primary Orchestrator CTA + AI Handoff + Engine Pill */}
         <div className="flex items-center gap-1.5 shrink-0">
           {currentName && (
             <button
@@ -410,7 +394,7 @@ export default function App() {
                 }
               }}
               title="中止当前运行中的多智能体任务"
-              className="inline-flex items-center gap-1 rounded-full border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-(--accent-rose)/45 bg-(--accent-rose)/15 px-2.5 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
             >
               <Square className="size-3 fill-current" />
               <span>中止</span>
@@ -423,7 +407,7 @@ export default function App() {
             {...({ popovertarget: 'velocut-env-popover' } as any)}
             className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
-            <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-emerald-400' : 'bg-amber-400')} />
+            <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
             <Cpu className="size-3" />
             <span className="tabular-nums">
               FFmpeg {env.ffmpeg_version || '—'} · Py {env.python_version || '—'}
@@ -443,9 +427,9 @@ export default function App() {
               <dt className="text-[var(--text-muted)]">硬件编码</dt>
               <dd className="tabular-nums truncate">{(env.encoders || []).join(', ') || '—'}</dd>
               <dt className="text-[var(--text-muted)]">SSE 状态</dt>
-              <dd className={sseConnected ? 'text-emerald-400' : 'text-amber-400'}>{sseConnected ? '实时已连接' : '重连中'}</dd>
+              <dd className={sseConnected ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'}>{sseConnected ? '实时已连接' : '重连中'}</dd>
               <dt className="text-[var(--text-muted)]">假 ND 策略</dt>
-              <dd className="text-emerald-400">永久禁用 · 全 1.0x 原速</dd>
+              <dd className="text-(--accent-emerald-text)">永久禁用 · 全 1.0x 原速</dd>
             </dl>
           </div>
 
@@ -458,14 +442,6 @@ export default function App() {
             <RefreshCw className="size-3.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="切换明暗主题"
-            className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-          </button>
         </div>
       </header>
 
@@ -595,16 +571,16 @@ export default function App() {
                   logs.map((l, i) => (
                     <div key={i} className="flex gap-2 py-[1px]">
                       <span className="text-[var(--text-muted)] shrink-0">{String(l.timestamp || '').slice(11, 19)}</span>
-                      <span className="text-sky-400 shrink-0">[{l.agent_id}]</span>
+                      <span className="text-(--accent-cyan-text) shrink-0">[{l.agent_id}]</span>
                       <span
                         className={cn(
                           'break-all',
                           l.level === 'error'
-                            ? 'text-rose-400'
+                            ? 'text-(--accent-rose-text)'
                             : l.level === 'warn'
-                            ? 'text-amber-300'
+                            ? 'text-(--accent-amber-text)'
                             : l.level === 'success'
-                            ? 'text-emerald-400'
+                            ? 'text-(--accent-emerald-text)'
                             : 'text-[var(--text-primary)]'
                         )}
                       >
@@ -744,7 +720,7 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
-                      <span className="rounded-full bg-white/5 px-1.5 py-[1px] text-micro text-[var(--text-muted)] shrink-0">
+                      <span className="rounded-full bg-(--text-primary)/5 px-1.5 py-[1px] text-micro text-[var(--text-muted)] shrink-0">
                         {m.aspect}
                       </span>
                     </div>
@@ -828,9 +804,9 @@ export default function App() {
                     <span>默认 {m.default_duration_sec}s</span>
                     <span>· HUD: {m.hud_style}</span>
                     <span>· BGM {m.bgm_base_db}dB</span>
-                    {m.enable_route_intro && <span className="text-rose-300">· 4s轨迹开场</span>}
-                    {m.enable_voiceover_vad && <span className="text-emerald-300">· 人声VAD/SRT</span>}
-                    {m.enable_multicam && <span className="text-amber-300">· FFT多机位</span>}
+                    {m.enable_route_intro && <span className="text-(--accent-rose-text)">· 4s轨迹开场</span>}
+                    {m.enable_voiceover_vad && <span className="text-(--accent-emerald-text)">· 人声VAD/SRT</span>}
+                    {m.enable_multicam && <span className="text-(--accent-amber-text)">· FFT多机位</span>}
                   </div>
                 </button>
               );
@@ -950,10 +926,10 @@ export default function App() {
             className={cn(
               'glass-panel rounded-full px-4 py-1.5 text-xs font-medium shadow-xl',
               t.type === 'ok'
-                ? 'border-emerald-500/40 text-emerald-300'
+                ? 'border-(--accent-emerald)/40 text-(--accent-emerald-text)'
                 : t.type === 'err'
-                ? 'border-rose-500/40 text-rose-300'
-                : 'border-sky-500/40 text-sky-200'
+                ? 'border-(--accent-rose)/40 text-(--accent-rose-text)'
+                : 'border-(--accent-cyan)/40 text-(--accent-cyan-text)'
             )}
           >
             {t.msg}

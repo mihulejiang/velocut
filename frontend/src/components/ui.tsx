@@ -19,43 +19,43 @@ export function StatusPill({
   const map: Record<string, { text: string; cls: string; dot: string }> = {
     completed: {
       text: '已完成',
-      cls: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25',
-      dot: 'bg-emerald-400',
+      cls: 'bg-(--accent-emerald)/12 text-(--accent-emerald-text) border-(--accent-emerald)/25',
+      dot: 'bg-(--accent-emerald)',
     },
     approved: {
       text: '已批准',
-      cls: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25',
-      dot: 'bg-emerald-400',
+      cls: 'bg-(--accent-emerald)/12 text-(--accent-emerald-text) border-(--accent-emerald)/25',
+      dot: 'bg-(--accent-emerald)',
     },
     running: {
       text: '执行中',
-      cls: 'bg-sky-500/15 text-sky-300 border-sky-400/35',
-      dot: 'bg-sky-400 animate-pulse',
+      cls: 'bg-(--accent-cyan)/15 text-(--accent-cyan-text) border-(--accent-cyan)/35',
+      dot: 'bg-(--accent-cyan) animate-pulse',
     },
     waiting_gate: {
       text: '待审批',
-      cls: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
-      dot: 'bg-amber-400 animate-pulse',
+      cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
+      dot: 'bg-(--accent-amber) animate-pulse',
     },
     pending: {
       text: '待审批',
-      cls: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
-      dot: 'bg-amber-400',
+      cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
+      dot: 'bg-(--accent-amber)',
     },
     revision_requested: {
       text: '需修改',
-      cls: 'bg-rose-500/15 text-rose-300 border-rose-400/35',
-      dot: 'bg-rose-400',
+      cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
+      dot: 'bg-(--accent-rose)',
     },
     failed: {
       text: '失败',
-      cls: 'bg-rose-500/15 text-rose-300 border-rose-400/35',
-      dot: 'bg-rose-400',
+      cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
+      dot: 'bg-(--accent-rose)',
     },
     idle: {
       text: '待命',
-      cls: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20',
-      dot: 'bg-zinc-500',
+      cls: 'bg-(--text-muted)/10 text-(--text-secondary) border-(--text-muted)/20',
+      dot: 'bg-(--text-muted)',
     },
   };
   const info = map[status] || map.idle;
@@ -147,7 +147,7 @@ export function StudioDialog({
           type="button"
           onClick={() => ref.current?.close()}
           aria-label="关闭弹窗"
-          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
+          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-(--text-primary)/5 hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
         >
           <X className="size-4" />
         </button>

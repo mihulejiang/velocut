@@ -101,7 +101,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetIn(round2(now))}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-emerald-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-emerald) cursor-pointer"
         >
           <LogIn className="size-3" />
           设为入点
@@ -109,7 +109,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetOut(round2(now))}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-rose-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-rose) cursor-pointer"
         >
           <LogOut className="size-3" />
           设为出点
@@ -117,7 +117,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={playShot}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-sky-400 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-cyan) cursor-pointer"
         >
           <Play className="size-3" />
           试看本镜

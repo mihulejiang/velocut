@@ -67,9 +67,9 @@ export function ShotlistGatePanel({
     (episode.clip_curation?.clips || []).map((c: any) => [String(c.filename), c] as [string, any])
   );
   const TIER_STYLE: Record<string, [string, string]> = {
-    highlight: ['高光', 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'],
-    candidate: ['备选', 'bg-sky-500/10 text-sky-300 border-sky-400/25'],
-    skip_suggested: ['建议跳过', 'bg-rose-500/15 text-rose-300 border-rose-400/30'],
+    highlight: ['高光', 'bg-(--accent-emerald)/15 text-(--accent-emerald-text) border-(--accent-emerald)/30'],
+    candidate: ['备选', 'bg-(--accent-cyan)/10 text-(--accent-cyan-text) border-(--accent-cyan)/25'],
+    skip_suggested: ['建议跳过', 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/30'],
   };
   const shots = draft?.shots || [];
   const totalShotDur = shots.reduce((s, x) => s + Math.max(0, Number(x.end_sec) - Number(x.start_sec)), 0);
@@ -134,13 +134,13 @@ export function ShotlistGatePanel({
         </div>
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
           <div className="text-micro text-[var(--text-muted)]">硬切占比 (≥85%)</div>
-          <div className={cn('tabular-nums text-xs font-medium', hardCutRatio >= 85 ? 'text-emerald-400' : 'text-amber-400')}>
+          <div className={cn('tabular-nums text-xs font-medium', hardCutRatio >= 85 ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)')}>
             {hardCutRatio}% {hardCutRatio >= 85 ? '✓' : '偏低'}
           </div>
         </div>
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-2.5">
           <div className="text-micro text-[var(--text-muted)]">速度与 ND 红线</div>
-          <div className="text-xs font-medium text-emerald-400">全 1.0x · 零假ND</div>
+          <div className="text-xs font-medium text-(--accent-emerald-text)">全 1.0x · 零假ND</div>
         </div>
       </div>
 
@@ -191,7 +191,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/12 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-(--accent-cyan)/35 bg-(--accent-cyan)/12 px-2.5 py-1.5 text-xs font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/20 cursor-pointer"
         >
           <Zap className="size-3" />
           强拍对齐
@@ -233,14 +233,14 @@ export function ShotlistGatePanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)] cursor-pointer">
             <input type="checkbox" checked={lockDrop} onChange={(e) => setLockDrop(e.target.checked)} />
-            <Zap className="size-3 text-amber-400" />
+            <Zap className="size-3 text-(--accent-amber-text)" />
             <span>高潮镜头自动撞音乐 Drop（点镜头星标可手动指定）</span>
           </label>
           {draft?.drop_lock_report?.reason && (
             <span
               className={cn(
                 'text-micro font-mono',
-                draft.drop_lock_report.locked ? 'text-emerald-400' : 'text-amber-300'
+                draft.drop_lock_report.locked ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'
               )}
             >
               {draft.drop_lock_report.reason}
@@ -281,8 +281,8 @@ export function ShotlistGatePanel({
                 className={cn(
                   'rounded-full border px-2 py-0.5 tabular-nums text-micro font-medium',
                   draft.duration_bounds_report.satisfied
-                    ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-300'
-                    : 'border-amber-500/35 bg-amber-500/12 text-amber-300'
+                    ? 'border-(--accent-emerald)/35 bg-(--accent-emerald)/12 text-(--accent-emerald-text)'
+                    : 'border-(--accent-amber)/35 bg-(--accent-amber)/12 text-(--accent-amber-text)'
                 )}
               >
                 {draft.duration_bounds_report.satisfied ? '区间达标' : '超出约束'}{' '}
@@ -319,10 +319,10 @@ export function ShotlistGatePanel({
                     aria-label="标记高潮镜"
                     className={cn(
                       'p-0.5 rounded-lg transition cursor-pointer',
-                      shot.is_climax ? 'text-amber-400' : 'text-[var(--text-muted)] hover:text-amber-300'
+                      shot.is_climax ? 'text-(--accent-amber-text)' : 'text-[var(--text-muted)] hover:text-(--accent-amber-text)'
                     )}
                   >
-                    <Star className={cn('size-3.5', shot.is_climax && 'fill-amber-400')} />
+                    <Star className={cn('size-3.5', shot.is_climax && 'fill-(--accent-amber)')} />
                   </button>
                   <span className="tabular-nums rounded-lg bg-(--accent-orange)/15 px-1.5 py-0.5 text-xs font-medium text-(--accent-orange-text)">
                     {shot.shot_id}
@@ -340,7 +340,7 @@ export function ShotlistGatePanel({
                     ) : null;
                   })()}
                   {shot.drop_locked && (
-                    <span className="rounded-full bg-amber-500/20 border border-amber-400/35 px-1 py-[1px] text-micro font-medium text-amber-300">
+                    <span className="rounded-full bg-(--accent-amber)/20 border border-(--accent-amber)/35 px-1 py-[1px] text-micro font-medium text-(--accent-amber-text)">
                       ⚡Drop
                     </span>
                   )}
@@ -366,7 +366,7 @@ export function ShotlistGatePanel({
                     title={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
                     className={cn(
                       'p-1 cursor-pointer',
-                      previewIdx === idx ? 'text-sky-300' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      previewIdx === idx ? 'text-(--accent-cyan-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     )}
                   >
                     {previewIdx === idx ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
@@ -398,7 +398,7 @@ export function ShotlistGatePanel({
                       setPreviewIdx(null);
                     }}
                     aria-label="删除镜头"
-                    className="p-1 text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                    className="p-1 text-[var(--text-muted)] hover:text-(--accent-rose-text) cursor-pointer"
                   >
                     <Trash2 className="size-3" />
                   </button>
@@ -530,9 +530,9 @@ export function ShotlistGatePanel({
       </div>
 
       {/* Gate 1 Approval Box */}
-      <div className="rounded-xl border border-amber-500/35 bg-amber-500/[0.06] p-3.5 space-y-2.5">
+      <div className="rounded-xl border border-(--accent-amber)/35 bg-(--accent-amber)/[0.06] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-amber-text)">
             <ShieldCheck className="size-4" />
             闸门 1 · 分镜审批放行
           </span>
@@ -555,10 +555,10 @@ export function ShotlistGatePanel({
                 comment: gate1Comment || '分镜单已审阅通过',
               });
               setDirty(false);
-              onToast('闸门 1 已批准，可进入 Stage 2 渲染预览', 'ok');
+              onToast('闸门 1 已批准，可进入阶段 2 渲染预览', 'ok');
               await onRefresh();
             }}
-            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 py-1.5 text-xs font-medium text-white cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white cursor-pointer"
           >
             <Check className="size-3.5" />
             批准分镜单
@@ -573,7 +573,7 @@ export function ShotlistGatePanel({
               onToast('已退回分镜修改', 'info');
               await onRefresh();
             }}
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+            className="rounded-lg border border-(--accent-amber)/40 bg-(--accent-amber)/10 px-3 py-1.5 text-xs text-(--accent-amber-text) hover:bg-(--accent-amber)/20 cursor-pointer"
           >
             退回
           </button>

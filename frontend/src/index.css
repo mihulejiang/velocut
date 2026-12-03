@@ -15,8 +15,9 @@
    Design Tokens · Cinema Studio palette with VeloTrace's type, radii and
    frosted-surface language (colors stay VeloCut's own: orange + cool black)
    ========================================================================== */
+/* VeloCut is dark-only: one token set, no light theme. */
 :root {
-  color-scheme: dark light;
+  color-scheme: dark;
   /* Same stack as VeloTrace: Inter for Latin and digits, the platform CJK UI font for Chinese. */
   --font-sans: "Inter Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
@@ -44,6 +45,18 @@
   --accent-emerald: #10b981;
   --accent-amber: #f59e0b;
   --accent-rose: #f43f5e;
+  --accent-violet: #8b5cf6;
+  /*
+   * Text in each accent hue, readable on the dark surfaces and on 10–25% tints
+   * of the accent. Data meaning follows VeloTrace (hues stay VeloCut's own):
+   * cyan = speed / distance / info · rose = heart rate / errors ·
+   * emerald = climb / done / passed · amber = effort / waiting / warnings.
+   */
+  --accent-cyan-text: #7dd3fc;
+  --accent-emerald-text: #6ee7b7;
+  --accent-amber-text: #fcd34d;
+  --accent-rose-text: #fda4af;
+  --accent-violet-text: #c4b5fd;
   --shadow-floating: 0 20px 50px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-node: 0 14px 36px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --scrollbar-thumb: #4b5263;
@@ -59,45 +72,6 @@
   --card-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   --grain-opacity: 0.035;
   accent-color: var(--accent-orange);
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --canvas-bg: #f3f5f9;
-  --canvas-dot: rgba(15, 23, 42, 0.16);
-  --surface-0: #ffffff;
-  --surface-1: #f8fafc;
-  --surface-2: #eef2f7;
-  --surface-glass: rgba(255, 255, 255, 0.86);
-  --surface-glass-strong: rgba(255, 255, 255, 0.95);
-  --node-bg: rgba(255, 255, 255, 0.96);
-  --node-header-bg: rgba(15, 23, 42, 0.025);
-  --border-subtle: rgba(15, 23, 42, 0.09);
-  --border-default: rgba(15, 23, 42, 0.14);
-  --border-strong: rgba(15, 23, 42, 0.24);
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --accent-orange: #fc4c02;
-  --accent-orange-text: #c93d00;
-  --accent-cyan: #0284c7;
-  --accent-emerald: #059669;
-  --accent-amber: #d97706;
-  --accent-rose: #e11d48;
-  --shadow-floating: 0 20px 48px -14px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.07);
-  --shadow-node: 0 12px 30px -10px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --scrollbar-thumb: #94a3b8;
-  --scrollbar-track: transparent;
-  --page-glow: rgba(252, 76, 2, 0.06);
-  --page-glow-2: rgba(255, 255, 255, 0.7);
-  --surface-sheen: rgba(255, 255, 255, 0.75);
-  --surface-sheen-end: rgba(255, 255, 255, 0.2);
-  --card-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
-  --grain-opacity: 0.025;
 }
 
 *,
@@ -484,8 +458,4 @@ input[type="range"].studio-slider:focus-visible {
   outline: 2px solid var(--slider-fill-color);
   outline-offset: 4px;
   border-radius: 6px;
-}
-
-:root[data-theme="light"] input[type="range"].studio-slider {
-  --slider-track-color: rgba(15, 23, 42, 0.24);
 }

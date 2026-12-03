@@ -55,41 +55,46 @@ const FALLBACK_HUD_THEMES: HudThemeMeta[] = [
   },
 ];
 
-const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; icon: React.ReactNode }> = {
+const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: string; icon: React.ReactNode }> = {
   input_media: {
     title: '原始素材 & 遥测输入',
     sub: '只读原片、接触表看片与 .fit/.gpx 校时',
-    icon: <Film className="size-4 text-sky-400" />,
+    icon: <Film className="size-4 text-(--accent-cyan-text)" />,
   },
   media_inspector: {
     title: '01 素材与遥测体检',
-    sub: 'MediaTelemetryInspector · 风噪与双点校时',
-    icon: <Activity className="size-4 text-sky-400" />,
+    sub: '风噪与双点校时',
+    code: 'MediaTelemetryInspector',
+    icon: <Activity className="size-4 text-(--accent-cyan-text)" />,
   },
   visual_director: {
     title: '02 视觉编导与分镜单',
-    sub: 'VisualDirector · 全原速 1.0x 节奏编排',
+    sub: '全原速 1.0x 节奏编排',
+    code: 'VisualDirector',
     icon: <Sliders className="size-4 text-(--accent-orange-text)" />,
   },
   gate_1_shotlist: {
     title: '闸门 1 · 分镜人工审批',
     sub: '批准后方可进入批量渲染',
-    icon: <ShieldCheck className="size-4 text-amber-400" />,
+    icon: <ShieldCheck className="size-4 text-(--accent-amber-text)" />,
   },
   music_architect: {
     title: '03 音乐曲库与节拍对齐',
-    sub: 'MusicBeatArchitect · WaveSurfer 实听与检拍',
-    icon: <Music className="size-4 text-violet-400" />,
+    sub: 'WaveSurfer 实听与检拍',
+    code: 'MusicBeatArchitect',
+    icon: <Music className="size-4 text-(--accent-violet-text)" />,
   },
   render_engineer: {
     title: '04 HDR 调色 / HUD / 渲染',
-    sub: 'RenderHudEngineer · 固化通透 HDR（零假 ND）',
-    icon: <Sparkles className="size-4 text-amber-400" />,
+    sub: '固化通透 HDR（零假 ND）',
+    code: 'RenderHudEngineer',
+    icon: <Sparkles className="size-4 text-(--accent-amber-text)" />,
   },
   qa_publisher: {
     title: '05 QA 质检 · 闸门 2 · 发布',
-    sub: 'QualityAssuranceReviewer · CC-BY 发布包与清理',
-    icon: <ShieldCheck className="size-4 text-emerald-400" />,
+    sub: 'CC-BY 发布包与清理',
+    code: 'QualityAssuranceReviewer',
+    icon: <ShieldCheck className="size-4 text-(--accent-emerald-text)" />,
   },
 };
 
@@ -151,11 +156,11 @@ export function InspectorDrawer({
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex size-8 items-center justify-center rounded-xl bg-white/[0.05] border border-[var(--border-subtle)] shrink-0">
+          <span className="inline-flex size-8 items-center justify-center rounded-xl bg-(--text-primary)/[0.05] border border-[var(--border-subtle)] shrink-0">
             {hdr.icon}
           </span>
           <div className="min-w-0">
-            <h2 className="text-base font-medium text-[var(--text-primary)] truncate">{hdr.title}</h2>
+            <h2 title={hdr.code} className="text-base font-medium text-[var(--text-primary)] truncate">{hdr.title}</h2>
             <p className="text-xs text-[var(--text-secondary)] truncate">{hdr.sub}</p>
           </div>
         </div>
@@ -163,7 +168,7 @@ export function InspectorDrawer({
           type="button"
           onClick={onClose}
           aria-label="收起属性抽屉"
-          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--text-primary)] transition cursor-pointer shrink-0"
+          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-(--text-primary)/5 hover:text-[var(--text-primary)] transition cursor-pointer shrink-0"
         >
           <X className="size-4" />
         </button>

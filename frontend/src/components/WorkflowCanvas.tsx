@@ -65,12 +65,12 @@ function AnimatedBeamEdge({
   const waiting = Boolean(data?.waiting);
 
   const strokeColor = active
-    ? '#38bdf8'
+    ? 'var(--accent-cyan)'
     : waiting
-    ? '#f59e0b'
+    ? 'var(--accent-amber)'
     : completed
-    ? 'rgba(16, 185, 129, 0.55)'
-    : 'rgba(148, 163, 184, 0.28)';
+    ? 'color-mix(in oklab, var(--accent-emerald) 55%, transparent)'
+    : 'var(--border-strong)';
 
   return (
     <>
@@ -116,15 +116,15 @@ function InputMediaNode({ data, selected }: NodeProps) {
       <div className="node-inner">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--node-header-bg)] px-3.5 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-zinc-500/15 text-[var(--text-primary)]">
+            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-(--text-muted)/15 text-[var(--text-primary)]">
               <Film className="size-3.5" />
             </span>
             <div className="min-w-0">
               <div className="text-xs font-medium text-[var(--text-primary)] truncate">原始素材 & 遥测输入</div>
-              <div className="text-micro font-mono text-[var(--text-muted)] truncate">READ-ONLY SOURCE</div>
+              <div className="text-micro font-mono text-[var(--text-muted)] truncate">只读原片</div>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-xs text-emerald-400">
+          <span className="inline-flex items-center gap-1 rounded-full bg-(--accent-emerald)/10 border border-(--accent-emerald)/20 px-1.5 py-0.5 text-xs text-(--accent-emerald-text)">
             <Lock className="size-2.5" />只读
           </span>
         </div>
@@ -164,7 +164,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
               <Sparkles className="size-3 text-(--accent-orange-text)" />
               <span>{ep?.video_mode_meta?.short_name || 'SAFA 高光'}</span>
             </span>
-            <span className={ep?.use_hud ? 'text-sky-400 font-medium' : 'text-[var(--text-muted)]'}>
+            <span className={ep?.use_hud ? 'text-(--accent-cyan-text) font-medium' : 'text-[var(--text-muted)]'}>
               {ep?.use_hud
                 ? ep?.hud_sync?.verified
                   ? `${ep?.video_mode_meta?.hud_style === 'velon_peloton' || ep?.video_mode_meta?.hud_style === 'kom_race' ? 'Velon HUD' : 'HUD'} ✓`
@@ -192,7 +192,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     media_inspector: {
       step: '01',
       icon: <Activity className="size-3.5" />,
-      accent: 'text-sky-400 bg-sky-500/12',
+      accent: 'text-(--accent-cyan-text) bg-(--accent-cyan)/12',
       body: (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
@@ -201,7 +201,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-[var(--text-secondary)]">FreeFrame 核查</span>
-            <span className="text-emerald-400">
+            <span className="text-(--accent-emerald-text)">
               {ep?.media_inventory?.episode_config?.freeframe_detected ? '需预处理' : '机内直出 ✓'}
             </span>
           </div>
@@ -215,11 +215,11 @@ function AgentFlowNode({ data, selected }: NodeProps) {
       body: (() => {
         const shots = ep?.shotlist?.shots || [];
         const total = shots.reduce((s, x) => s + Math.max(0.5, (x.end_sec || 0) - (x.start_sec || 0)), 0) || 1;
-        const colors = ['#38bdf8', '#f59e0b', '#10b981', '#fc4c02'];
+        const colors = ['var(--accent-cyan)', 'var(--accent-amber)', 'var(--accent-emerald)', 'var(--accent-orange)'];
         const acts = Array.from(new Set(shots.map((s) => s.act || 'Act')));
         return (
           <div className="space-y-2">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/5 gap-[1px]">
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-(--text-primary)/5 gap-[1px]">
               {shots.length > 0 ? (
                 shots.map((s) => {
                   const pct = (Math.max(0.5, (s.end_sec || 0) - (s.start_sec || 0)) / total) * 100;
@@ -227,12 +227,12 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                   return <span key={s.shot_id} style={{ width: `${pct}%`, background: c }} className="h-full" />;
                 })
               ) : (
-                <span className="w-full bg-zinc-700/40" />
+                <span className="w-full bg-(--text-muted)/40" />
               )}
             </div>
             <div className="flex items-center justify-between text-xs tabular-nums">
               <span className="text-[var(--text-primary)]">{shots.length} 镜 · {fmtTime(ep?.shotlist?.actual_total_sec)}</span>
-              <span className="text-emerald-400">1.0x 原速</span>
+              <span className="text-(--accent-emerald-text)">1.0x 原速</span>
             </div>
           </div>
         );
@@ -241,7 +241,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     music_architect: {
       step: '03',
       icon: <Music className="size-3.5" />,
-      accent: 'text-violet-400 bg-violet-500/12',
+      accent: 'text-(--accent-violet-text) bg-(--accent-violet)/12',
       body: (() => {
         const rms: number[] = (ep?.beats_summary?.rms_1s_db || []).slice(0, 22);
         const bars = rms.length
@@ -254,7 +254,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                 <span
                   key={i}
                   style={{ height: `${h}%` }}
-                  className={cn('flex-1 rounded-full', i > 12 ? 'bg-(--accent-orange)/80' : 'bg-sky-400/70')}
+                  className={cn('flex-1 rounded-full', i > 12 ? 'bg-(--accent-orange)/80' : 'bg-(--accent-cyan)/70')}
                 />
               ))}
             </div>
@@ -273,7 +273,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     render_engineer: {
       step: '04',
       icon: <Sliders className="size-3.5" />,
-      accent: 'text-amber-400 bg-amber-500/12',
+      accent: 'text-(--accent-amber-text) bg-(--accent-amber)/12',
       body: (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5">
@@ -304,7 +304,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   const info = metaMap[agent.id] || {
     step: '00',
     icon: <Sparkles className="size-3.5" />,
-    accent: 'text-sky-400 bg-sky-500/12',
+    accent: 'text-(--accent-cyan-text) bg-(--accent-cyan)/12',
     body: null,
   };
 
@@ -320,9 +320,8 @@ function AgentFlowNode({ data, selected }: NodeProps) {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="tabular-nums text-xs font-medium text-[var(--text-muted)]">{info.step}</span>
-                <span className="text-xs font-medium text-[var(--text-primary)] truncate">{agent.title}</span>
+                <span title={agent.name} className="text-xs font-medium text-[var(--text-primary)] truncate">{agent.title}</span>
               </div>
-              <div className="text-micro font-mono text-[var(--text-muted)] truncate">{agent.name}</div>
             </div>
           </div>
           <StatusPill status={agent.status} />
@@ -334,8 +333,8 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           {running ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="truncate text-sky-300">{agent.summary}</span>
-                <span className="tabular-nums text-sky-300 ms-2">{agent.percent}%</span>
+                <span className="truncate text-(--accent-cyan-text)">{agent.summary}</span>
+                <span className="tabular-nums text-(--accent-cyan-text) ms-2">{agent.percent}%</span>
               </div>
               <progress className="studio-progress" value={agent.percent} max={100} aria-label={agent.title} />
             </div>
@@ -377,7 +376,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
       <Handle type="target" position={Position.Left} />
       <div className="node-inner p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-amber-text)">
             <ShieldCheck className="size-3.5" />
             闸门 1 · 人工审批
           </span>
@@ -393,13 +392,13 @@ function GateFlowNode({ data, selected }: NodeProps) {
               e.stopPropagation();
               onQuickApprove();
             }}
-            className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/90 hover:bg-emerald-500 text-white py-1.5 text-xs font-medium transition cursor-pointer"
+            className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) text-white py-1.5 text-xs font-medium transition cursor-pointer"
           >
             <Check className="size-3.5" />
             批准分镜单
           </button>
         ) : (
-          <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+          <div className="flex items-center gap-1.5 text-xs text-(--accent-emerald-text)">
             <CheckCircle2 className="size-3.5 shrink-0" />
             <span className="truncate">已授权进入渲染阶段</span>
           </div>
@@ -427,7 +426,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
       <div className="node-inner">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--node-header-bg)] px-3.5 py-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 shrink-0">
+            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-(--accent-emerald)/15 text-(--accent-emerald-text) shrink-0">
               <CheckCircle2 className="size-3.5" />
             </span>
             <div className="min-w-0">
@@ -435,7 +434,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
                 <span className="tabular-nums text-xs font-medium text-[var(--text-muted)]">05</span>
                 <span className="text-xs font-medium text-[var(--text-primary)] truncate">QA 质检 & 成片监看</span>
               </div>
-              <div className="text-micro font-mono text-[var(--text-muted)] truncate">GATE 2 · FINAL DELIVERY</div>
+              <div className="text-micro font-mono text-[var(--text-muted)] truncate">闸门 2 · 终版交付</div>
             </div>
           </div>
           <StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />
@@ -452,7 +451,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
                 className="size-full object-cover transition duration-300 group-hover:scale-[1.03]"
               />
             ) : (
-              <div className="flex size-full items-center justify-center text-xs text-zinc-500">等待渲染生成预览</div>
+              <div className="flex size-full items-center justify-center text-xs text-(--text-muted)">等待渲染生成预览</div>
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
             {latest && (
@@ -466,14 +465,14 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
                     e.stopPropagation();
                     onOpenTimeline();
                   }}
-                  className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-white/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
+                  className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-(--text-primary)/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
                   aria-label="进入影院时间线播放"
                 >
                   <Play className="size-4 fill-current translate-x-[1px]" />
                 </button>
                 <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-xs font-mono text-white/90">
                   <span>{vMeta?.width ? `${vMeta.width}×${vMeta.height} · ${vMeta.fps || 24}fps` : `${latest.size_mb} MB`}</span>
-                  <span className="text-emerald-300">{lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版本`}</span>
+                  <span className="text-(--accent-emerald-text)">{lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版本`}</span>
                 </div>
               </>
             )}
@@ -527,7 +526,7 @@ function CanvasDock({
         type="button"
         onClick={() => zoomOut({ duration: 200 })}
         aria-label="缩小画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
         <ZoomOut className="size-3.5" />
       </button>
@@ -535,7 +534,7 @@ function CanvasDock({
         type="button"
         onClick={() => zoomIn({ duration: 200 })}
         aria-label="放大画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
         <ZoomIn className="size-3.5" />
       </button>
@@ -543,7 +542,7 @@ function CanvasDock({
         type="button"
         onClick={() => fitView({ padding: 0.16, duration: 300 })}
         aria-label="自适应画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
         <Maximize2 className="size-3.5" />
       </button>
@@ -554,25 +553,25 @@ function CanvasDock({
         type="button"
         disabled={isRunning}
         onClick={() => onRunStage('stage1')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
       >
-        Stage 1 · 体检分镜
+        阶段 1 · 体检分镜
       </button>
       <button
         type="button"
         disabled={isRunning}
         onClick={() => onRunStage('stage2')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
       >
-        Stage 2 · 预览 QA
+        阶段 2 · 预览 QA
       </button>
       <button
         type="button"
         disabled={isRunning}
         onClick={() => onRunStage('stage3')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
       >
-        Stage 3 · 终版发布
+        阶段 3 · 终版发布
       </button>
 
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
@@ -580,11 +579,11 @@ function CanvasDock({
       <button
         type="button"
         onClick={onToggleLogs}
-        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-white/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
         <Terminal className="size-3.5 text-[var(--accent-cyan)]" />
         <span>日志</span>
-        {logsCount > 0 && <span className="tabular-nums rounded-full bg-white/10 px-1.5 text-xs">{logsCount}</span>}
+        {logsCount > 0 && <span className="tabular-nums rounded-full bg-(--text-primary)/10 px-1.5 text-xs">{logsCount}</span>}
       </button>
     </div>
   );
@@ -761,15 +760,15 @@ function WorkflowCanvasInner({
         <MiniMap
           position="bottom-left"
           nodeStrokeWidth={3}
-          maskColor="rgba(7, 8, 11, 0.35)"
-          bgColor="rgba(16, 19, 27, 0.88)"
+          maskColor="color-mix(in oklab, var(--canvas-bg) 40%, transparent)"
+          bgColor="var(--surface-glass)"
           nodeColor={(n) => {
-            if (n.id === 'gate_1_shotlist') return '#f59e0b';
-            if (n.id === 'qa_publisher') return '#10b981';
-            if (n.id === 'input_media') return '#fc4c02';
-            return '#38bdf8';
+            if (n.id === 'gate_1_shotlist') return 'var(--accent-amber)';
+            if (n.id === 'qa_publisher') return 'var(--accent-emerald)';
+            if (n.id === 'input_media') return 'var(--accent-orange)';
+            return 'var(--accent-cyan)';
           }}
-          nodeStrokeColor="rgba(255,255,255,0.45)"
+          nodeStrokeColor="var(--border-strong)"
           style={{ width: 168, height: 100 }}
         />
       </ReactFlow>
