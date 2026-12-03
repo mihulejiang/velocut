@@ -99,10 +99,12 @@ export function SuggestionBox({
             </span>
           )}
         </span>
-        <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-          {gateLabel}
-          <StatusPill status={gate?.status || 'pending'} />
-        </span>
+        {gate && (gate.status === 'approved' || gate.status === 'revision_requested') && (
+          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+            {gateLabel}
+            <StatusPill status={gate.status} />
+          </span>
+        )}
       </header>
 
       <ol className="studio-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3.5">

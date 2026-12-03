@@ -76,7 +76,14 @@ export function RawClipPreview({
           preload="metadata"
           playsInline
           onError={handleError}
-          onLoadedMetadata={() => seekTo(startSec)}
+          onLoadedMetadata={(e) => {
+            // Undecodable codecs can load with audio only and no error: fall back to the proxy.
+            if (e.currentTarget.videoWidth === 0) {
+              void handleError();
+              return;
+            }
+            seekTo(startSec);
+          }}
           onTimeUpdate={(e) => {
             const t = e.currentTarget.currentTime;
             setNow(t);

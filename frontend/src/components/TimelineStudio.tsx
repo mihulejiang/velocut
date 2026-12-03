@@ -1,528 +1,457 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Film, Music2, Pause, Play, Star, X } from 'lucide-react';
+import type { EpisodeDetail, ExportRecord } from '../types';
+import { mediaUrl } from '../api';
 import {
-  ChevronRight,
-  ClipboardCopy,
-  Download,
-  Film,
-  Pause,
-  Play,
-  RotateCcw,
-  SkipBack,
-  SkipForward,
-  Sparkles,
-} from 'lucide-react';
-import type { EpisodeDetail, ExportRecord, ShotItem } from '../types';
-import { fmtTime, mediaUrl } from '../api';
-import { cn, HoverInfo, StatusPill } from './ui';
-import { WaveSurferTrack } from './WaveSurferTrack';
-import { SuggestionBox } from './SuggestionBox';
+  actName,
+  bgmRelPath,
+  buildDraftShots,
+  fmtClock,
+  plainNotes,
+  shotAt,
+  thumbStyle,
+  transitionLabel,
+  type DraftShot,
+} from '../draft';
 import { useSuggestions } from '../suggestions';
+import { cn } from './ui';
+import { DraftPlayer, type DraftPlayerHandle } from './DraftPlayer';
+import { SuggestionBox } from './SuggestionBox';
+import { MusicWave } from './MusicWave';
 
-const ACT_COLORS = [
-  'bg-(--accent-cyan)/20 border-(--accent-cyan)/40 text-(--accent-cyan-text)',
-  'bg-(--accent-amber)/20 border-(--accent-amber)/40 text-(--accent-amber-text)',
-  'bg-(--accent-emerald)/20 border-(--accent-emerald)/40 text-(--accent-emerald-text)',
-  'bg-(--accent-orange)/25 border-(--accent-orange)/45 text-(--accent-orange-text)',
-];
+const ACT_TINTS = ['bg-(--accent-cyan)', 'bg-(--accent-amber)', 'bg-(--accent-emerald)', 'bg-(--accent-orange)'];
+const TRACK_H = 48;
+const THUMB_W = Math.round((320 * TRACK_H) / 140);
 
+/**
+ * The edit page: watch the AI's draft cut live (no render), select a shot to see
+ * what it is, and write suggestions in one place. Exports are one click away in
+ * the source switch for comparing the finished film.
+ */
 export function TimelineStudio({
   episode,
   onApproveGate2,
   onRejectGate2,
-  onRunQa,
-  onGeneratePublishKit,
-  onOpenLightbox,
-  onToast,
 }: {
   episode: EpisodeDetail | null;
   onApproveGate2: (version: string, comment: string) => Promise<void> | void;
   onRejectGate2: (version: string, comment: string) => Promise<void> | void;
-  onRunQa: (exportFilename: string) => void;
-  onGeneratePublishKit: (exportFilename: string) => Promise<void>;
-  onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
-  onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+  onRunQa?: (exportFilename: string) => void;
+  onGeneratePublishKit?: (exportFilename: string) => Promise<void>;
+  onOpenLightbox?: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
+  onToast?: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const exports = episode?.exports || [];
-  const [selectedFile, setSelectedFile] = useState<string>('');
+  const shots = useMemo(() => buildDraftShots(episode?.shotlist?.shots || []), [episode?.shotlist]);
+  const draftTotal = shots.length ? shots[shots.length - 1].tOut : 0;
+  const bgmUrl = useMemo(() => {
+    const rel = bgmRelPath(episode);
+    return rel ? mediaUrl(rel) : '';
+  }, [episode]);
+  const bgmStart = Number(episode?.shotlist?.bgm?.bgm_start_sec || 0);
+
+  // 'draft' plays the shotlist live; otherwise the filename of an export.
+  const [source, setSource] = useState<string>('draft');
+  const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [curTime, setCurTime] = useState(0);
-  const [duration, setDuration] = useState(episode?.shotlist?.actual_total_sec || 92);
-  const [selectedShotIdx, setSelectedShotIdx] = useState<number>(0);
-  const { items: suggestions } = useSuggestions(episode?.name);
-  const [genPubBusy, setGenPubBusy] = useState(false);
-  const [metaVertical, setMetaVertical] = useState(false);
+  const [exportDur, setExportDur] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const draftRef = useRef<DraftPlayerHandle | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [trackW, setTrackW] = useState(0);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setTrackW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const { items: suggestions } = useSuggestions(episode?.name);
 
+  // A different episode starts fresh: draft view, from the top, nothing selected.
   useEffect(() => {
-    if (exports.length && !exports.some((e) => e.filename === selectedFile)) {
-      setSelectedFile(exports[exports.length - 1].filename);
-    }
-  }, [exports, selectedFile]);
+    setSource('draft');
+    setTime(0);
+    setPlaying(false);
+    setSelectedIdx(null);
+  }, [episode?.name]);
 
-  const activeExport: ExportRecord | undefined = exports.find((e) => e.filename === selectedFile) || exports[exports.length - 1];
-
+  const isDraft = source === 'draft';
+  const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
   useEffect(() => {
-    setMetaVertical(false);
-  }, [activeExport?.rel_path]);
-  const shots: ShotItem[] = episode?.shotlist?.shots || [];
+    if (!isDraft && !activeExport) setSource('draft');
+  }, [isDraft, activeExport]);
 
-  const computedShots = useMemo(() => {
-    let cursor = 0;
-    const acts = Array.from(new Set(shots.map((s) => s.act || 'Act')));
-    return shots.map((s, idx) => {
-      const dur = Number(s.out_dur_sec || Math.max(0.5, (s.end_sec || 0) - (s.start_sec || 0)));
-      const tIn = s.timeline_in_sec !== undefined ? Number(s.timeline_in_sec) : cursor;
-      const tOut = s.timeline_out_sec !== undefined ? Number(s.timeline_out_sec) : tIn + dur;
-      cursor = tOut;
-      const actIdx = Math.max(0, acts.indexOf(s.act || 'Act'));
-      return { ...s, _idx: idx, _in: tIn, _out: tOut, _dur: Math.max(0.4, tOut - tIn), _actIdx: actIdx };
-    });
-  }, [shots]);
+  const total = isDraft ? draftTotal : exportDur || draftTotal;
+  const currentShot = isDraft ? shotAt(shots, time) : undefined;
+  const selected: DraftShot | undefined = selectedIdx !== null ? shots[selectedIdx] : undefined;
 
-  const totalTimeline = Math.max(
-    duration || 1,
-    computedShots.length ? computedShots[computedShots.length - 1]._out : 92
+  const seek = useCallback(
+    (t: number) => {
+      const c = Math.max(0, Math.min(total, t));
+      setTime(c);
+      if (isDraft) draftRef.current?.seek(c);
+      else if (videoRef.current) videoRef.current.currentTime = c;
+    },
+    [isDraft, total]
   );
 
-  const bgmRelPath = useMemo(() => {
-    const rawFile = episode?.shotlist?.bgm?.file || episode?.beats_summary?.file || '';
-    if (!rawFile) return '';
-    const idx = rawFile.indexOf('assets/bgm/');
-    if (idx >= 0) return rawFile.slice(idx);
-    const fname = rawFile.split('/').pop();
-    return fname ? `assets/bgm/${fname}` : '';
-  }, [episode]);
+  const togglePlay = useCallback(() => {
+    if (isDraft) draftRef.current?.toggle();
+    else {
+      const v = videoRef.current;
+      if (!v) return;
+      if (v.paused) void v.play().catch(() => {});
+      else v.pause();
+    }
+  }, [isDraft]);
 
-  const seekTo = (t: number) => {
-    const v = videoRef.current;
-    const clamped = Math.max(0, Math.min(totalTimeline, t));
-    setCurTime(clamped);
-    if (v) v.currentTime = clamped;
+  // Space plays / pauses, as in every editor (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.code !== 'Space' || el.closest('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      togglePlay();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [togglePlay]);
+
+  const switchSource = (next: string) => {
+    draftRef.current?.pause();
+    videoRef.current?.pause();
+    setPlaying(false);
+    setTime(0);
+    setSource(next);
   };
 
-  const togglePlay = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    if (v.paused) {
-      v.play().catch(() => {});
-    } else {
-      v.pause();
-    }
-  };
+  const ticks = useMemo(() => {
+    if (!total) return [];
+    const step = total > 240 ? 30 : total > 90 ? 15 : 10;
+    const out: number[] = [];
+    for (let t = 0; t <= total; t += step) out.push(t);
+    return out;
+  }, [total]);
 
-  const stepFrame = (dir: number) => {
-    const fps = episode?.shotlist?.target_fps || 24;
-    seekTo(curTime + dir * (1 / fps));
-  };
-
-  const currentShot = computedShots.find((s) => curTime >= s._in && curTime < s._out) || computedShots[selectedShotIdx];
-  const qa = activeExport?.qa_report;
-  const qaFrames = activeExport?.qa_frames || qa?.qa_frames || [];
-  const isVertical = Boolean(
-    activeExport?.kind === 'vertical' ||
-      activeExport?.filename?.startsWith('vertical-') ||
-      (qa?.video?.height && qa?.video?.width && qa.video.height > qa.video.width) ||
-      metaVertical
-  );
-
-  const publishText = useMemo(() => {
-    const kit = episode?.publish_kit;
-    if (!kit) return '';
-    if (kit.copy_text || kit.markdown) return kit.copy_text || kit.markdown;
-    const lines = [`【${episode?.name}】VeloCut · ${episode?.video_mode_meta?.name || '骑行 Vlog'}`, ''];
-    if (Array.isArray(kit.chapters)) {
-      lines.push('章节时间戳：');
-      for (const c of kit.chapters) lines.push(`${c.timestamp} ${c.title}`);
-      lines.push('');
-    }
-    if (kit.music_credit?.attribution_text) {
-      lines.push(`BGM: ${kit.music_credit.attribution_text}`);
-    }
-    return lines.join('\n');
-  }, [episode]);
+  const pct = (t: number) => `${Math.min(100, Math.max(0, (t / (total || 1)) * 100))}%`;
+  const gateVersion = activeExport?.filename || exports[exports.length - 1]?.filename || '';
 
   return (
     <div className="flex size-full flex-col overflow-hidden bg-[var(--canvas-bg)]">
-      {/* Upper Workspace: Cinema Monitor + Context Side Panel */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] border-b border-[var(--border-subtle)] overflow-hidden">
-        {/* Left: Cinema Monitor */}
-        <div className="flex min-h-0 min-w-0 flex-col bg-[#050608] p-4 overflow-hidden">
-          <div className="mb-3 flex items-center justify-between gap-2 min-w-0">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto studio-scroll pb-0.5">
-              {exports.map((ex) => {
-                const active = ex.filename === activeExport?.filename;
-                const isVert = ex.kind === 'vertical' || ex.filename.startsWith('vertical-');
-                return (
-                  <button
-                    key={ex.filename}
-                    type="button"
-                    onClick={() => setSelectedFile(ex.filename)}
-                    title={`${ex.filename} · ${ex.size_mb} MB`}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer whitespace-nowrap',
-                      active
-                        ? 'border-[var(--accent-orange)] bg-(--accent-orange)/15 text-(--accent-orange-text)'
-                        : 'border-(--text-primary)/10 bg-(--text-primary)/[0.03] text-(--text-secondary) hover:text-(--text-primary)'
-                    )}
-                  >
-                    <Film className="size-3" />
-                    <span className="tabular-nums">{ex.filename}</span>
-                    {isVert && (
-                      <span className="rounded-full bg-(--accent-violet)/25 px-1 text-micro font-medium text-(--accent-violet-text)">9:16</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeExport && (
-              <a
-                href={mediaUrl(activeExport.rel_path)}
-                download={activeExport.filename}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-3 py-1 text-xs text-(--text-secondary) hover:bg-(--text-primary)/10 transition whitespace-nowrap"
-              >
-                <Download className="size-3.5" />
-                下载成片
-              </a>
-            )}
-          </div>
-
-          {/* Cinema Monitor Viewport (16:9 / 9:16 Adaptive) */}
-          <div className="relative flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-white/[0.08] bg-black overflow-hidden shadow-2xl">
-            {activeExport ? (
-              <video
-                ref={videoRef}
-                key={activeExport.rel_path}
-                src={mediaUrl(activeExport.rel_path)}
-                controls
-                width={isVertical ? 720 : 1280}
-                height={isVertical ? 1280 : 720}
-                onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
-                onTimeUpdate={(e) => setCurTime((e.target as HTMLVideoElement).currentTime)}
-                onLoadedMetadata={(e) => {
-                  const vid = e.target as HTMLVideoElement;
-                  if (Number.isFinite(vid.duration) && vid.duration > 0) setDuration(vid.duration);
-                  if (vid.videoHeight > vid.videoWidth) setMetaVertical(true);
-                }}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {/* Player */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-3 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div role="tablist" aria-label="播放内容" className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] p-0.5">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isDraft}
+                onClick={() => switchSource('draft')}
                 className={cn(
-                  'object-contain',
-                  isVertical ? 'aspect-[9/16] max-h-full w-auto' : 'max-h-full max-w-full aspect-video'
+                  'rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer',
+                  isDraft ? 'bg-[var(--surface-2)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 )}
-              />
-            ) : (
-              <div className="text-sm text-(--text-muted)">当前期次尚未导出成片，请在画布中执行阶段 2 预览渲染</div>
+              >
+                剪辑草稿
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isDraft}
+                disabled={!exports.length}
+                onClick={() => switchSource(exports[exports.length - 1].filename)}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-medium transition enabled:cursor-pointer disabled:opacity-40',
+                  !isDraft ? 'bg-[var(--surface-2)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
+                )}
+              >
+                已导出成片
+              </button>
+            </div>
+            {!isDraft && activeExport && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="选择成片版本"
+                  value={activeExport.filename}
+                  onChange={(e) => switchSource(e.target.value)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 py-1 text-xs text-[var(--text-primary)] cursor-pointer"
+                >
+                  {[...exports].reverse().map((ex) => (
+                    <option key={ex.filename} value={ex.filename}>
+                      {ex.filename.replace(/\.mp4$/, '')}
+                    </option>
+                  ))}
+                </select>
+                <a
+                  href={mediaUrl(activeExport.rel_path)}
+                  download={activeExport.filename}
+                  aria-label="下载这个成片"
+                  title="下载这个成片"
+                  className="inline-flex size-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)]"
+                >
+                  <Download className="size-3.5" />
+                </a>
+              </div>
             )}
           </div>
 
-          {/* Transport Bar */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => stepFrame(-1)}
-                aria-label="后退一帧"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] text-(--text-secondary) hover:bg-(--text-primary)/10 cursor-pointer"
-              >
-                <SkipBack className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={togglePlay}
-                aria-label={playing ? '暂停' : '播放'}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
-              >
-                {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 fill-current" />}
-                {playing ? '暂停' : '播放'}
-              </button>
-              <button
-                type="button"
-                onClick={() => stepFrame(1)}
-                aria-label="前进一帧"
-                className="inline-flex size-8 items-center justify-center rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] text-(--text-secondary) hover:bg-(--text-primary)/10 cursor-pointer"
-              >
-                <SkipForward className="size-3.5" />
-              </button>
-              <span className="ms-2 tabular-nums text-xs text-(--text-secondary)">
-                {fmtTime(curTime)} <span className="text-(--text-muted)">/</span> {fmtTime(totalTimeline)}
-              </span>
-              {currentShot && (
-                <HoverInfo
-                  side="top"
-                  className="ms-2"
-                  title={`${currentShot.shot_id} · ${currentShot.act}`}
-                  rows={[
-                    ['源素材', currentShot.filename],
-                    ['入出点', `${currentShot.start_sec}s – ${currentShot.end_sec}s · 1.0x`],
-                    ['转场', `${currentShot.transition_in || 'beat_cut'}（拍点误差 ${currentShot.nearest_beat_err_ms ?? 0}ms）`],
-                    ['音轨', currentShot.audio_group || 'wind'],
-                    ['备注', currentShot.notes || '无'],
-                  ]}
-                >
-                  <span className="cursor-default rounded-lg border border-(--text-primary)/10 bg-(--text-primary)/[0.04] px-2 py-0.5 text-xs text-(--text-secondary)">
-                    {currentShot.shot_id} · {currentShot.act}
-                  </span>
-                </HoverInfo>
-              )}
-            </div>
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black">
+            {isDraft
+              ? episode && (
+                  <DraftPlayer
+                    ref={draftRef}
+                    episodeName={episode.name}
+                    shots={shots}
+                    total={draftTotal}
+                    bgmUrl={bgmUrl}
+                    bgmStartSec={bgmStart}
+                    onTime={setTime}
+                    onPlayingChange={setPlaying}
+                    onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
+                  />
+                )
+              : activeExport && (
+                  <video
+                    ref={videoRef}
+                    key={activeExport.rel_path}
+                    src={mediaUrl(activeExport.rel_path)}
+                    playsInline
+                    onPlay={() => setPlaying(true)}
+                    onPause={() => setPlaying(false)}
+                    onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+                    onLoadedMetadata={(e) => setExportDur(e.currentTarget.duration || 0)}
+                    className="absolute inset-0 size-full object-contain"
+                  />
+                )}
+          </div>
+
+          <div className="flex items-center justify-center gap-4">
+            <span className="w-28 text-end tabular-nums text-xs text-[var(--text-secondary)]">
+              {fmtClock(time)} <span className="text-[var(--text-muted)]">/ {fmtClock(total)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={playing ? '暂停' : '播放'}
+              title="空格键播放 / 暂停"
+              className="inline-flex size-10 items-center justify-center rounded-full bg-(--accent-orange) text-white hover:brightness-110 cursor-pointer"
+            >
+              {playing ? <Pause className="size-4" /> : <Play className="size-4 translate-x-px fill-current" />}
+            </button>
+            <span className="w-28 truncate text-xs text-[var(--text-secondary)]">
+              {currentShot ? `${currentShot.shot_id} · ${actName(currentShot.act)}` : ''}
+            </span>
           </div>
         </div>
 
-        {/* Right: version summary (details on hover / folded) + the one edit-suggestion entry */}
-        <aside className="flex min-h-0 min-w-0 flex-col gap-3 border-s border-[var(--border-subtle)] bg-[var(--surface-0)] p-3 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2">
-            <span className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
-              {activeExport?.filename || '尚无成片'}
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <HoverInfo
-                align="end"
-                title="技术质检"
-                rows={[
-                  ['画幅 / 帧率', qa?.video?.width ? `${qa.video.width}×${qa.video.height} · ${qa.video.fps || 24}fps` : '—'],
-                  ['综合响度', qa?.loudness?.integrated_lufs != null ? `${Number(qa.loudness.integrated_lufs).toFixed(2)} LUFS` : '—'],
-                  ['真峰值', qa?.loudness?.true_peak_dbfs != null ? `${Number(qa.loudness.true_peak_dbfs).toFixed(2)} dBFS` : '—'],
-                  ['音画偏差', qa?.av_diff_sec != null ? `${Number(qa.av_diff_sec).toFixed(4)} s` : '—'],
-                  ['文件大小', activeExport ? `${activeExport.size_mb} MB` : '—'],
-                ]}
-              >
-                <StatusPill
-                  className="cursor-default"
-                  status={qa?.passed ? 'completed' : 'idle'}
-                  label={qa?.passed ? '质检通过' : '未质检'}
-                />
-              </HoverInfo>
-              {activeExport && (
-                <button
-                  type="button"
-                  onClick={() => onRunQa(activeExport.filename)}
-                  aria-label="重跑质检"
-                  title="重跑质检"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <RotateCcw className="size-3" />
-                </button>
-              )}
-            </span>
-          </div>
-
-          {qaFrames.length > 0 && (
-            <details className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]">
-              <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&::-webkit-details-marker]:hidden">
-                <ChevronRight className="size-3.5 transition group-open:rotate-90" />
-                抽帧核查
-                <span className="tabular-nums text-[var(--text-muted)]">{qaFrames.length} 张</span>
-              </summary>
-              <div className="grid grid-cols-3 gap-1.5 px-3 pb-3">
-                {qaFrames.map((f, idx) => (
-                  <button
-                    key={f.rel_path}
-                    type="button"
-                    title={f.name}
-                    onClick={() =>
-                      onOpenLightbox(
-                        qaFrames.map((x) => ({ url: mediaUrl(x.rel_path), title: x.name || x.rel_path })),
-                        idx
-                      )
-                    }
-                    className="relative aspect-video overflow-hidden rounded-md border border-[var(--border-subtle)] bg-black cursor-pointer"
-                  >
-                    <img
-                      src={mediaUrl(f.rel_path)}
-                      alt={f.name || `QA ${idx + 1}`}
-                      width={160}
-                      height={90}
-                      loading="lazy"
-                      className="size-full object-cover transition duration-300 hover:scale-105"
-                    />
-                  </button>
-                ))}
-              </div>
-            </details>
+        {/* Properties + the one suggestion entry */}
+        <aside className="flex min-h-0 min-w-0 flex-col gap-3 border-s border-[var(--border-subtle)] bg-[var(--surface-0)] p-3">
+          {selected ? (
+            <ShotCard episode={episode} shot={selected} onClose={() => setSelectedIdx(null)} />
+          ) : (
+            <DraftOverview episode={episode} shotCount={shots.length} total={draftTotal} />
           )}
-
-          <details className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]">
-            <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-3.5 transition group-open:rotate-90" />
-              发布套件
-              <span className="text-[var(--text-muted)]">{publishText ? '已生成' : '未生成'}</span>
-            </summary>
-            <div className="space-y-2 px-3 pb-3">
-              <button
-                type="button"
-                disabled={genPubBusy}
-                onClick={async () => {
-                  setGenPubBusy(true);
-                  try {
-                    await onGeneratePublishKit(activeExport?.filename || '');
-                  } finally {
-                    setGenPubBusy(false);
-                  }
-                }}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] disabled:opacity-50 cursor-pointer"
-              >
-                <Sparkles className="size-3.5" />
-                {genPubBusy ? '生成中…' : publishText ? '重新生成文案、封面与 FCPXML' : '生成文案、封面与 FCPXML'}
-              </button>
-              {publishText && (
-                <>
-                  <textarea
-                    readOnly
-                    rows={6}
-                    value={publishText}
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-xs leading-relaxed text-[var(--text-secondary)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(publishText);
-                      onToast('已复制发布文案（含 CC-BY 署名）', 'ok');
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
-                  >
-                    <ClipboardCopy className="size-3.5" />
-                    复制发布文案
-                  </button>
-                </>
-              )}
-              {episode?.fcpxml_files && episode.fcpxml_files.length > 0 && (
-                <a
-                  href={mediaUrl(episode.fcpxml_files[0].rel_path)}
-                  download
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] py-1.5 text-xs text-[var(--accent-cyan)] hover:bg-(--accent-cyan)/10"
-                >
-                  <Download className="size-3.5" />
-                  下载 DaVinci / FCP 工程
-                </a>
-              )}
-            </div>
-          </details>
-
           {episode && (
             <SuggestionBox
-              className="flex-1"
+              className="min-h-0 flex-1"
               episodeName={episode.name}
-              gateLabel="闸门 2"
+              gateLabel="预览审批"
               gate={episode.gates?.gate_2_preview}
               anchor={{
-                time_sec: curTime,
+                time_sec: time,
                 shot_id: currentShot?.shot_id,
-                version: activeExport?.filename,
+                version: isDraft ? '剪辑草稿' : activeExport?.filename,
               }}
-              onSeek={seekTo}
-              approveLabel="批准此版"
+              onSeek={seek}
+              approveLabel="通过"
               defaultApproveComment="预览验收通过"
-              onApprove={(comment) => onApproveGate2(activeExport?.filename || '', comment)}
-              onReject={(comment) => onRejectGate2(activeExport?.filename || '', comment)}
+              onApprove={(comment) => onApproveGate2(gateVersion, comment)}
+              onReject={(comment) => onRejectGate2(gateVersion, comment)}
             />
           )}
         </aside>
       </div>
 
-      {/* Bottom Dock: Multi-track NLE Timeline (V1 Shot Blocks + A1 WaveSurfer Audio) */}
-      <section aria-label="多轨分镜与音频波形时间线" className="h-[224px] shrink-0 bg-[var(--surface-0)] p-3.5 flex flex-col gap-2.5">
-        {/* Time Ruler */}
-        <div
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientX - rect.left) / rect.width;
-            seekTo(ratio * totalTimeline);
-          }}
-          className="relative h-5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-subtle)] cursor-pointer select-none overflow-hidden"
-        >
-          {[0, 0.2, 0.4, 0.6, 0.8, 1].map((p) => (
-            <span
-              key={p}
-              style={p === 1 ? { right: '6px' } : { left: `${p * 96 + 1}%` }}
-              className="absolute top-0.5 tabular-nums text-micro text-[var(--text-muted)]"
-            >
-              {fmtTime(p * totalTimeline)}
-            </span>
-          ))}
-          {suggestions
-            .filter((n) => n.time_sec !== undefined)
-            .map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                title={n.text}
-                aria-label={`跳到建议：${n.text}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  seekTo(n.time_sec!);
-                }}
-                style={{ left: `${Math.min(100, (n.time_sec! / totalTimeline) * 100)}%` }}
-                className="absolute top-1/2 z-10 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--surface-1)] bg-(--accent-orange-text) hover:scale-125 transition cursor-pointer"
-              />
-            ))}
+      {/* Timeline */}
+      <section aria-label="时间线" className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-0)] px-4 pt-2 pb-3">
+        <div className="ms-6">
           <div
-            style={{ left: `${Math.min(100, (curTime / totalTimeline) * 100)}%` }}
-            className="absolute top-0 bottom-0 w-0.5 bg-[var(--accent-orange)]"
-          />
-        </div>
-
-        {/* V1 Video Track */}
-        <div className="flex items-center gap-2.5">
-          <span className="w-12 shrink-0 text-micro font-mono font-medium text-[var(--text-muted)]">V1 镜头</span>
-          <div className="relative flex flex-1 h-12 rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-1 gap-1 overflow-hidden">
-            {computedShots.map((s) => {
-              const widthPct = (s._dur / totalTimeline) * 100;
-              const isPlayingShot = curTime >= s._in && curTime < s._out;
-              return (
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              seek(((e.clientX - r.left) / r.width) * total);
+            }}
+            className="relative h-6 cursor-pointer select-none"
+          >
+            {ticks.map((t) => (
+              <span key={t} style={{ left: pct(t) }} className="absolute bottom-0 h-2 border-s border-[var(--border-strong)]">
+                <span className="absolute bottom-2 -translate-x-1/2 tabular-nums text-micro text-[var(--text-muted)]">{fmtClock(t)}</span>
+              </span>
+            ))}
+            {suggestions
+              .filter((n) => n.time_sec !== undefined)
+              .map((n) => (
                 <button
-                  key={s.shot_id}
+                  key={n.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedShotIdx(s._idx);
-                    seekTo(s._in);
+                  title={n.text}
+                  aria-label={`跳到建议：${n.text}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    seek(n.time_sec!);
                   }}
-                  style={{ width: `${widthPct}%` }}
-                  title={`${s.shot_id} · ${s.act} · ${s._dur.toFixed(1)}s\n${s.filename}  ${s.start_sec}s–${s.end_sec}s\n转场 ${s.transition_in || 'beat_cut'}`}
-                  className={cn(
-                    'h-full rounded-lg border px-1.5 text-start overflow-hidden transition cursor-pointer flex flex-col justify-center min-w-[22px]',
-                    ACT_COLORS[s._actIdx % ACT_COLORS.length],
-                    isPlayingShot && 'ring-2 ring-(--text-primary)/80 brightness-125'
-                  )}
-                >
-                  <div className="tabular-nums text-micro font-medium truncate leading-tight">{s.shot_id}</div>
-                  <div className="tabular-nums text-micro opacity-75 truncate leading-tight">{s._dur.toFixed(1)}s</div>
-                </button>
-              );
-            })}
-            <div
-              style={{ left: `${Math.min(100, (curTime / totalTimeline) * 100)}%` }}
-              className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_#fff]"
-            />
+                  style={{ left: pct(n.time_sec!) }}
+                  className="absolute top-0.5 z-10 size-2.5 -translate-x-1/2 rounded-full bg-(--accent-orange-text) transition hover:scale-125 cursor-pointer"
+                />
+              ))}
           </div>
         </div>
 
-        {/* A1 WaveSurfer BGM Audio Track */}
-        <div className="flex items-center gap-2.5">
-          <span className="w-12 shrink-0 text-micro font-mono font-medium text-[var(--text-muted)]">A1 BGM</span>
-          <div className="flex-1 min-w-0">
-            {bgmRelPath ? (
-              <WaveSurferTrack
-                audioUrl={mediaUrl(bgmRelPath)}
-                height={42}
-                compact
-                syncTimeSec={curTime}
-                durationOverride={totalTimeline}
-                strongBeatSec={episode?.beats_summary?.strong_beat_interval_sec || 0.8}
-                dropPoints={
-                  Array.isArray(episode?.beats_summary?.drop_points)
-                    ? episode!.beats_summary!.drop_points.map((d: any) => Number(d?.time_sec ?? d))
-                    : [13.6]
-                }
-                onSeek={(sec) => seekTo(sec)}
-              />
-            ) : (
-              <div className="flex h-12 items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
-                未绑定 BGM，请在画布中点击「音乐与节拍对齐」节点选择合规配乐
-              </div>
-            )}
+        <div className="relative mt-1 space-y-1.5">
+          {/* Playhead across both tracks */}
+          <div className="pointer-events-none absolute inset-y-0 start-6 end-0 z-20">
+            <div style={{ left: pct(time) }} className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white">
+              <span className="absolute -top-1 left-1/2 size-2.5 -translate-x-1/2 rounded-full bg-white" />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Film className="size-4 shrink-0 text-[var(--text-muted)]" aria-label="画面" />
+            <div
+              ref={trackRef}
+              className={cn('relative flex flex-1 gap-0.5 overflow-hidden rounded-lg', !isDraft && 'opacity-50')}
+              style={{ height: TRACK_H }}
+              title={isDraft ? undefined : '成片含片头片尾，镜头位置以剪辑草稿为准'}
+            >
+              {shots.map((s) => {
+                const isSel = selectedIdx === s.idx;
+                // Film strip: as many frames as fit, spread across the shot's source range.
+                const clipPx = trackW ? (s.dur / (draftTotal || 1)) * trackW : THUMB_W;
+                const n = Math.max(1, Math.ceil(clipPx / THUMB_W));
+                const frames = Array.from({ length: n }, (_, k) =>
+                  thumbStyle(episode, s.filename, s.start_sec + (k * (s.end_sec - s.start_sec)) / n, TRACK_H)
+                );
+                return (
+                  <button
+                    key={s.shot_id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedIdx(s.idx);
+                      if (isDraft) seek(s.idx > 0 ? Math.max(s.tIn, shots[s.idx - 1].tOut) : s.tIn);
+                    }}
+                    style={{ width: `${(s.dur / (draftTotal || 1)) * 100}%` }}
+                    title={`${s.shot_id} · ${actName(s.act)}`}
+                    className={cn(
+                      'relative h-full min-w-[14px] overflow-hidden rounded-md bg-[var(--surface-2)] transition cursor-pointer',
+                      isSel ? 'ring-2 ring-(--accent-orange) ring-inset' : 'hover:brightness-125'
+                    )}
+                  >
+                    {frames.map(
+                      (fs, k) =>
+                        fs && <span key={k} aria-hidden="true" className="absolute inset-y-0" style={{ ...fs, left: k * THUMB_W }} />
+                    )}
+                    <span className={cn('absolute inset-x-0 top-0 h-0.5 opacity-80', ACT_TINTS[s.actIdx % ACT_TINTS.length])} />
+                    <span className="absolute bottom-0.5 start-1 rounded bg-black/55 px-1 text-micro leading-tight text-white/90">{s.shot_id}</span>
+                    {s.is_climax && <Star className="absolute top-1 end-1 size-3 fill-(--accent-amber) text-(--accent-amber)" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Music2 className="size-4 shrink-0 text-[var(--text-muted)]" aria-label="配乐" />
+            <div className="min-w-0 flex-1">
+              {bgmUrl ? (
+                <MusicWave
+                  url={bgmUrl}
+                  startSec={bgmStart}
+                  durSec={total}
+                  progress={total ? time / total : 0}
+                  onSeekFraction={(f) => seek(f * total)}
+                />
+              ) : (
+                <div className="flex h-9 items-center rounded-lg border border-dashed border-[var(--border-subtle)] px-3 text-xs text-[var(--text-muted)]">
+                  还没有配乐
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>
     </div>
+  );
+}
+
+function DraftOverview({ episode, shotCount, total }: { episode: EpisodeDetail | null; shotCount: number; total: number }) {
+  const bgm = episode?.shotlist?.bgm;
+  const rows: Array<[string, string]> = [
+    ['配乐', bgm?.track ? `${bgm.track}${bgm.artist ? ` · ${bgm.artist}` : ''}` : '未选'],
+    ['风格', episode?.video_mode_meta?.short_name || episode?.video_mode_meta?.name || '—'],
+    ['数据仪表', episode?.use_hud ? '开启' : '关闭'],
+  ];
+  return (
+    <section aria-label="草稿概览" className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-4">
+      <h2 className="text-sm font-medium text-[var(--text-primary)]">剪辑草稿</h2>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <div>
+          <div className="tabular-nums text-xl font-medium text-[var(--text-primary)]">{fmtClock(total)}</div>
+          <div className="text-micro text-[var(--text-muted)]">时长</div>
+        </div>
+        <div>
+          <div className="tabular-nums text-xl font-medium text-[var(--text-primary)]">{shotCount}</div>
+          <div className="text-micro text-[var(--text-muted)]">镜头</div>
+        </div>
+      </div>
+      <dl className="mt-3 space-y-1.5 border-t border-[var(--border-subtle)] pt-3 text-xs">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-3">
+            <dt className="text-[var(--text-muted)]">{k}</dt>
+            <dd className="truncate text-[var(--text-primary)]">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function ShotCard({ episode, shot, onClose }: { episode: EpisodeDetail | null; shot: DraftShot; onClose: () => void }) {
+  const thumb = thumbStyle(episode, shot.filename, shot.start_sec, 120);
+  const note = plainNotes(shot.notes);
+  return (
+    <section aria-label={`镜头 ${shot.shot_id}`} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-4">
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-sm font-medium text-[var(--text-primary)]">
+          {shot.shot_id} · {actName(shot.act)}
+          {shot.is_climax && <Star className="ms-1.5 inline size-3.5 -translate-y-px fill-(--accent-amber) text-(--accent-amber)" />}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="返回草稿概览"
+          className="rounded-md p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+      {thumb && (
+        <div className="mt-3 flex h-[120px] justify-center overflow-hidden rounded-lg bg-black">
+          <span aria-hidden="true" style={thumb} />
+        </div>
+      )}
+      {note && <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">{note}</p>}
+      <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] pt-3">
+        <div className="flex flex-col-reverse">
+          <dt className="text-micro text-[var(--text-muted)]">时长</dt>
+          <dd className="tabular-nums text-base font-medium text-[var(--text-primary)]">{shot.dur.toFixed(1)} 秒</dd>
+        </div>
+        <div className="flex flex-col-reverse">
+          <dt className="text-micro text-[var(--text-muted)]">进入方式</dt>
+          <dd className="text-base font-medium text-[var(--text-primary)]">{transitionLabel(shot.transition_in)}</dd>
+        </div>
+      </dl>
+    </section>
   );
 }

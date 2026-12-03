@@ -1,0 +1,319 @@
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Loader2, VideoOff } from 'lucide-react';
+import { api, mediaUrl } from '../api';
+import { shotAt, transitionSec, type DraftShot } from '../draft';
+
+export interface DraftPlayerHandle {
+  play: () => void;
+  pause: () => void;
+  toggle: () => void;
+  seek: (t: number) => void;
+}
+
+type SlotState = { shotIdx: number; src: string };
+
+const DRIFT_TOLERANCE = 0.25;
+const SOURCE_VOLUME = 0.15; // ride sound sits under the music, as in the mix
+
+/**
+ * Plays the AI's draft cut straight from the source clips: the shotlist's
+ * in/out points in order, with the music on one shared clock. Nothing is
+ * rendered; grading, HUD and intro/outro cards only exist in an export.
+ */
+export const DraftPlayer = forwardRef<
+  DraftPlayerHandle,
+  {
+    episodeName: string;
+    shots: DraftShot[];
+    total: number;
+    bgmUrl?: string;
+    bgmStartSec?: number;
+    onTime: (t: number) => void;
+    onPlayingChange: (playing: boolean) => void;
+    /** Offered when the draft can't play, to watch the latest export instead. */
+    onShowExport?: () => void;
+  }
+>(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onPlayingChange, onShowExport }, ref) {
+  const videoRefs = [useRef<HTMLVideoElement | null>(null), useRef<HTMLVideoElement | null>(null)];
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [slots, setSlots] = useState<[SlotState | null, SlotState | null]>([null, null]);
+  const [active, setActive] = useState(0);
+  const [fadeSec, setFadeSec] = useState(0);
+  const [status, setStatus] = useState<'ok' | 'buffering' | 'proxy' | 'missing'>('ok');
+
+  const tRef = useRef(0);
+  const playingRef = useRef(false);
+  const clockRef = useRef({ perf: 0, t: 0 });
+  const activeRef = useRef(0);
+  const slotsRef = useRef<[SlotState | null, SlotState | null]>([null, null]);
+  const srcCache = useRef<Record<string, string>>({});
+  const proxyTried = useRef<Set<string>>(new Set());
+  const lastReport = useRef(0);
+
+  const srcFor = useCallback(
+    (file: string) => srcCache.current[file] || api.rawClipUrl(episodeName, file),
+    [episodeName]
+  );
+
+  const setSlot = (slot: number, value: SlotState | null) => {
+    const next: [SlotState | null, SlotState | null] = [...slotsRef.current] as any;
+    next[slot] = value;
+    slotsRef.current = next;
+    setSlots(next);
+  };
+
+  /** Put a shot into a slot, positioned `offset` seconds into the shot. */
+  const loadInto = useCallback(
+    (slot: number, shot: DraftShot, offset: number) => {
+      const v = videoRefs[slot].current;
+      const src = srcFor(shot.filename);
+      const target = shot.start_sec + Math.max(0, offset);
+      if (slotsRef.current[slot]?.src !== src) {
+        setSlot(slot, { shotIdx: shot.idx, src });
+        if (v) {
+          v.src = src;
+          v.dataset.seekTo = String(target);
+        }
+      } else {
+        setSlot(slot, { shotIdx: shot.idx, src });
+        if (v && Math.abs(v.currentTime - target) > 0.04) v.currentTime = target;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [srcFor]
+  );
+
+  const activate = (slot: number, shot: DraftShot) => {
+    activeRef.current = slot;
+    setActive(slot);
+    setFadeSec(transitionSec(shot.transition_in));
+    const other = videoRefs[1 - slot].current;
+    other?.pause();
+  };
+
+  const preloadNext = (fromShot: DraftShot) => {
+    const next = shots[fromShot.idx + 1];
+    if (next) loadInto(1 - activeRef.current, next, 0);
+  };
+
+  const showAt = useCallback(
+    (t: number) => {
+      const shot = shotAt(shots, t);
+      if (!shot) return;
+      const slot = activeRef.current;
+      loadInto(slot, shot, t - shot.tIn);
+      activate(slot, shot);
+      preloadNext(shot);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shots, loadInto]
+  );
+
+  const report = (t: number, force = false) => {
+    const now = performance.now();
+    if (force || now - lastReport.current > 90) {
+      lastReport.current = now;
+      onTime(t);
+    }
+  };
+
+  const pause = useCallback(() => {
+    playingRef.current = false;
+    videoRefs.forEach((r) => r.current?.pause());
+    audioRef.current?.pause();
+    onPlayingChange(false);
+    report(tRef.current, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onPlayingChange]);
+
+  const play = useCallback(() => {
+    if (!shots.length || status === 'missing') return;
+    if (tRef.current >= total - 0.05) {
+      tRef.current = 0;
+      showAt(0);
+    }
+    playingRef.current = true;
+    clockRef.current = { perf: performance.now(), t: tRef.current };
+    void videoRefs[activeRef.current].current?.play().catch(() => {});
+    const a = audioRef.current;
+    if (a) {
+      a.currentTime = bgmStartSec + tRef.current;
+      void a.play().catch(() => {});
+    }
+    onPlayingChange(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shots.length, status, total, bgmStartSec, showAt, onPlayingChange]);
+
+  const seek = useCallback(
+    (t: number) => {
+      const clamped = Math.max(0, Math.min(total, t));
+      tRef.current = clamped;
+      clockRef.current = { perf: performance.now(), t: clamped };
+      showAt(clamped);
+      if (audioRef.current) audioRef.current.currentTime = bgmStartSec + clamped;
+      if (playingRef.current) void videoRefs[activeRef.current].current?.play().catch(() => {});
+      report(clamped, true);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [total, bgmStartSec, showAt]
+  );
+
+  useImperativeHandle(ref, () => ({
+    play,
+    pause,
+    toggle: () => (playingRef.current ? pause() : play()),
+    seek,
+  }));
+
+  // New draft (shotlist changed): start over at the same position.
+  useEffect(() => {
+    setStatus('ok');
+    proxyTried.current = new Set();
+    srcCache.current = {};
+    slotsRef.current = [null, null];
+    setSlots([null, null]);
+    if (shots.length) showAt(Math.min(tRef.current, total));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shots, episodeName]);
+
+  // One clock drives everything; video and music are nudged back when they drift.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (!playingRef.current) return;
+      const v = videoRefs[activeRef.current].current;
+      const now = performance.now();
+      if (v && v.readyState < 3) {
+        // Hold the clock while the clip buffers so picture and music stay together.
+        clockRef.current = { perf: now, t: tRef.current };
+        audioRef.current?.pause();
+        if (status === 'ok') setStatus('buffering');
+        return;
+      }
+      if (status === 'buffering') {
+        setStatus('ok');
+        void audioRef.current?.play().catch(() => {});
+      }
+      // The music is the master clock while it plays, so cuts land on its beats;
+      // otherwise (no music, or past its end) a wall clock carries on from the same point.
+      const a = audioRef.current;
+      const t =
+        a && !a.paused && !a.ended && a.readyState >= 3
+          ? a.currentTime - bgmStartSec
+          : clockRef.current.t + (now - clockRef.current.perf) / 1000;
+      clockRef.current = { perf: now, t };
+      if (t >= total) {
+        tRef.current = total;
+        pause();
+        return;
+      }
+      tRef.current = t;
+      const shot = shotAt(shots, t);
+      if (!shot) return;
+      const slot = activeRef.current;
+      if (slotsRef.current[slot]?.shotIdx !== shot.idx) {
+        const other = 1 - slot;
+        if (slotsRef.current[other]?.shotIdx !== shot.idx) loadInto(other, shot, t - shot.tIn);
+        activate(other, shot);
+        const nv = videoRefs[other].current;
+        if (nv) void nv.play().catch(() => {});
+        preloadNext(shot);
+      } else if (v) {
+        const expected = shot.start_sec + (t - shot.tIn);
+        if (Math.abs(v.currentTime - expected) > DRIFT_TOLERANCE) v.currentTime = expected;
+        if (v.paused) void v.play().catch(() => {});
+      }
+      report(t);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shots, total, bgmStartSec, status, loadInto, pause]);
+
+  const onVideoError = async (slot: number) => {
+    const s = slotsRef.current[slot];
+    const shot = s ? shots[s.shotIdx] : undefined;
+    if (!shot) return;
+    const file = shot.filename;
+    if (proxyTried.current.has(file)) {
+      setStatus('missing');
+      pause();
+      return;
+    }
+    proxyTried.current.add(file);
+    // The browser can't decode this clip (e.g. some HEVC): make an H.264 preview proxy once.
+    setStatus('proxy');
+    try {
+      const r = await api.makeRawClipProxy(episodeName, file);
+      srcCache.current[file] = mediaUrl(r.rel_path);
+      setStatus('ok');
+      slotsRef.current[slot] = null;
+      loadInto(slot, shot, tRef.current - shot.tIn);
+    } catch {
+      setStatus('missing');
+      pause();
+    }
+  };
+
+  return (
+    <div className="relative size-full overflow-hidden bg-black">
+      {[0, 1].map((slot) => (
+        <video
+          key={slot}
+          ref={videoRefs[slot]}
+          muted={false}
+          playsInline
+          preload="auto"
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            // A codec the browser can't decode often still "plays" its audio with no picture
+            // and no error event; treat a zero-size video as undecodable.
+            if (v.videoWidth === 0) {
+              if (slotsRef.current[slot]) void onVideoError(slot);
+              return;
+            }
+            v.volume = SOURCE_VOLUME;
+            const to = Number(v.dataset.seekTo);
+            if (Number.isFinite(to)) {
+              v.currentTime = to;
+              delete v.dataset.seekTo;
+            }
+          }}
+          onError={() => slots[slot] && onVideoError(slot)}
+          style={{ transitionDuration: `${slot === active ? fadeSec : 0}s` }}
+          className={`absolute inset-0 size-full object-contain transition-opacity ${slot === active ? 'opacity-100' : 'opacity-0'}`}
+        />
+      ))}
+      {bgmUrl && <audio ref={audioRef} src={bgmUrl} preload="auto" />}
+
+      {(status === 'buffering' || status === 'proxy') && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="inline-flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white/90">
+            <Loader2 className="size-3.5 animate-spin" />
+            {status === 'proxy' ? '首次播放这段素材，正在生成预览文件…' : '加载中…'}
+          </span>
+        </div>
+      )}
+      {status === 'missing' && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
+          <VideoOff className="size-6 text-white/50" />
+          <p className="text-sm text-white/85">找不到这一期的原片，草稿没法直接播放</p>
+          <p className="text-xs text-white/50">原片目录可能被移动或删除了，把原片放回原位置后刷新即可。</p>
+          {onShowExport && (
+            <button
+              type="button"
+              onClick={onShowExport}
+              className="mt-2 rounded-full border border-white/20 px-3 py-1 text-xs text-white/85 hover:bg-white/10 cursor-pointer"
+            >
+              看已导出的成片
+            </button>
+          )}
+        </div>
+      )}
+      {!shots.length && (
+        <div className="absolute inset-0 flex items-center justify-center text-sm text-white/60">还没有剪辑草稿</div>
+      )}
+    </div>
+  );
+});
