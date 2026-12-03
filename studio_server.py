@@ -31,6 +31,7 @@ from pipeline import (
     renderer,
     route_intro,
     telemetry,
+    velotrace_bridge,
     velotrace_film,
     velotrace_link,
     voiceover,
@@ -291,8 +292,102 @@ def _validate_custom_hud_mov(path_val: Any) -> Optional[str]:
     return cleaned
 
 
+_BRIDGE_PREFIX = "/api/bridge/"
+_BRIDGE_UPLOAD_CTYPES = ("application/octet-stream", "video/")
+
+
 class StudioRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    #: 当前请求通过桥接来源校验时的 Origin（keep-alive 下同一实例会处理多个请求，每次解析请求时重置）
+    _bridge_origin: Optional[str] = None
+
+    def parse_request(self) -> bool:
+        self._bridge_origin = None
+        return super().parse_request()
+
+    def end_headers(self) -> None:
+        # 桥接接口统一在这里补跨域头，_send_json / _serve_file 无需感知
+        if self._bridge_origin:
+            self.send_header("Access-Control-Allow-Origin", self._bridge_origin)
+            self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def _check_bridge_origin(self, path: str) -> bool:
+        """桥接路径：Host 必须为本机；带 Origin 时必须通过桥接来源校验（本机或 VELOTRACE_URL 的源）。"""
+        if not path.startswith(_BRIDGE_PREFIX):
+            return False
+        if not self._is_allowed_origin(check_origin=False):
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        if not velotrace_bridge.is_allowed_bridge_origin(origin, _LOCAL_HOSTS):
+            return False
+        self._bridge_origin = origin
+        return True
+
+    def do_OPTIONS(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not path.startswith(_BRIDGE_PREFIX):
+            self._send_json({"error": f"Unknown OPTIONS endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+            return
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin or not self._check_bridge_origin(path):
+            self._bridge_origin = None
+            self._send_json({"error": "Forbidden origin or host"}, HTTPStatus.FORBIDDEN)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+        self.send_header("Access-Control-Max-Age", "600")
+        if (self.headers.get("Access-Control-Request-Private-Network") or "").strip().lower() == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _handle_bridge_get(self, path: str, query: str) -> None:
+        if path == "/api/bridge/status":
+            self._send_json(velotrace_bridge.status())
+            return
+        if path == "/api/bridge/episodes":
+            self._send_json(velotrace_bridge.list_episodes())
+            return
+        if path == "/api/bridge/highlights":
+            qs = urllib.parse.parse_qs(query)
+            self._send_json(velotrace_bridge.list_highlight_exports(qs.get("activity_id", [""])[0] or None))
+            return
+        m_file = re.match(r"^/api/bridge/highlights/([^/]+)/([^/]+)/([^/]+)$", path)
+        if m_file:
+            ep, name, filename = (urllib.parse.unquote(g) for g in m_file.groups())
+            self._serve_file(velotrace_bridge.resolve_highlight_file(ep, name, filename))
+            return
+        self._send_json({"error": f"Unknown bridge endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+
+    def _handle_bridge_post(self, path: str, query: str) -> None:
+        m_film = re.match(r"^/api/bridge/episodes/([^/]+)/velotrace-film$", path)
+        if not m_film:
+            self._send_json({"error": f"Unknown bridge endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+            return
+        try:
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype and not ctype.startswith(_BRIDGE_UPLOAD_CTYPES):
+                raise ValueError("请以原始视频流上传（Content-Type: application/octet-stream 或 video/*）")
+            film_ep = urllib.parse.unquote(m_film.group(1))
+            qs = urllib.parse.parse_qs(query)
+            # 原始视频流上传（不经 JSON），边读边写盘
+            film = velotrace_film.import_film(
+                film_ep,
+                qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "",
+                self.rfile,
+                int(self.headers.get("Content-Length", "0") or "0"),
+            )
+        except Exception:
+            # 请求体可能没读完，回错误后关闭连接，避免残留字节被当成下一个请求
+            self.close_connection = True
+            raise
+        ORCHESTRATOR.bus.publish("episode_updated", {"episode": film_ep, "action": "velotrace_film"})
+        self._send_json({"ok": True, "episode": film_ep, "film": film})
 
     def log_message(self, format: str, *args: Any) -> None:
         # 保持控制台简洁，仅记录关键错误或 API 请求
@@ -435,6 +530,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         try:
+            if path.startswith(_BRIDGE_PREFIX):
+                # 来源不在白名单时不加跨域头（浏览器读不到响应），与其它 GET 一致不额外拦截
+                self._check_bridge_origin(path)
+                self._handle_bridge_get(path, parsed.query)
+                return
+
             if path == "/" or path == "/index.html":
                 self._serve_file(WEB_DIR / "index.html", allow_range=False)
                 return
@@ -606,14 +707,20 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def do_POST(self) -> None:
-        if not self._is_allowed_origin(check_origin=True):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        is_bridge = path.startswith(_BRIDGE_PREFIX)
+        # 桥接写接口另按桥接来源白名单校验（允许 VELOTRACE_URL 的源），其余写接口仍只认本机来源
+        allowed = self._check_bridge_origin(path) if is_bridge else self._is_allowed_origin(check_origin=True)
+        if not allowed:
             self._send_json({"error": "Forbidden origin or host"}, HTTPStatus.FORBIDDEN)
             return
 
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
-
         try:
+            if is_bridge:
+                self._handle_bridge_post(path, parsed.query)
+                return
+
             if path == "/api/bgm/upload":
                 qs = urllib.parse.parse_qs(parsed.query)
                 ctype = (self.headers.get("Content-Type") or "").lower()
