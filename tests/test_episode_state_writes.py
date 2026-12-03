@@ -1,11 +1,14 @@
-"""期次状态并发写入回归测试（仅依赖标准库 unittest）。"""
+"""期次状态并发写入与遥测兜底回归测试（仅依赖标准库 unittest）。"""
 
 from __future__ import annotations
 
+import http.client
+import json
 import sys
 import tempfile
 import threading
 import unittest
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -14,6 +17,7 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
+import studio_server  # noqa: E402
 from pipeline import config, episode_store  # noqa: E402
 
 EP = "2026-12-02_状态测试"
@@ -79,6 +83,44 @@ class UpdateEpisodeStateTest(_EpisodeTestCase):
         with self.assertRaises(RuntimeError):
             episode_store.update_episode_state(EP, boom)
         self.assertNotEqual(episode_store.get_episode_state(EP).get("latest_final"), "half-done.mp4")
+
+
+class TelemetryAnalyzeFallbackTest(_EpisodeTestCase):
+    def _post(self, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), studio_server.StudioRequestHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            raw = json.dumps(body).encode("utf-8")
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5.0)
+            conn.request(
+                "POST",
+                path,
+                body=raw,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(raw)), "Connection": "close"},
+            )
+            resp = conn.getresponse()
+            status, data = resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+            conn.close()
+            return status, data
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_analyze_without_telemetry_is_rejected_not_sample(self) -> None:
+        path = "/api/episodes/" + studio_server.urllib.parse.quote(EP) + "/telemetry/analyze"
+        status, data = self._post(path, {})
+        self.assertEqual(status, 400)
+        self.assertIn("还没有遥测文件", data.get("error", ""))
+        self.assertIsNone(episode_store.get_episode_state(EP).get("telemetry_file"))
+
+    def test_explicit_sample_path_still_works(self) -> None:
+        sample = str(config.PRESETS_DIR / "sample_telemetry.gpx")
+        path = "/api/episodes/" + studio_server.urllib.parse.quote(EP) + "/telemetry/analyze"
+        status, data = self._post(path, {"telemetry_file": sample})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(episode_store.get_episode_state(EP).get("telemetry_file"), sample)
 
 
 if __name__ == "__main__":

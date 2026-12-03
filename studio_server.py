@@ -807,8 +807,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     tele_file = _validate_telemetry_file(body.get("telemetry_file"))
                     if not tele_file:
                         detail = episode_store.get_episode_detail(ep_name)
-                        tele_file = _validate_telemetry_file(detail.get("telemetry_file")) or str(
-                            config.PRESETS_DIR / "sample_telemetry.gpx"
+                        tele_file = _validate_telemetry_file(detail.get("telemetry_file"))
+                    if not tele_file:
+                        # 不再退回示例 GPX：那会把假数据记成本期遥测并叠进 HUD。联调时可显式填示例路径。
+                        raise ValueError(
+                            "本期还没有遥测文件：请填写 .fit / .gpx 路径或从骑迹导入"
+                            f"（联调可填 {config.PRESETS_DIR / 'sample_telemetry.gpx'}）"
                         )
                     summary = telemetry.analyze_episode_telemetry(ep_name, tele_file)
                     if isinstance(summary, dict):

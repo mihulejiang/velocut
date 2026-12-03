@@ -435,7 +435,7 @@ export function MediaTelemetryPanel({
             type="text"
             value={telePath}
             onChange={(e) => setTelePath(e.target.value)}
-            placeholder="留空自动使用内置示例 sample_telemetry.gpx"
+            placeholder="留空使用本期已关联的遥测文件"
             className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
           />
           <button
