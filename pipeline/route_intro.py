@@ -18,9 +18,12 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 from pipeline.config import (
+    system_font_candidates,
     FFMPEG_BIN,
     assert_not_raw_write,
     detect_environment,
+    h264_hw_args,
+    preferred_h264_hw_encoder,
     emit_progress,
     load_hud_config,
     load_json,
@@ -52,9 +55,9 @@ def _ease_in_out_cubic(x: float) -> float:
 def _load_font(size: int, cjk: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     cfg = load_hud_config().get("fonts", {})
     cands = (
-        [cfg.get("cjk"), "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc", cfg.get("fallback")]
+        [cfg.get("cjk"), "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc", cfg.get("fallback"), *system_font_candidates("cjk")]
         if cjk
-        else [cfg.get("primary"), cfg.get("mono"), cfg.get("fallback"), "/System/Library/Fonts/HelveticaNeue.ttc"]
+        else [cfg.get("primary"), cfg.get("mono"), cfg.get("fallback"), "/System/Library/Fonts/HelveticaNeue.ttc", *system_font_candidates("primary")]
     )
     for p in cands:
         if p and Path(p).is_file():
@@ -768,10 +771,10 @@ def render_route_intro_clip(
     dur_s = n_frames / float(fps)
 
     env = detect_environment()
-    use_vt = "h264_videotoolbox" in env.get("ffmpeg", {}).get("hw_encoders", [])
+    hw_enc = preferred_h264_hw_encoder(env.get("ffmpeg", {}).get("hw_encoders", []))
     enc = (
-        ["-c:v", "h264_videotoolbox", "-b:v", "18M", "-profile:v", "high"]
-        if use_vt
+        h264_hw_args(hw_enc, "18M")
+        if hw_enc
         else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
     )
 
@@ -941,10 +944,10 @@ def render_summary_outro_clip(
     n_frames = max(fps, int(round(duration_sec * fps)))
     dur_s = n_frames / float(fps)
     env = detect_environment()
-    use_vt = "h264_videotoolbox" in env.get("ffmpeg", {}).get("hw_encoders", [])
+    hw_enc = preferred_h264_hw_encoder(env.get("ffmpeg", {}).get("hw_encoders", []))
     enc = (
-        ["-c:v", "h264_videotoolbox", "-b:v", "18M", "-profile:v", "high"]
-        if use_vt
+        h264_hw_args(hw_enc, "18M")
+        if hw_enc
         else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
     )
 

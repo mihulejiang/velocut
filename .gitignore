@@ -49,3 +49,6 @@ episodes/*/01_analysis/multicam_sync.json
 
 # Rides imported from VeloTrace (personal GPS tracks)
 episodes/*/01_analysis/velotrace/
+
+# Desktop release build output
+/build/

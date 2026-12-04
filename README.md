@@ -66,7 +66,7 @@
 
 - **骑迹 → VeloCut**：骑迹活动页的"用这次骑行剪 vlog"打开 `http://127.0.0.1:8765/?velotrace_activity=<活动 ID>`，自动弹出新建期次并预填活动。
 - **VeloCut → 骑迹**：服务端读取 `GET /api/v1/activities/{id}/ride-package`，把数据包转成带心率、踏频、速度、功率扩展的 GPX，设为期次遥测文件，并记录活动 ID 和回链。
-- **配置**：本地使用无需配置，默认连 `http://localhost:8080`，用骑迹的本地免登录模式取令牌（缓存到过期前）。如果骑迹部署到别处或关闭了免登录，再在 `.env` 里设 `VELOTRACE_URL`、`VELOTRACE_API_KEY`（只勾选 `activities:read`），见 `.env.example`。凭据只在服务端使用，不下发浏览器。
+- **配置**：本地使用无需配置。桌面版先读两边共享的实例登记（见下文「桌面版」），找不到时默认连 `http://localhost:8080`，用骑迹的本地免登录模式取令牌（缓存到过期前）。如果骑迹部署到别处或关闭了免登录，再在 `.env` 里设 `VELOTRACE_URL`、`VELOTRACE_API_KEY`（只勾选 `activities:read`），见 `.env.example`。凭据只在服务端使用，不下发浏览器。
 - **落盘位置**：导入的数据保存在 `episodes/<期次>/01_analysis/velotrace/`，不写 `00_raw`；内容变化时按 `-v2` 递增另存。该目录含个人 GPS 轨迹，已加入 `.gitignore`。
 - **校时**：导入只提供遥测，HUD 叠加前仍须完成 ≥2 个视觉事件点校时。
 - **契约**：`velotrace.ride-package` 第 1 版，定义在骑迹仓库的 `docs/integrate/ride-package.md`。遇到不认识的格式或版本时直接拒绝。
@@ -75,6 +75,23 @@
   - **原声**（`film_keep_audio`，默认关）：默认去掉原声换静音（避免与配乐冲突）；勾选「保留实况原声」后用实况原声（规格化为 48k 立体声，按片段时长补齐），配乐在实况段按与镜头闪避相同的包络压低约 12 dB；实况本身没有音轨时仍是静音。
   - **竖屏**：竖屏高光派生同样按所选位置放入实况，缩放补边到 1080×1920——竖屏实况铺满，横屏实况上下补黑边；与相邻镜头硬切，经淡入淡出衔接。
 - **高光片段 → 骑迹路线影片**：渲染面板「导出高光片段」（需闸门 1 已批准）按分镜逐镜头导出调色短片到 `03_export/highlights-vN/`，不叠 HUD、不加淡入淡出，默认 1920×1080 H.264，附 `highlights.json` 清单。每段写入真实拍摄时间：原片 `creation_time` + 镜头入点 + 已核验的 `offset_sec`，入点挪到整秒（MP4 只记整秒）；文件名为骑行当地时间的 `VID_YYYYMMDD_HHMMSS_<镜头号>.mp4`（时区取骑迹活动，没有时按原片文件名推算）。在骑迹「骑行实况 → 相机片段」选这些文件即可按时间自动落到路线上；未完成 HUD 校时的期次按相机时钟导出，骑迹里可能要手动调偏移。
+
+## 桌面版（macOS / Windows）
+
+不想装 Python、FFmpeg 的用户可从 GitHub Releases 下载安装包，数据只存在本机：
+
+| 系统 | 文件 |
+| --- | --- |
+| macOS 14+，Apple 芯片 | `VeloCut-<版本>-macos-arm64.dmg` |
+| Windows 10/11 x64 | `VeloCut-<版本>-windows-x64-setup.exe`（按用户安装，无需管理员） |
+
+- **首次打开**：安装包未做代码签名。macOS 若拒绝打开，到「系统设置 → 隐私与安全性」点「仍要打开」，或执行一次 `xattr -dr com.apple.quarantine /Applications/VeloCut.app`；Windows SmartScreen 提示时点「更多信息 → 仍要运行」。
+- **运行方式**：启动后常驻菜单栏 / 托盘（打开工作台、打开数据目录、退出），工作台在默认浏览器中打开，默认端口 8765，被占用时顺延。
+- **数据目录**：macOS `~/Library/Application Support/VeloCut`，Windows `%LOCALAPPDATA%\VeloCut`；含 `episodes/`、`presets/`、`assets/bgm/`、`logs/`。可用环境变量 `VELOCUT_DATA_DIR` 或该目录下 `launcher.json` 的 `data_dir` 改到别处；卸载不删除数据。
+- **随包内容**：Python 3.13 与依赖（`requirements-desktop.txt`）、FFmpeg / FFprobe 9.1 静态构建（GPL）、16 首 CC0 / CC BY 配乐；第三方许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。NCS 曲目不可再分发，不在安装包内。
+- **硬件编码**：macOS 用 VideoToolbox；Windows 依次试 NVENC / QSV / AMF，都不可用时回退 libx264。
+- **与骑迹联动**：两个桌面版同时运行时，各自把地址写入共享登记目录（macOS `~/Library/Application Support/Velo/instances`，Windows `%LOCALAPPDATA%\Velo\instances`），对方经健康检查确认后直接连上，端口顺延也不用配置。显式设置的 `VELOTRACE_URL` 优先于登记。格式见骑迹仓库 `docs/integrate/velocut-bridge.md`。
+- **构建**：`python3 desktop/build.py --bgm-dir <配乐目录>`（需 `uv`、`npm`；Windows 另需 Inno Setup）。CI 见 `.github/workflows/desktop-release.yml`：手动运行产出 artifact，推送 `v*` 标签时生成草稿 Release；配乐从本仓库 `bgm-v1` Release 的 `velocut-bgm-redistributable.zip` 下载。
 
 ## 环境基线与快速开始
 

@@ -274,7 +274,7 @@ export function QaPublishPanel({
         open={trashConfirmOpen}
         onClose={() => setTrashConfirmOpen(false)}
         title="确认把旧版本移到废纸篓"
-        subtitle="文件移到 macOS 废纸篓，清空废纸篓前都能在访达里恢复；选定终版与闸门 2 审批版本不会被移动"
+        subtitle="文件移到系统废纸篓（Windows 为回收站），清空前都能恢复；选定终版与闸门 2 审批版本不会被移动"
       >
         <div className="space-y-4 w-[min(420px,80vw)]">
           <div className="rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3 font-mono text-xs space-y-1">

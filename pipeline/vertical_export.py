@@ -20,10 +20,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pipeline.beat_sync import _derive_bgm_sections, _score_climax_shot
 from pipeline.config import (
+    system_font_candidates,
     BGM_DIR,
     FFMPEG_BIN,
     assert_not_raw_write,
     detect_environment,
+    h264_hw_args,
+    preferred_h264_hw_encoder,
     emit_progress,
     load_audio_profiles,
     load_color_presets,
@@ -124,9 +127,9 @@ def _render_vertical_overlay_png(
 
     def _font(sz: int, cjk: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         cands = (
-            [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc", fonts_cfg.get("fallback")]
+            [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc", fonts_cfg.get("fallback"), *system_font_candidates("cjk")]
             if cjk
-            else [fonts_cfg.get("primary"), fonts_cfg.get("mono"), fonts_cfg.get("fallback")]
+            else [fonts_cfg.get("primary"), fonts_cfg.get("mono"), fonts_cfg.get("fallback"), *system_font_candidates("primary")]
         )
         for p in cands:
             if p and Path(p).is_file():
@@ -305,10 +308,11 @@ def render_vertical_highlight(
 
     env = detect_environment()
     hw_encoders = env.get("ffmpeg", {}).get("hw_encoders", [])
-    use_vt = "h264_videotoolbox" in hw_encoders
-    vcodec = "h264_videotoolbox" if use_vt else "libx264"
-    enc_seg = ["-c:v", vcodec, "-b:v", "18M", "-profile:v", "high"] if use_vt else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
-    enc_final = ["-c:v", vcodec, "-b:v", "14M", "-profile:v", "high"] if use_vt else ["-c:v", "libx264", "-preset", "medium", "-b:v", "14M"]
+    hw_enc = preferred_h264_hw_encoder(hw_encoders)
+    use_vt = hw_enc is not None
+    vcodec = hw_enc if use_vt else "libx264"
+    enc_seg = h264_hw_args(vcodec, "18M") if use_vt else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+    enc_final = h264_hw_args(vcodec, "14M") if use_vt else ["-c:v", "libx264", "-preset", "medium", "-b:v", "14M"]
 
     media_inv = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
     clip_lookup: dict[str, dict[str, Any]] = {}
