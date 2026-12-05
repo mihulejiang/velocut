@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pipeline.beat_sync import align_shotlist_to_beats, analyze_bgm_beats, list_bgm_catalog
 from pipeline.config import (
+    system_font_candidates,
     BGM_DIR,
     FFMPEG_BIN,
     FFPROBE_BIN,
@@ -392,6 +393,7 @@ def _load_ui_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         "/System/Library/Fonts/HelveticaNeue.ttc",
         hud_cfg.get("fonts", {}).get("mono"),
         "/System/Library/Fonts/SFNSMono.ttf",
+        *system_font_candidates("label"),
     ):
         if p and Path(p).is_file():
             try:

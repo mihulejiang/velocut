@@ -14,6 +14,7 @@ from scipy.signal import butter, sosfiltfilt
 
 from pipeline import config as _config
 from pipeline.config import (
+    system_font_candidates,
     FFMPEG_BIN,
     VENV_DIR,
     assert_not_raw_write,
@@ -397,6 +398,7 @@ def _load_subtitle_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFo
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/PingFang.ttc",
         cfg.get("fallback"),
+        *system_font_candidates("cjk"),
     ]
     for p in cands:
         if p and Path(p).is_file():

@@ -1,7 +1,7 @@
 """与 VeloTrace（骑迹）互通：按活动读取骑行数据包，转成 GPX 交给现有遥测 / HUD 流程。
 
 两个项目是独立仓库，只通过 HTTP 通信：
-- 骑迹地址取 ``VELOTRACE_URL``，默认 ``http://localhost:8080``。
+- 骑迹地址依次取 ``VELOTRACE_URL``、桌面版实例登记（``desktop_registry``），都没有时默认 ``http://localhost:8080``。
 - 鉴权：配置了 ``VELOTRACE_API_KEY`` 就用 Key；没配时走骑迹的本地免登录（``/auth/local-sign-in``），
   令牌缓存到过期前，本地使用无需任何配置。凭据只在服务端使用，不下发浏览器。
 - 数据契约见 VeloTrace 仓库 ``docs/integrate/ride-package.md``（``velotrace.ride-package`` 第 1 版）。
@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+from pipeline import desktop_registry
 from pipeline.config import assert_not_raw_write, now_iso
 from pipeline.episode_store import (
     append_production_log,
@@ -52,7 +53,10 @@ class VeloTraceError(RuntimeError):
 
 def get_config() -> dict[str, Any]:
     """读取互通配置；地址规范化为不带结尾斜杠的 http(s) 源。"""
-    base = (os.environ.get("VELOTRACE_URL") or DEFAULT_VELOTRACE_URL).strip().rstrip("/")
+    base = (os.environ.get("VELOTRACE_URL") or "").strip().rstrip("/")
+    if not base:
+        instance = desktop_registry.read_instance("velotrace")
+        base = str(instance["url"]) if instance else DEFAULT_VELOTRACE_URL
     key = (os.environ.get("VELOTRACE_API_KEY") or "").strip()
     if base and not re.match(r"^https?://[^\s\"'<>]+$", base):
         base = ""

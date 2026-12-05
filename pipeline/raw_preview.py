@@ -10,7 +10,14 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from pipeline.config import FFMPEG_BIN, assert_not_raw_write, detect_environment, load_json
+from pipeline.config import (
+    FFMPEG_BIN,
+    assert_not_raw_write,
+    detect_environment,
+    h264_hw_args,
+    load_json,
+    preferred_h264_hw_encoder,
+)
 from pipeline.episode_store import get_episode_dir, get_episode_state
 
 PREVIEW_EXTENSIONS = {".mp4", ".mov"}
@@ -62,9 +69,10 @@ def ensure_preview_proxy(episode_name: str, filename: Any) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     hw = (detect_environment().get("ffmpeg") or {}).get("hw_encoders") or []
+    hw_enc = preferred_h264_hw_encoder(hw)
     video_args = (
-        ["-c:v", "h264_videotoolbox", "-b:v", "3M"]
-        if "h264_videotoolbox" in hw
+        h264_hw_args(hw_enc, "3M", profile_high=False)
+        if hw_enc
         else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]
     )
     tmp_path = out_path.with_name(out_path.stem + ".partial.mp4")

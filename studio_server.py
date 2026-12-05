@@ -15,9 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-WORKSPACE_ROOT = Path(__file__).resolve().parent
-if str(WORKSPACE_ROOT) not in sys.path:
-    sys.path.insert(0, str(WORKSPACE_ROOT))
+APP_ROOT = Path(__file__).resolve().parent
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
 
 from pipeline import (
     beat_sync,
@@ -37,6 +37,9 @@ from pipeline import (
     voiceover,
 )
 from pipeline.orchestrator import ORCHESTRATOR
+
+# 用户数据目录（源码运行时等于 APP_ROOT；桌面版为 VELOCUT_DATA_DIR）
+WORKSPACE_ROOT = config.WORKSPACE_ROOT
 
 
 def _build_ai_handoff_prompt(ep_name: str) -> str:
@@ -120,7 +123,7 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
     )
     return "\n".join(lines)
 
-WEB_DIR = WORKSPACE_ROOT / "web"
+WEB_DIR = APP_ROOT / "web"
 
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("video/quicktime", ".mov")
@@ -290,6 +293,16 @@ def _validate_custom_hud_mov(path_val: Any) -> Optional[str]:
     if Path(cleaned).suffix.lower() not in (".mov", ".webm", ".mp4"):
         raise ValueError(f"custom_hud_mov 必须为视频文件（.mov/.webm/.mp4）：{cleaned}")
     return cleaned
+
+
+def _open_in_file_manager(target: Path) -> None:
+    """用系统文件管理器打开目录：macOS 访达、Windows 资源管理器、其它系统 xdg-open。"""
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(target)], check=False)
+    elif os.name == "nt":
+        os.startfile(str(target))  # type: ignore[attr-defined]
+    else:
+        subprocess.run(["xdg-open", str(target)], check=False)
 
 
 _BRIDGE_PREFIX = "/api/bridge/"
@@ -921,7 +934,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     target = (episode_store.get_episode_dir(ep_name) / "03_export" / name).resolve()
                     if not target.is_dir():
                         raise FileNotFoundError(f"高光目录不存在：{name}")
-                    subprocess.run(["open", str(target)], check=False)
+                    _open_in_file_manager(target)
                     self._send_json({"ok": True, "abs_dir": str(target)})
                     return
 
@@ -1268,13 +1281,26 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+def prepare_workspace() -> None:
+    """加载数据目录下的 .env，并在数据目录与程序目录分离时补齐预设与曲库。"""
+    config.load_env_file(WORKSPACE_ROOT / ".env")
+    seeded = config.ensure_workspace()
+    if seeded:
+        print(f"VeloCut data dir initialised: {WORKSPACE_ROOT} ({len(seeded)} files seeded)", flush=True)
+
+
+def create_server(host: str, port: int) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), StudioRequestHandler)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VeloCut Server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), StudioRequestHandler)
+    prepare_workspace()
+    server = create_server(args.host, args.port)
     print(f"VeloCut listening on http://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()

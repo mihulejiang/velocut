@@ -1079,7 +1079,7 @@ export function RenderExportPanel({
               className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 text-micro text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <FolderOpen className="size-3" />
-              在访达中显示
+              打开所在文件夹
             </button>
           </div>
         ))}

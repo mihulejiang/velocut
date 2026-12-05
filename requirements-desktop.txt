@@ -1,0 +1,12 @@
+# 桌面安装包自带 Python 3.13 的运行依赖（desktop/build.py 安装）。
+# 由 `uv pip compile --python-version 3.13 --universal` 生成后固定；源码运行仍按 README 使用系统 Python。
+numpy==2.5.5
+pillow==13.0.0
+pyobjc-core==13.1 ; sys_platform == 'darwin'
+pyobjc-framework-cocoa==13.1 ; sys_platform == 'darwin'
+pyobjc-framework-quartz==13.1 ; sys_platform == 'darwin'
+pystray==0.19.5
+python-xlib==0.33 ; sys_platform == 'linux'
+scipy==1.18.1
+send2trash==2.2.0 ; sys_platform == 'win32'
+six==1.17.0

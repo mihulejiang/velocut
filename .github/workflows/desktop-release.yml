@@ -1,0 +1,97 @@
+name: Desktop Release
+
+# 在 macOS（Apple 芯片）与 Windows x64 上运行 desktop/build.py 构建桌面安装包。
+# 手动运行只保留为 workflow artifact；推送 v* 标签时另建草稿 Release，由维护者核对后手动发布。
+#
+# 配乐音频不入库：构建前从本仓库 Release 标签 BGM_RELEASE_TAG 下载 BGM_ASSET（只含可再分发曲目的 zip）。
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BGM_RELEASE_TAG: bgm-v1
+  BGM_ASSET: velocut-bgm-redistributable.zip
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Download BGM pack
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$BGM_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$BGM_ASSET" --dir "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/bgm"
+          unzip -q "$RUNNER_TEMP/$BGM_ASSET" -d "$RUNNER_TEMP/bgm"
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup --yes --no-progress
+            "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Append
+          }
+
+      - name: Build installer
+        shell: bash
+        run: uv run --no-project --python 3.13 desktop/build.py --bgm-dir "$RUNNER_TEMP/bgm"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: velocut-desktop-${{ runner.os }}
+          path: |
+            build/desktop/*.dmg
+            build/desktop/*-setup.exe
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "VeloCut $TAG" --generate-notes

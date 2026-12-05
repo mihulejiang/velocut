@@ -16,12 +16,81 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-WORKSPACE_ROOT: Path = Path(__file__).resolve().parent.parent
+# 程序资源目录：源码运行时为仓库根目录；桌面版打包后为只读的程序目录。
+RESOURCE_ROOT: Path = Path(__file__).resolve().parent.parent
+
+
+def _resolve_workspace_root() -> Path:
+    """用户数据目录：``VELOCUT_DATA_DIR`` 指定时使用该目录（桌面版由启动器设置），否则与程序目录相同。"""
+    raw = (os.environ.get("VELOCUT_DATA_DIR") or "").strip()
+    if raw:
+        return Path(raw).expanduser().resolve()
+    return RESOURCE_ROOT
+
+
+# 用户数据目录（期次、可编辑预设、曲库）。所有 rel_path 与 /media/workspace/ 都相对于它。
+WORKSPACE_ROOT: Path = _resolve_workspace_root()
 EPISODES_DIR: Path = WORKSPACE_ROOT / "episodes"
 ASSETS_DIR: Path = WORKSPACE_ROOT / "assets"
 BGM_DIR: Path = ASSETS_DIR / "bgm"
 PRESETS_DIR: Path = WORKSPACE_ROOT / "presets"
-VENV_DIR: Path = WORKSPACE_ROOT / ".venv"
+VENV_DIR: Path = RESOURCE_ROOT / ".venv"
+
+# 数据目录与程序目录分离时，从程序资源补齐（只复制缺失文件，不覆盖用户改过的）的子目录
+_SEEDED_SUBDIRS: tuple[str, ...] = ("presets", "assets/bgm")
+
+
+def ensure_workspace() -> list[str]:
+    """创建用户数据目录结构，并从程序资源复制缺失的预设与曲库文件。返回本次复制的相对路径。
+
+    源码运行（数据目录即程序目录）时不做任何事。已存在的同名文件一律保留，
+    因此用户修改过的预设、上传过曲目后的 catalog.json 不会被覆盖。
+    """
+    if WORKSPACE_ROOT == RESOURCE_ROOT:
+        return []
+    copied: list[str] = []
+    for sub in _SEEDED_SUBDIRS:
+        src_dir = RESOURCE_ROOT / sub
+        dst_dir = WORKSPACE_ROOT / sub
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        if not src_dir.is_dir():
+            continue
+        for src in sorted(src_dir.iterdir()):
+            if not src.is_file() or src.name.startswith("."):
+                continue
+            dst = dst_dir / src.name
+            if dst.exists():
+                continue
+            tmp = dst_dir / f".seed-{uuid.uuid4().hex[:8]}{src.suffix}"
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+            copied.append(f"{sub}/{src.name}")
+    EPISODES_DIR.mkdir(parents=True, exist_ok=True)
+    return copied
+
+
+def load_env_file(path: Path | str) -> list[str]:
+    """读取 ``KEY=VALUE`` 形式的 .env 文件写入环境变量；已存在的环境变量优先，不被覆盖。"""
+    p = Path(path)
+    if not p.is_file():
+        return []
+    loaded: list[str] = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) or key in os.environ:
+            continue
+        os.environ[key] = value
+        loaded.append(key)
+    return loaded
 
 COLOR_PRESETS_PATH: Path = PRESETS_DIR / "color_grades.json"
 AUDIO_PROFILES_PATH: Path = PRESETS_DIR / "audio_profiles.json"
@@ -35,15 +104,45 @@ def _resolve_binary(name: str, preferred_paths: list[str]) -> str:
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     found = shutil.which(name)
-    return found or preferred_paths[0]
+    return found or name
 
 
-FFMPEG_BIN: str = _resolve_binary(
-    "ffmpeg", ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
-)
-FFPROBE_BIN: str = _resolve_binary(
-    "ffprobe", ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe"]
-)
+_EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def _binary_candidates(name: str) -> list[str]:
+    """查找顺序：环境变量指定 → 随程序附带的 bin/ → Homebrew 等常见位置（其后再查 PATH）。"""
+    candidates: list[str] = []
+    override = (os.environ.get(f"VELOCUT_{name.upper()}") or "").strip()
+    if override:
+        candidates.append(override)
+    candidates.append(str(RESOURCE_ROOT / "bin" / f"{name}{_EXE_SUFFIX}"))
+    if os.name != "nt":
+        candidates += [f"/opt/homebrew/bin/{name}", f"/usr/local/bin/{name}", f"/usr/bin/{name}"]
+    return candidates
+
+
+FFMPEG_BIN: str = _resolve_binary("ffmpeg", _binary_candidates("ffmpeg"))
+FFPROBE_BIN: str = _resolve_binary("ffprobe", _binary_candidates("ffprobe"))
+
+# 非 macOS 系统字体回退（macOS 字体路径仍由各模块与 hud 预设给出）。顺序即优先级。
+_WINDOWS_FONT_FILES: dict[str, tuple[str, ...]] = {
+    "primary": ("bahnschrift.ttf", "segoeuib.ttf", "arialbd.ttf"),
+    "label": ("segoeui.ttf", "arial.ttf"),
+    "mono": ("consola.ttf", "cour.ttf"),
+    "cjk": ("msyh.ttc", "msyhbd.ttc", "simhei.ttf", "simsun.ttc"),
+}
+
+
+def system_font_candidates(role: str) -> list[str]:
+    """返回当前系统可作回退的字体文件路径（随程序附带的 fonts/ 优先）。role：primary / label / mono / cjk。"""
+    files = _WINDOWS_FONT_FILES.get(role, _WINDOWS_FONT_FILES["label"])
+    cands = [str(RESOURCE_ROOT / "fonts" / name) for name in files]
+    if os.name == "nt":
+        win_fonts = os.path.join(os.environ.get("WINDIR") or r"C:\Windows", "Fonts")
+        cands += [os.path.join(win_fonts, name) for name in files]
+    return cands
+
 
 HARD_POLICY_SUMMARY: dict[str, Any] = {
     "raw_media_read_only": True,
@@ -394,6 +493,38 @@ def _run_cmd_first_line(cmd: list[str], timeout: float = 5.0) -> str | None:
         return None
 
 
+# H.264 硬件编码器优先级：macOS VideoToolbox；Windows 依次 NVIDIA / Intel / AMD。都不可用时回退 libx264。
+HW_H264_ENCODERS: tuple[str, ...] = ("h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf")
+_HW_TRIAL_CACHE: dict[str, bool] = {}
+_HW_TRIAL_LOCK = threading.Lock()
+
+
+def _hw_encoder_works(name: str) -> bool:
+    """非 VideoToolbox 编码器即使被 ffmpeg 列出，也可能因没有对应显卡/驱动而不可用，需试编码确认（结果缓存）。"""
+    if name.endswith("_videotoolbox"):
+        return True
+    with _HW_TRIAL_LOCK:
+        if name in _HW_TRIAL_CACHE:
+            return _HW_TRIAL_CACHE[name]
+        try:
+            proc = subprocess.run(
+                [
+                    FFMPEG_BIN, "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=0.2",
+                    "-frames:v", "5", "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20.0,
+                check=False,
+            )
+            ok = proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        _HW_TRIAL_CACHE[name] = ok
+        return ok
+
+
 def _detect_hw_encoders() -> list[str]:
     try:
         proc = subprocess.run(
@@ -407,11 +538,33 @@ def _detect_hw_encoders() -> list[str]:
         found: list[str] = []
         for line in proc.stdout.splitlines():
             parts = line.strip().split()
-            if len(parts) >= 2 and "videotoolbox" in parts[1]:
-                found.append(parts[1])
+            if len(parts) < 2:
+                continue
+            name = parts[1]
+            if "videotoolbox" in name or (name in HW_H264_ENCODERS and _hw_encoder_works(name)):
+                found.append(name)
         return sorted(set(found))
     except (OSError, subprocess.SubprocessError):
         return []
+
+
+def preferred_h264_hw_encoder(hw_encoders: list[str] | None) -> str | None:
+    """按 HW_H264_ENCODERS 优先级返回可用的 H.264 硬件编码器；没有则返回 None（调用方回退 libx264）。"""
+    available = set(hw_encoders or [])
+    for name in HW_H264_ENCODERS:
+        if name in available:
+            return name
+    return None
+
+
+def h264_hw_args(encoder: str, bitrate: str, *, profile_high: bool = True) -> list[str]:
+    """硬件 H.264 编码参数。VideoToolbox 保持原有参数；其它编码器补 yuv420p（NVENC 等不收 10bit/RGB 输入）。"""
+    args = ["-c:v", encoder, "-b:v", bitrate]
+    if profile_high:
+        args += ["-profile:v", "high"]
+    if not encoder.endswith("_videotoolbox"):
+        args += ["-pix_fmt", "yuv420p"]
+    return args
 
 
 def _check_python_pkg(module_name: str, venv_site_dirs: list[Path]) -> dict[str, Any]:

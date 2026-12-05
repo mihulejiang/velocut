@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from pipeline import config as _config
 from pipeline.config import (
+    system_font_candidates,
     BGM_DIR,
     FFMPEG_BIN,
     FFPROBE_BIN,
@@ -25,6 +26,8 @@ from pipeline.config import (
     detect_environment,
     emit_progress,
     get_video_mode,
+    h264_hw_args,
+    preferred_h264_hw_encoder,
     load_audio_profiles,
     load_color_presets,
     load_hud_config,
@@ -380,9 +383,9 @@ def _render_title_card_png(
 
     def _font(sz: int, is_cjk: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         cands = (
-            [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc", fonts_cfg.get("fallback")]
+            [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc", fonts_cfg.get("fallback"), *system_font_candidates("cjk")]
             if is_cjk
-            else [fonts_cfg.get("primary"), fonts_cfg.get("fallback"), fonts_cfg.get("cjk")]
+            else [fonts_cfg.get("primary"), fonts_cfg.get("fallback"), fonts_cfg.get("cjk"), *system_font_candidates("primary")]
         )
         for p in cands:
             if p and Path(p).is_file():
@@ -799,12 +802,13 @@ def render_episode(
         else:
             raise FileNotFoundError("启用 HUD 但未找到遥测轨迹点文件")
 
-    # 编码器探测（优先 h264_videotoolbox）
+    # 编码器探测：指定的 encoder 可用则用之，否则按平台优先级选硬件编码器，都不可用回退 libx264
     env = detect_environment()
     hw_encoders = env.get("ffmpeg", {}).get("hw_encoders", [])
-    requested_enc = str(opts.get("encoder") or "h264_videotoolbox")
-    use_vt = requested_enc in hw_encoders
-    vcodec = requested_enc if use_vt else "libx264"
+    requested_enc = str(opts.get("encoder") or "").strip()
+    hw_enc = requested_enc if requested_enc in hw_encoders else preferred_h264_hw_encoder(hw_encoders)
+    use_vt = hw_enc is not None
+    vcodec = hw_enc if use_vt else "libx264"
 
     # 素材查找表
     media_inv = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
@@ -859,7 +863,7 @@ def render_episode(
     # 实况结尾：后面有账单卡且是叠化就不淡出，否则淡出到黑。
     tail_after_shots = bool(summary_at_outro or film_outro is not None)
     film_enc_args = (
-        ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+        h264_hw_args(vcodec, seg_bitrate)
         if use_vt
         else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
     )
@@ -1118,7 +1122,7 @@ def render_episode(
             assert_not_raw_write(tmp_target, raw_dirs=raw_dirs)
 
             enc_args = (
-                ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+                h264_hw_args(vcodec, seg_bitrate)
                 if use_vt
                 else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
             )
@@ -1448,7 +1452,7 @@ def render_episode(
                 acc_d = offset + group_durs[gi]
 
             enc_args = (
-                ["-c:v", vcodec, "-b:v", seg_bitrate, "-profile:v", "high"]
+                h264_hw_args(vcodec, seg_bitrate)
                 if use_vt
                 else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
             )
@@ -1782,7 +1786,7 @@ def render_episode(
     a_idx = next_in_idx
 
     final_enc_args = (
-        ["-c:v", vcodec, "-b:v", target_bitrate, "-profile:v", "high"]
+        h264_hw_args(vcodec, target_bitrate)
         if use_vt
         else ["-c:v", "libx264", "-preset", "medium", "-b:v", target_bitrate, "-profile:v", "high"]
     )

@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from pipeline.config import (
+    system_font_candidates,
     FFMPEG_BIN,
     VENV_DIR,
     assert_not_raw_write,
@@ -970,6 +971,7 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
         fonts_cfg.get("fallback"),
         "/System/Library/Fonts/HelveticaNeue.ttc",
         fonts_cfg.get("mono"),
+        *system_font_candidates("cjk"),
     ]
     for path_str in candidates:
         if path_str and Path(path_str).is_file():

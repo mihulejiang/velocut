@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -1254,8 +1255,15 @@ def execute_work_cleanup(episode_name: str, target_names: list[str]) -> dict[str
 # ---------------------------------------------------------------------------
 
 _EXPORT_NAME_RE = re.compile(r"^(preview|final|vertical)-v(\d+)\.mp4$")
-#: 旧版本移动的目标；测试中可替换为临时目录。
-TRASH_DIR: Path = Path.home() / ".Trash"
+#: 旧版本移动的目标；测试中可替换为临时目录。为 None 时（Windows 等非 macOS）交给系统回收站。
+TRASH_DIR: Path | None = Path.home() / ".Trash" if sys.platform == "darwin" else None
+
+
+def _send_to_system_trash(path: Path) -> None:
+    """非 macOS：用 send2trash 移到系统回收站（Windows 回收站可原位恢复）。"""
+    from send2trash import send2trash  # 桌面版依赖；仅在非 macOS 删除旧版本时需要
+
+    send2trash(str(path))
 
 
 def _export_file(ep_dir: Path, filename: Any) -> Path:
@@ -1369,14 +1377,20 @@ def trash_exports(episode_name: str, filenames: list[Any]) -> dict[str, Any]:
         if t.name in protected:
             raise PermissionError(f"安全拦截：{t.name} 是选定终版或闸门 2 审批版本，不能移走")
 
-    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+    trash_dir = TRASH_DIR
+    if trash_dir is not None:
+        trash_dir.mkdir(parents=True, exist_ok=True)
     moved: list[dict[str, Any]] = []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     for t in targets:
         size_mb = round(t.stat().st_size / (1024 * 1024), 2)
-        dest = TRASH_DIR / f"{episode_name}__{t.name}"
+        if trash_dir is None:
+            _send_to_system_trash(t)
+            moved.append({"filename": t.name, "size_mb": size_mb, "trash_name": t.name})
+            continue
+        dest = trash_dir / f"{episode_name}__{t.name}"
         if dest.exists():
-            dest = TRASH_DIR / f"{episode_name}__{t.stem}-{stamp}{t.suffix}"
+            dest = trash_dir / f"{episode_name}__{t.stem}-{stamp}{t.suffix}"
         shutil.move(str(t), str(dest))
         moved.append({"filename": t.name, "size_mb": size_mb, "trash_name": dest.name})
     freed = round(sum(m["size_mb"] for m in moved), 2)
@@ -1387,7 +1401,11 @@ def trash_exports(episode_name: str, filenames: list[Any]) -> dict[str, Any]:
             [
                 f"- **选定终版**：`{plan['selected_final'] or '未选定'}`（受保护，未移动）",
                 "- **已移到废纸篓**：" + ", ".join(f"`{m['filename']}` ({m['size_mb']} MB)" for m in moved),
-                f"- **释放空间**：`{freed} MB`（清空废纸篓前可在访达中恢复，恢复时文件名带 `{episode_name}__` 前缀）",
+                (
+                    f"- **释放空间**：`{freed} MB`（清空废纸篓前可在访达中恢复，恢复时文件名带 `{episode_name}__` 前缀）"
+                    if trash_dir is not None
+                    else f"- **释放空间**：`{freed} MB`（清空回收站前可在回收站中原位还原）"
+                ),
             ]
         ),
     )

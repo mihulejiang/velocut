@@ -23,6 +23,8 @@ from pipeline.config import (
     FFMPEG_BIN,
     assert_not_raw_write,
     detect_environment,
+    h264_hw_args,
+    preferred_h264_hw_encoder,
     emit_progress,
     load_audio_profiles,
     load_color_presets,
@@ -234,10 +236,10 @@ def export_highlight_clips(
     audio_groups = load_audio_profiles().get("groups", {})
 
     hw_encoders = detect_environment().get("ffmpeg", {}).get("hw_encoders", [])
-    use_vt = "h264_videotoolbox" in hw_encoders and not opts.get("force_software")
+    hw_enc = None if opts.get("force_software") else preferred_h264_hw_encoder(hw_encoders)
     enc_args = (
-        ["-c:v", "h264_videotoolbox", "-b:v", "16M", "-profile:v", "high"]
-        if use_vt
+        h264_hw_args(hw_enc, "16M")
+        if hw_enc
         else ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-profile:v", "high"]
     )
 

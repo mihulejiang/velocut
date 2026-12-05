@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from pipeline.config import (
+    system_font_candidates,
     FFMPEG_BIN,
     assert_not_raw_write,
     emit_progress,
@@ -121,6 +122,7 @@ def _resolve_font(
             fonts_cfg.get("fallback"),
         ],
     }.get(role, [fonts_cfg.get("fallback"), "/System/Library/Fonts/HelveticaNeue.ttc"])
+    order = [*order, *system_font_candidates(role if role in ("primary", "mono") else "label")]
 
     key = (role, int(size), int(ttc_index))
     if key in _FONT_CACHE:
