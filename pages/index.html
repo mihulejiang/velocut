@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VeloCut · 骑行 Vlog 自动剪辑工作台</title>
+  <meta name="description" content="VeloCut：把骑行素材和 .fit / .gpx 遥测交给本机的剪辑引擎，自动体检、分镜、卡点、调色、叠 HUD 与混音，两道人工闸门把关后出片。提供在线演示与 macOS / Windows 桌面版。">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">VeloCut</a>
+      <nav>
+        <a href="demo/">在线演示</a>
+        <a href="#download">下载</a>
+        <a href="#velotrace">与 VeloTrace 互通</a>
+        <a href="https://github.com/mihulejiang/velocut">源代码</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>骑行 Vlog 自动剪辑工作台</h1>
+      <p class="lead">把一次骑行的原片和 .fit / .gpx 遥测交给本机的剪辑引擎：自动体检素材、挑高光、按强拍生成分镜，再调色、叠 HUD 仪表盘、混音出片。分镜和预览两道人工闸门由你把关，原片只读，所有处理都在自己的电脑上完成。</p>
+      <div class="actions">
+        <a class="btn primary" href="demo/">进入在线演示</a>
+        <a class="btn" href="#download">下载桌面版</a>
+      </div>
+      <p class="hint">在线演示是工作台的真实界面，用合成素材、合成遥测和合成配乐跑完了一整期，只读。</p>
+    </section>
+
+    <section class="wrap">
+      <h2>两种用法</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>在线演示</h3>
+          <p>浏览器直接打开，查看节点画布、分镜单、配乐节拍、预览片与 QA 报告，了解一期 Vlog 从素材到成片的全过程。</p>
+          <ul>
+            <li>数据为合成示例，不能上传或修改</li>
+            <li>剪辑与渲染需在桌面版或本机服务中进行</li>
+          </ul>
+          <a class="more" href="demo/">打开演示 →</a>
+        </article>
+        <article class="card">
+          <h3>桌面版</h3>
+          <p>macOS / Windows 安装包，自带运行环境与 FFmpeg，装好即用；也可以从源码运行 <code>studio_server.py</code>，用浏览器打开工作台。</p>
+          <ul>
+            <li>macOS 14 及以上（Apple 芯片）</li>
+            <li>Windows 10 / 11 x64（尚未实测）</li>
+          </ul>
+          <a class="more" href="#download">下载安装包 →</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <h2>界面一览</h2>
+      <div class="shots">
+        <figure class="shot"><img src="assets/canvas.jpg" alt="节点画布：素材体检、配乐节拍、分镜、两道闸门、调色渲染与 QA 发布" loading="lazy"><figcaption>节点画布：从素材体检到 QA 发布的五个智能体与两道闸门</figcaption></figure>
+        <figure class="shot"><img src="assets/timeline.jpg" alt="影院时间线：分镜、配乐波形与强拍对齐" loading="lazy"><figcaption>影院时间线：分镜、配乐波形与强拍对齐</figcaption></figure>
+      </div>
+      <p class="center"><a class="btn primary" href="demo/">在线体验完整工作台</a></p>
+    </section>
+
+    <section class="wrap">
+      <h2>主要功能</h2>
+      <div class="cards three">
+        <article class="card"><h3>六种剪辑模式</h3><p>电影高光、爬坡竞速、口播攻略、9:16 竖屏、多机位团骑、骑游故事，各自带分镜节奏与默认参数。</p></article>
+        <article class="card"><h3>素材与遥测体检</h3><p>只读读取原片，生成接触表、分析风噪与动态，解析 .fit / .gpx 并识别冲刺、爬坡等高光段。</p></article>
+        <article class="card"><h3>强拍卡点分镜</h3><p>分析配乐 BPM 与强拍，全原速剪辑，镜头切点对齐强拍；分镜单可逐镜调整入点、出点与调色。</p></article>
+        <article class="card"><h3>HUD 仪表盘</h3><p>速度、坡度、心率、功率等数据叠层，五套皮肤；启用前须用两个以上事件点完成时间同步核验。</p></article>
+        <article class="card"><h3>调色与混音</h3><p>HDR 调色预设与场景混音策略，响度归一到 -14 LUFS，渲染版本递增保存、不覆盖。</p></article>
+        <article class="card"><h3>QA 与发布包</h3><p>技术质检与抽帧检查后停在预览闸门；终版生成封面、发布文案与 .fcpxml 工程。</p></article>
+      </div>
+    </section>
+
+    <section class="wrap" id="velotrace">
+      <h2>与 VeloTrace 互通</h2>
+      <p>新建一期时填入 <a href="https://mihulejiang.github.io/velotrace/">VeloTrace</a> 的活动，VeloCut 直接取回这次骑行的轨迹、心率、踏频、速度与功率作为遥测；导出的高光片段也能回到 VeloTrace 的骑行实况里。两个桌面版装在同一台电脑上时会自动发现对方。</p>
+    </section>
+
+    <section class="wrap" id="download">
+      <h2>下载桌面版</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>macOS</h3>
+          <p>macOS 14 及以上，Apple 芯片。</p>
+          <a class="btn primary" href="https://github.com/mihulejiang/velocut/releases/latest">前往下载 .dmg</a>
+          <p class="note">安装包未做代码签名：拖进「应用程序」后打开，被拦截时到「系统设置 → 隐私与安全性」点「仍要打开」。</p>
+        </article>
+        <article class="card">
+          <h3>Windows <span class="tag">未实测</span></h3>
+          <p>Windows 10 / 11，x64。</p>
+          <a class="btn" href="https://github.com/mihulejiang/velocut/releases/latest">前往下载 .exe</a>
+          <p class="note">SmartScreen 提示时点「更多信息 → 仍要运行」。安装不需要管理员权限。</p>
+        </article>
+      </div>
+      <p class="hint">全部版本见 <a href="https://github.com/mihulejiang/velocut/releases">Releases</a>。</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">© 2026 VeloCut · <a href="https://github.com/mihulejiang/velocut">github.com/mihulejiang/velocut</a></div>
+  </footer>
+</body>
+</html>

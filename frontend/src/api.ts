@@ -3,7 +3,9 @@ import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudTheme
 export function mediaUrl(relPath: string): string {
   if (!relPath) return '';
   const cleaned = relPath.replace(/^\/+/, '');
-  return '/media/workspace/' + cleaned.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+  // 在线演示把媒体作为静态文件放在站点子路径下，正式版由本机服务的 /media 提供。
+  const root = import.meta.env.VITE_DEMO === 'true' ? import.meta.env.BASE_URL : '/';
+  return root + 'media/workspace/' + cleaned.split('/').map((seg) => encodeURIComponent(seg)).join('/');
 }
 
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -258,7 +260,10 @@ export const api = {
   },
 
   rawClipUrl: (name: string, filename: string) =>
-    `/api/episodes/${encodeURIComponent(name)}/raw-clip?file=${encodeURIComponent(filename)}`,
+    // 在线演示的原片作为静态文件随站点发布。
+    import.meta.env.VITE_DEMO === 'true'
+      ? `${import.meta.env.BASE_URL}media/raw/${encodeURIComponent(filename)}`
+      : `/api/episodes/${encodeURIComponent(name)}/raw-clip?file=${encodeURIComponent(filename)}`,
 
   makeRawClipProxy: (name: string, file: string) =>
     apiRequest<{ ok: boolean; rel_path: string }>(`/api/episodes/${encodeURIComponent(name)}/raw-clip/proxy`, {

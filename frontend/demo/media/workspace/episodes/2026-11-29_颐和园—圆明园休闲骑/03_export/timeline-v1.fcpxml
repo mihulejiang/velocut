@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+  <resources>
+    <format id="r1" name="FFVideoFormat1080p30" frameDuration="1/30s" width="1920" height="1080" colorSpace="1-1-1 (Rec. 709)"/>
+    <effect id="r_dissolve" name="Cross Dissolve" uid="FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265"/>
+    <asset id="r2" name="clip_01.mp4" start="0s" duration="240/30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"><media-rep kind="original-media" src="file:///Users/demo/Movies/rides/2026-11-29/clip_01.mp4"/></asset>
+    <asset id="r3" name="clip_02.mp4" start="0s" duration="240/30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"><media-rep kind="original-media" src="file:///Users/demo/Movies/rides/2026-11-29/clip_02.mp4"/></asset>
+    <asset id="r4" name="clip_03.mp4" start="0s" duration="240/30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"><media-rep kind="original-media" src="file:///Users/demo/Movies/rides/2026-11-29/clip_03.mp4"/></asset>
+    <asset id="r5" name="clip_04.mp4" start="0s" duration="240/30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"><media-rep kind="original-media" src="file:///Users/demo/Movies/rides/2026-11-29/clip_04.mp4"/></asset>
+    <asset id="r6" name="clip_06.mp4" start="0s" duration="240/30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"><media-rep kind="original-media" src="file:///Users/demo/Movies/rides/2026-11-29/clip_06.mp4"/></asset>
+    <asset id="r7" name="晨骑节拍" start="0s" duration="3600/30s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="44100"><media-rep kind="original-media" src="file:///Users/demo/VeloCut/assets/bgm/demo_morning_ride_120bpm.mp3"/></asset>
+  </resources>
+  <library>
+    <event name="2026-11-29_颐和园—圆明园休闲骑">
+      <project name="2026-11-29_颐和园—圆明园休闲骑_Timeline">
+        <sequence format="r1" duration="883/30s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+            <asset-clip ref="r2" offset="0/30s" name="C01_Act1 晨光出发" start="30/30s" duration="112/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 13.87） [粗筛 备选 58分]</note>
+              <asset-clip ref="r7" lane="-1" offset="30/30s" name="晨骑节拍" start="1623/30s" duration="883/30s" role="music"/>
+            </asset-clip>
+            <asset-clip ref="r2" offset="112/30s" name="C02_Act1 晨光出发" start="154/30s" duration="68/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 11.82） [粗筛 备选 58分]</note>
+            </asset-clip>
+            <asset-clip ref="r3" offset="180/30s" name="C03_Act1 晨光出发" start="30/30s" duration="112/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 29.13） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <asset-clip ref="r3" offset="292/30s" name="C04_Act2 提速追风" start="154/30s" duration="67/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 30.43） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <asset-clip ref="r4" offset="359/30s" name="C05_Act2 提速追风" start="30/30s" duration="112/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 20.78） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <asset-clip ref="r4" offset="471/30s" name="C06_Act3 巡航呼吸" start="154/30s" duration="68/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 29.5） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <asset-clip ref="r5" offset="539/30s" name="C07_Act3 巡航呼吸" start="30/30s" duration="112/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 18.52） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <asset-clip ref="r5" offset="651/30s" name="C08_Act3 巡航呼吸" start="154/30s" duration="67/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 17.43） [粗筛 高光 81分]</note>
+            </asset-clip>
+            <transition name="Cross Dissolve" offset="714/30s" duration="8/30s"><filter-video ref="r_dissolve" name="Cross Dissolve"/></transition>
+            <asset-clip ref="r6" offset="718/30s" name="C09_Act4 高潮收尾" start="30/30s" duration="97/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 17.17）（极速参考 73.0 km/h） [粗筛 备选 49分]</note>
+            </asset-clip>
+            <asset-clip ref="r6" offset="815/30s" name="C10_Act4 高潮收尾" start="154/30s" duration="68/30s" format="r1" tcFormat="NDF">
+              <note>高动态骑行片段（动态 24.38）（极速参考 73.0 km/h） [粗筛 备选 49分]</note>
+            </asset-clip>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>

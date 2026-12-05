@@ -1,0 +1,42 @@
+{
+"GET /api/modes": {
+"f": "06ed78332f43cb3e",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/velotrace/status": {
+"f": "5c2a1f5e0b72a100",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/bgm": {
+"f": "d208946df243fd78",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/presets": {
+"f": "7b5d17dd8fcb0bfa",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes": {
+"f": "75f4d65ca0cb471e",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/health": {
+"f": "2f4bdbfc0f070ed2",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/2026-11-29_%E9%A2%90%E5%92%8C%E5%9B%AD%E2%80%94%E5%9C%86%E6%98%8E%E5%9B%AD%E4%BC%91%E9%97%B2%E9%AA%91": {
+"f": "a8929dfb28377063",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/2026-11-29_%E9%A2%90%E5%92%8C%E5%9B%AD%E2%80%94%E5%9C%86%E6%98%8E%E5%9B%AD%E4%BC%91%E9%97%B2%E9%AA%91/handoff-prompt": {
+"f": "f9d797933ed07ce7",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+}
+}

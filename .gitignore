@@ -52,3 +52,6 @@ episodes/*/01_analysis/velotrace/
 
 # Desktop release build output
 /build/
+
+# Online demo build output (GitHub Pages)
+frontend/dist-demo/

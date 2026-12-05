@@ -1,10 +1,29 @@
+import { cpSync, existsSync } from 'node:fs';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+/** 在线演示构建（VITE_DEMO=true），发布到 GitHub Pages 的 /velocut/demo/。 */
+const IS_DEMO = process.env.VITE_DEMO === 'true';
+
+/** 把录制的接口响应和演示媒体随演示构建一起发布。 */
+function demoDataPlugin(): Plugin {
+  return {
+    name: 'velocut-demo-data',
+    apply: () => IS_DEMO,
+    closeBundle() {
+      const out = path.resolve(__dirname, 'dist-demo');
+      cpSync(path.resolve(__dirname, 'demo/fixtures'), path.join(out, 'demo-data'), { recursive: true });
+      const media = path.resolve(__dirname, 'demo/media');
+      if (existsSync(media)) cpSync(media, path.join(out, 'media'), { recursive: true });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  base: IS_DEMO ? process.env.DEMO_BASE ?? '/velocut/demo/' : '/',
+  plugins: [react(), tailwindcss(), demoDataPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
@@ -18,7 +37,8 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../web',
+    // 演示单独输出，避免覆盖本机服务使用的 web/。
+    outDir: IS_DEMO ? 'dist-demo' : '../web',
     emptyOutDir: true,
     sourcemap: false,
     rollupOptions: {
