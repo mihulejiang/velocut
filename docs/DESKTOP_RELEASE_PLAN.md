@@ -129,7 +129,7 @@ sequenceDiagram
 | --- | --- |
 | VeloTrace 入口按钮 | 由“启动时读 `VELOCUT_URL`”改为“请求时动态发现”；前端通过新接口获取 VeloCut 地址，不可用时隐藏或提示 |
 | VeloTrace CSP | `connect-src` 放行 `http://127.0.0.1:*` 与 `http://localhost:*`（仅本机），不再依赖固定 `VELOCUT_URL` |
-| VeloCut 读取骑迹 | `velotrace_link.py` 默认地址改为“环境变量 → 登记文件 → 默认 8080” |
+| VeloCut 读取 VeloTrace | `velotrace_link.py` 默认地址改为“环境变量 → 登记文件 → 默认 8080” |
 | VeloCut 桥接白名单 | 已放行本机任意端口（`velotrace_bridge.py`），保持不变 |
 | 对方未启动 | 第一版：提示“请先打开 VeloCut / VeloTrace”；后续可注册 `velocut://`、`velotrace://` 自定义协议直接唤起 |
 | 契约版本 | 登记文件与健康检查均带契约版本；版本不兼容时提示升级，不尝试调用 |
@@ -289,8 +289,8 @@ P2 与 P3 可并行。
 
 ### 9.2a 收尾 review 的修正
 
-- **安全（已修）**：骑迹桌面模式默认对唯一账号免密登录，但原后端不校验 `Host`。恶意网页可借 DNS 重绑定把自家域名指到 `127.0.0.1:8080`，同源调用免登录接口读取轨迹。现在桌面模式只接受 `Host` 为 `127.0.0.1` / `localhost` 的请求，其它返回 400（`core/desktop.py` `install_host_check`）。VeloCut 原本已校验 Host。
-- **一致性（已修）**：骑迹 `/env.js` 原先让登记优先于 `VELOCUT_URL`，与 VeloCut 相反；现统一为显式设置优先。
+- **安全（已修）**：VeloTrace 桌面模式默认对唯一账号免密登录，但原后端不校验 `Host`。恶意网页可借 DNS 重绑定把自家域名指到 `127.0.0.1:8080`，同源调用免登录接口读取轨迹。现在桌面模式只接受 `Host` 为 `127.0.0.1` / `localhost` 的请求，其它返回 400（`core/desktop.py` `install_host_check`）。VeloCut 原本已校验 Host。
+- **一致性（已修）**：VeloTrace `/env.js` 原先让登记优先于 `VELOCUT_URL`，与 VeloCut 相反；现统一为显式设置优先。
 - **清理**：去掉两边桌面脚本里的 `noqa` 注释（VeloTrace 的 AGENTS.md 禁用）；修正启动器文档里不存在的 `fetch_vendor.py`；FFmpeg 镜像拒绝 urllib 默认 UA（403），下载改用中性 UA，4xx 不再重试。
 
 ### 9.3 验证记录
@@ -303,7 +303,7 @@ P2 与 P3 可并行。
 | macOS 打包 | VeloTrace DMG 294MB；VeloCut DMG 284MB（`.app` 440MB） |
 | 打包版联动（macOS arm64） | 临时数据与登记目录下同时启动两个 `.app`：互相发现（VeloTrace 因 8080 被占用顺延到 8081）、注册页带令牌、唯一账号免登录、GPX 上传、骑行数据包导入 VeloCut、浏览器桥、退出后登记删除且 PG 停止 |
 | 随包 FFmpeg 9.1 | VideoToolbox 1080p H.264 试编码成功（yuv420p） |
-| Host 校验（重建后的打包版） | `127.0.0.1` / `localhost` 正常；伪造 `Host` 访问状态接口与免登录接口均 400；注册后唯一账号免登录 200，Cookie 无 Secure；VeloCut 服务端连骑迹正常 |
+| Host 校验（重建后的打包版） | `127.0.0.1` / `localhost` 正常；伪造 `Host` 访问状态接口与免登录接口均 400；注册后唯一账号免登录 200，Cookie 无 Secure；VeloCut 服务端连 VeloTrace 正常 |
 
 ### 9.4 未完成 / 未验证
 

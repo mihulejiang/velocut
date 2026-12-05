@@ -1,4 +1,4 @@
-"""骑迹（VeloTrace）互通回归测试：数据包解析、GPX 往返、鉴权错误与期次导入（仅依赖标准库 unittest）。"""
+"""VeloTrace 互通回归测试：数据包解析、GPX 往返、鉴权错误与期次导入（仅依赖标准库 unittest）。"""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _package(**overrides: Any) -> dict[str, Any]:
 
 
 class _FakeVeloTrace:
-    """临时端口上的假骑迹服务：校验 X-API-Key，按路径返回数据包。"""
+    """临时端口上的假 VeloTrace 服务：校验 X-API-Key，按路径返回数据包。"""
 
     def __init__(self, package: dict[str, Any], *, local_mode: bool = True) -> None:
         fake = self
@@ -206,7 +206,7 @@ class FetchAndImportTests(unittest.TestCase):
             velotrace_link.fetch_ride_package(ACTIVITY_ID)
             velotrace_link.fetch_ride_package(ACTIVITY_ID)
             self.assertEqual(fake.sign_ins, 1)
-            # 骑迹重启后旧令牌失效：自动重新免登录一次
+            # VeloTrace 重启后旧令牌失效：自动重新免登录一次
             velotrace_link._LOCAL_TOKEN.update(token="stale", expires_at=1e12)
             velotrace_link.fetch_ride_package(ACTIVITY_ID)
             self.assertEqual(fake.sign_ins, 2)
@@ -240,7 +240,7 @@ class FetchAndImportTests(unittest.TestCase):
         self.assertEqual(state["telemetry_file"], changed["velotrace"]["gpx_file"])
         self.assertEqual(state["velotrace"]["activity_id"], ACTIVITY_ID)
         self.assertEqual(state["velotrace"]["web_url"], f"http://velotrace.test/activity/{ACTIVITY_ID}")
-        self.assertIn("关联骑迹活动", (ep_dir / "PRODUCTION_LOG.md").read_text(encoding="utf-8"))
+        self.assertIn("关联 VeloTrace 活动", (ep_dir / "PRODUCTION_LOG.md").read_text(encoding="utf-8"))
         self.assertEqual(list(raw_dir.iterdir()), [])
 
 

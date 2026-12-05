@@ -1,4 +1,4 @@
-"""骑迹实况进 VeloCut 回归测试：导入、开场来源切换、开场/片尾位置、保留原声、竖屏导出、文件缺失报错（需要 ffmpeg）。"""
+"""VeloTrace 实况进 VeloCut 回归测试：导入、开场来源切换、开场/片尾位置、保留原声、竖屏导出、文件缺失报错（需要 ffmpeg）。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from tests import test_render_cache as _rc  # noqa: E402
 
 
 def _make_film(path: Path, *, width: int = 180, height: int = 320, duration: float = 3.0) -> bytes:
-    """合成一段竖屏、带配乐的“骑迹实况”。"""
+    """合成一段竖屏、带配乐的“VeloTrace 实况”。"""
     subprocess.run(
         [
             config.FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
@@ -105,7 +105,7 @@ class VelotraceFilmTests(unittest.TestCase):
         self.assertNotEqual(episode_store.get_episode_state(self.ep).get("intro_source"), "velotrace_film")
 
     def test_switching_to_film_requires_an_import(self) -> None:
-        with self.assertRaisesRegex(ValueError, "还没有导入骑迹实况"):
+        with self.assertRaisesRegex(ValueError, "还没有导入 VeloTrace 实况"):
             episode_store.update_episode_settings(self.ep, intro_source="velotrace_film")
         with self.assertRaisesRegex(ValueError, "不支持的开场来源"):
             episode_store.update_episode_settings(self.ep, intro_source="other")
@@ -118,7 +118,7 @@ class VelotraceFilmTests(unittest.TestCase):
         # 实况 3 秒接在正片前（与第一镜之间有 0.5 秒叠化）
         self.assertAlmostEqual(self._duration(with_film) - plain, 2.5, delta=0.25)
         log = (self.episodes_dir / self.ep / "PRODUCTION_LOG.md").read_text(encoding="utf-8")
-        self.assertIn("骑迹实况开场", log)
+        self.assertIn("VeloTrace 实况开场", log)
         self.assertEqual(self._render(hud_scale=1.0)["cache_stats"]["card_hits"], 1)
 
         episode_store.update_episode_settings(self.ep, intro_source="route")
@@ -133,7 +133,7 @@ class VelotraceFilmTests(unittest.TestCase):
     def test_film_settings_validate_and_show_in_detail(self) -> None:
         detail = episode_store.get_episode_detail(self.ep)
         self.assertEqual((detail["film_position"], detail["film_keep_audio"]), ("intro", False))
-        with self.assertRaisesRegex(ValueError, "不支持的骑迹实况位置"):
+        with self.assertRaisesRegex(ValueError, "不支持的 VeloTrace 实况位置"):
             episode_store.update_episode_settings(self.ep, film_position="middle")
         with self.assertRaisesRegex(ValueError, "保留实况原声只接受"):
             episode_store.update_episode_settings(self.ep, film_keep_audio="yes")  # type: ignore[arg-type]
@@ -141,7 +141,7 @@ class VelotraceFilmTests(unittest.TestCase):
         detail = episode_store.get_episode_detail(self.ep)
         self.assertEqual((detail["film_position"], detail["film_keep_audio"]), ("outro", True))
         log = (self.episodes_dir / self.ep / "PRODUCTION_LOG.md").read_text(encoding="utf-8")
-        self.assertIn("骑迹实况位置", log)
+        self.assertIn("VeloTrace 实况位置", log)
         self.assertIn("保留实况原声", log)
 
     def test_outro_film_goes_after_the_shots_and_keeps_route_intro_logic(self) -> None:
@@ -160,7 +160,7 @@ class VelotraceFilmTests(unittest.TestCase):
         self.assertLess(_mean_volume(out, dur - 2.2, 1.4), -70.0)
         self.assertGreater(_mean_volume(out, 0.3, 1.5), -50.0)
         log = (self.episodes_dir / self.ep / "PRODUCTION_LOG.md").read_text(encoding="utf-8")
-        self.assertIn("骑迹实况片尾", log)
+        self.assertIn("VeloTrace 实况片尾", log)
 
     def test_keep_audio_uses_the_film_sound_instead_of_silence(self) -> None:
         self._import(_make_film(Path(self._tmp.name) / "film.mp4"))

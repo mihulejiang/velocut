@@ -265,7 +265,7 @@ export interface BgmTrack {
   exists?: boolean;
 }
 
-/** 期次关联的骑迹（VeloTrace）活动。 */
+/** 期次关联的 VeloTrace 活动。 */
 export interface VelotraceLink {
   activity_id: string;
   name: string;
@@ -294,7 +294,7 @@ export interface VelotraceActivitySummary {
   sensors: string[];
 }
 
-/** 03_export/highlights-vN：逐镜头调色短片，带校正后的拍摄时间，供骑迹路线影片按时间落位。 */
+/** 03_export/highlights-vN：逐镜头调色短片，带校正后的拍摄时间，供 VeloTrace 路线影片按时间落位。 */
 export interface HighlightExport {
   name: string;
   abs_dir: string;
@@ -306,7 +306,7 @@ export interface HighlightExport {
   exported_at: string | null;
 }
 
-/** 导入的骑迹骑行实况（渲染时按 film_position 放在开场或片尾）。 */
+/** 导入的 VeloTrace 骑行实况（渲染时按 film_position 放在开场或片尾）。 */
 export interface VelotraceFilm {
   file: string;
   rel_path: string;

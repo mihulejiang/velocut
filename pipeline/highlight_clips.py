@@ -1,12 +1,12 @@
-"""高光片段导出：把分镜里的镜头逐段导出成带真实拍摄时间的短视频，交给骑迹（VeloTrace）路线影片使用。
+"""高光片段导出：把分镜里的镜头逐段导出成带真实拍摄时间的短视频，交给 VeloTrace 路线影片使用。
 
-骑迹的骑行实况可以插入运动相机片段，按视频里的拍摄时间（MP4 ``mvhd`` creation time，精确到秒）或
+VeloTrace 的骑行实况可以插入运动相机片段，按视频里的拍摄时间（MP4 ``mvhd`` creation time，精确到秒）或
 文件名里的时间放到路线对应位置。这里导出的每段：
 
-- 画面：与成片同一套 HDR 调色（不叠 HUD、不加淡入淡出，骑迹自己画仪表与转场），默认 1920×1080 H.264。
+- 画面：与成片同一套 HDR 调色（不叠 HUD、不加淡入淡出，VeloTrace 自己画仪表与转场），默认 1920×1080 H.264。
 - 时间：原片 ``creation_time`` + 镜头入点 + 已核验的 ``offset_sec``（视频时钟到码表时钟的校正）。入点向后
   挪到整秒，使写入的整秒时间就是片段第一帧的真实时刻。
-- 文件名：相机风格 ``VID_YYYYMMDD_HHMMSS_<镜头号>.mp4``（骑行当地时间），容器时间缺失时骑迹仍能按名定位。
+- 文件名：相机风格 ``VID_YYYYMMDD_HHMMSS_<镜头号>.mp4``（骑行当地时间），容器时间缺失时 VeloTrace 仍能按名定位。
 - 版本目录 ``03_export/highlights-vN/``，附 ``highlights.json`` 清单；不覆盖历史版本，不碰原片。
 """
 
@@ -44,12 +44,12 @@ from pipeline.renderer import _parse_resolution, _pick_preset_for_shot, _run_ffm
 from pipeline.telemetry import _parse_iso_epoch
 
 DEFAULT_RESOLUTION = "1920x1080"
-#: 整秒对齐后短于这个长度的镜头不导出（骑迹最短截取约 2 秒）。
+#: 整秒对齐后短于这个长度的镜头不导出（VeloTrace 最短截取约 2 秒）。
 MIN_CLIP_SEC = 1.0
 
 
 def _ride_timezone(state: dict[str, Any]) -> tzinfo | None:
-    """骑迹数据包里的骑行当地时区；没有关联骑迹活动时返回 None。"""
+    """VeloTrace 数据包里的骑行当地时区；没有关联 VeloTrace 活动时返回 None。"""
     link = state.get("velotrace") if isinstance(state.get("velotrace"), dict) else {}
     package_file = link.get("package_file") if link else None
     if package_file and Path(package_file).is_file():
@@ -150,7 +150,7 @@ def plan_highlight_clips(
             continue
         clip_epoch = _parse_iso_epoch(cinfo.get("creation_time"))
         if clip_epoch is None:
-            skipped.append({"shot_id": shot_id, "reason": "原片没有拍摄时间（creation_time），骑迹无法定位"})
+            skipped.append({"shot_id": shot_id, "reason": "原片没有拍摄时间（creation_time），VeloTrace 无法定位"})
             continue
 
         start_sec = float(shot.get("start_sec", 0.0))
@@ -166,7 +166,7 @@ def plan_highlight_clips(
             continue
 
         recorded = datetime.fromtimestamp(whole, tz=timezone.utc)
-        # 文件名用骑行当地时间（骑迹按骑行时区读文件名）：骑迹时区 > 相机文件名推算 > 本机时区
+        # 文件名用骑行当地时间（VeloTrace 按骑行时区读文件名）：VeloTrace 时区 > 相机文件名推算 > 本机时区
         camera_zone = None if ride_zone else _camera_timezone(src.name, clip_epoch)
         zone = ride_zone or camera_zone or system_zone
         zone_sources.add("velotrace" if ride_zone else "camera_filename" if camera_zone else "system")
@@ -264,7 +264,7 @@ def export_highlight_clips(
         cmd += ["-i", clip["source_path"]]
         if clip["has_audio"]:
             group = audio_groups.get(str(shot.get("audio_group") or "wind")) or audio_groups.get("wind") or {}
-            # 只做风噪低切 / 高切；音量留给骑迹混音
+            # 只做风噪低切 / 高切；音量留给 VeloTrace 混音
             af = (
                 f"atrim=0:{dur:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
                 f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
@@ -329,14 +329,14 @@ def export_highlight_clips(
     )
     append_production_log(
         episode_name,
-        "导出高光片段（供骑迹路线影片）",
+        "导出高光片段（供 VeloTrace 路线影片）",
         "\n".join(
             [
                 f"- **目录**：`{rel_dir}`（{len(exported)} 段，{out_w}×{out_h} {fps}fps）",
                 f"- **时间校正**：offset_sec = {plan['offset_sec']:+.3f}s"
                 + ("（已核验）" if plan["offset_verified"] else "（未核验，按 0 处理）"),
                 f"- **跳过**：{'；'.join(s['shot_id'] + ' ' + s['reason'] for s in plan['skipped']) or '无'}",
-                "- **用法**：骑迹 → 骑行实况 → 插入相机片段，选择该目录里的 mp4，按拍摄时间自动落位。",
+                "- **用法**：VeloTrace → 骑行实况 → 插入相机片段，选择该目录里的 mp4，按拍摄时间自动落位。",
             ]
         ),
     )

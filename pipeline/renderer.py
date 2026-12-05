@@ -437,7 +437,7 @@ def _build_bgm_duck_volume_expr(
 ) -> str:
     """构造分段平滑包络的 FFmpeg volume 表达式（dB -> 线性增益），在 bgm_duck_db < 0 的镜头段压低 BGM。
 
-    ``extra_windows`` 为镜头以外需要压低配乐的时间段 ``(起, 止, duck_db)``，如保留原声的骑迹实况段。
+    ``extra_windows`` 为镜头以外需要压低配乐的时间段 ``(起, 止, duck_db)``，如保留原声的 VeloTrace 实况段。
     """
     base_lin = 10.0 ** (base_db / 20.0)
     duck_windows: list[tuple[float, float, float]] = []
@@ -736,7 +736,7 @@ def render_episode(
         if opts.get("enable_route_intro") is not None
         else bool(mode_meta.get("enable_route_intro", False))
     )
-    # 开场来源：内置 2D 轨迹开场，或导入的骑迹骑行实况。实况位置为开场时替代 2D 开场（选了即启用开场）；
+    # 开场来源：内置 2D 轨迹开场，或导入的 VeloTrace 骑行实况。实况位置为开场时替代 2D 开场（选了即启用开场）；
     # 为片尾时开场按原逻辑走（视频模式 / 渲染参数决定是否有 2D 轨迹开场），实况接在正片之后。
     film_path = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
     film_position, film_keep_audio = resolve_film_options(state, opts) if film_path is not None else ("intro", False)
@@ -869,12 +869,12 @@ def render_episode(
     )
 
     def _run_film_cmd(cmd: list[str]) -> None:
-        _run_ffmpeg(cmd, "骑迹实况规格化失败", episode_name=episode_name)
+        _run_ffmpeg(cmd, "VeloTrace 实况规格化失败", episode_name=episode_name)
 
     if film_intro is not None:
         _check_cancelled(episode_name)
         film_fade_out = (intro_summary_xfade is None) if summary_at_intro else (intro_xfade is None)
-        emit_progress(progress_cb, 4, "规格化骑迹实况开场...")
+        emit_progress(progress_cb, 4, "规格化 VeloTrace 实况开场...")
         intro_mp4, intro_dur_actual, film_hit, film_has_audio = prepare_film_segment(
             film_intro,
             cache_dir=cache_dir if use_cache else None,
@@ -891,7 +891,7 @@ def render_episode(
         )
         if film_hit:
             card_cache_hits += 1
-            emit_progress(progress_cb, 4, "⚡ 复用缓存的骑迹实况开场...")
+            emit_progress(progress_cb, 4, "⚡ 复用缓存的 VeloTrace 实况开场...")
         else:
             card_cache_misses += 1
         film_seg_dur = intro_dur_actual
@@ -1224,7 +1224,7 @@ def render_episode(
         _check_cancelled(episode_name)
         film_in_transition = str(opts.get("outro_transition") or "dissolve_0.50s")
         film_in_xfade = _parse_xfade_transition(film_in_transition)
-        emit_progress(progress_cb, 52, "规格化骑迹实况片尾...")
+        emit_progress(progress_cb, 52, "规格化 VeloTrace 实况片尾...")
         outro_film_mp4, film_seg_dur, film_hit, film_has_audio = prepare_film_segment(
             film_outro,
             cache_dir=cache_dir if use_cache else None,
@@ -1241,7 +1241,7 @@ def render_episode(
         )
         if film_hit:
             card_cache_hits += 1
-            emit_progress(progress_cb, 52, "⚡ 复用缓存的骑迹实况片尾...")
+            emit_progress(progress_cb, 52, "⚡ 复用缓存的 VeloTrace 实况片尾...")
         else:
             card_cache_misses += 1
         seg_files.append(outro_film_mp4)
@@ -1874,7 +1874,7 @@ def render_episode(
             extra_s = f"，{', '.join(hud_extra)}" if hud_extra else ""
             hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec:+.1f}s{extra_s}）"
 
-    intro_kind = "骑迹实况开场" if film_intro is not None else "动态底图轨迹开场"
+    intro_kind = "VeloTrace 实况开场" if film_intro is not None else "动态底图轨迹开场"
     intro_tag = f" · 含 {intro_dur_actual:.1f}s {intro_kind}" if (enable_route_intro and intro_dur_actual > 0) else ""
     summary_tag = (
         " · 含片头数据概览卡"
@@ -1882,7 +1882,7 @@ def render_episode(
         else (" · 含片尾骑行账单卡" if summary_at_outro else ("" if film_outro is not None else f" · 片尾 {outro_fade_sec:.1f}s 平滑渐暗"))
     )
     if film_outro is not None:
-        summary_tag = f" · 含 {film_seg_dur:.1f}s 骑迹实况片尾" + summary_tag
+        summary_tag = f" · 含 {film_seg_dur:.1f}s VeloTrace 实况片尾" + summary_tag
     if film_path is not None and film_keep_audio:
         summary_tag += "（实况保留原声）"
     bgm_balance_tag = (

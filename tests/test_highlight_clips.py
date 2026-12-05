@@ -128,7 +128,7 @@ class HighlightClipsTest(unittest.TestCase):
         self.assertIn("找不到原片", reasons["C03"])
 
     def test_filename_zone_falls_back_to_camera_filename_not_system(self) -> None:
-        # 没关联骑迹：按原片名（相机本地 11:20:00）与 UTC 03:20:00.4 推出 +08:00，不用本机时区
+        # 没关联 VeloTrace：按原片名（相机本地 11:20:00）与 UTC 03:20:00.4 推出 +08:00，不用本机时区
         with mock.patch.object(highlight_clips, "_ride_timezone", lambda state: None):
             plan = highlight_clips.plan_highlight_clips(EP)
         self.assertEqual(plan["timezone_sources"], ["camera_filename"])

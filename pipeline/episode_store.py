@@ -484,7 +484,7 @@ def update_episode_settings(
     film_position: str | None = None,
     film_keep_audio: bool | None = None,
 ) -> dict[str, Any]:
-    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、骑迹实况位置与原声、无 BGM 开关）并落盘。"""
+    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、VeloTrace 实况位置与原声、无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
         state = get_episode_state(episode_name)
         prev_hud = bool(state.get("use_hud", False))
@@ -549,19 +549,19 @@ def update_episode_settings(
             if src not in ("route", "velotrace_film"):
                 raise ValueError(f"不支持的开场来源：{src}（可选 route / velotrace_film）")
             if src == "velotrace_film" and not (state.get("velotrace_film") or {}).get("file"):
-                raise ValueError("还没有导入骑迹实况，无法设为开场")
+                raise ValueError("还没有导入 VeloTrace 实况，无法设为开场")
             if src != (state.get("intro_source") or "route"):
-                label = {"route": "轨迹开场", "velotrace_film": "骑迹实况"}
+                label = {"route": "轨迹开场", "velotrace_film": "VeloTrace 实况"}
                 log_changes.append(f"- **开场来源**：`{label[state.get('intro_source') or 'route']}` -> `{label[src]}`")
             state["intro_source"] = src
 
         if film_position is not None:
             film_pos = str(film_position).strip().lower()
             if film_pos not in ("intro", "outro"):
-                raise ValueError(f"不支持的骑迹实况位置：{film_pos}（可选 intro / outro）")
+                raise ValueError(f"不支持的 VeloTrace 实况位置：{film_pos}（可选 intro / outro）")
             if film_pos != (state.get("film_position") or "intro"):
                 label = {"intro": "开场", "outro": "片尾"}
-                log_changes.append(f"- **骑迹实况位置**：`{label[state.get('film_position') or 'intro']}` -> `{label[film_pos]}`")
+                log_changes.append(f"- **VeloTrace 实况位置**：`{label[state.get('film_position') or 'intro']}` -> `{label[film_pos]}`")
             state["film_position"] = film_pos
 
         if film_keep_audio is not None:

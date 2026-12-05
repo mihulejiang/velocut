@@ -1,10 +1,10 @@
-"""骑迹（VeloTrace）网页直连 VeloCut 的桥接接口（一键互通）：列期次、列 / 下载高光片段、校验跨域来源。
+"""VeloTrace 网页直连 VeloCut 的桥接接口（一键互通）：列期次、列 / 下载高光片段、校验跨域来源。
 
-骑迹是另一个源（如 ``http://localhost:8080``）上的单页应用，浏览器直接请求 ``/api/bridge/*``：
+VeloTrace 是另一个源（如 ``http://localhost:8080``）上的单页应用，浏览器直接请求 ``/api/bridge/*``：
 
 - 跨域只放行主机名为本机的源，或与 ``VELOTRACE_URL`` 完全一致的源（仅在设置了该环境变量时）。
 - 高光片段只能下载 ``03_export/highlights-vN/`` 清单里列出的 ``.mp4``，路径解析后必须仍在该目录内。
-- 这里只做只读列举与校验；导入骑迹实况复用 ``velotrace_film.import_film``，路由在 ``studio_server``。
+- 这里只做只读列举与校验；导入 VeloTrace 实况复用 ``velotrace_film.import_film``，路由在 ``studio_server``。
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def _manifest_filenames(manifest: dict[str, Any]) -> list[str]:
 
 
 def list_episodes() -> dict[str, Any]:
-    """期次摘要，供骑迹选择“送到哪一期”。"""
+    """期次摘要，供 VeloTrace 选择“送到哪一期”。"""
     episodes: list[dict[str, Any]] = []
     for name in _iter_episode_names():
         state = _safe_state(name)

@@ -55,7 +55,7 @@ export function RenderExportPanel({
     setIntroBusy(true);
     try {
       await api.updateEpisodeSettings(episode.name, { intro_source: val });
-      onToast(val === 'velotrace_film' ? '开场改为骑迹实况' : '开场改回轨迹动画', 'ok');
+      onToast(val === 'velotrace_film' ? '开场改为 VeloTrace 实况' : '开场改回轨迹动画', 'ok');
       await onRefresh();
     } catch (err: any) {
       onToast(err.message, 'err');
@@ -69,8 +69,8 @@ export function RenderExportPanel({
     setIntroBusy(true);
     try {
       await api.updateEpisodeSettings(episode.name, payload);
-      if (payload.film_position) onToast(payload.film_position === 'outro' ? '骑迹实况改放片尾' : '骑迹实况改放开场', 'ok');
-      else onToast(payload.film_keep_audio ? '骑迹实况保留原声，配乐在该段压低' : '骑迹实况去掉原声', 'ok');
+      if (payload.film_position) onToast(payload.film_position === 'outro' ? 'VeloTrace 实况改放片尾' : 'VeloTrace 实况改放开场', 'ok');
+      else onToast(payload.film_keep_audio ? 'VeloTrace 实况保留原声，配乐在该段压低' : 'VeloTrace 实况去掉原声', 'ok');
       await onRefresh();
     } catch (err: any) {
       onToast(err.message, 'err');
@@ -527,7 +527,7 @@ export function RenderExportPanel({
             {(
               [
                 ['route', '轨迹动画', '内置 2D 底图轨迹生长'],
-                ['velotrace_film', '骑迹实况', episode.velotrace_film ? `${episode.velotrace_film.duration_sec.toFixed(1)}s · 3D 飞越` : '先导入实况 MP4'],
+                ['velotrace_film', 'VeloTrace 实况', episode.velotrace_film ? `${episode.velotrace_film.duration_sec.toFixed(1)}s · 3D 飞越` : '先导入实况 MP4'],
               ] as const
             ).map(([val, label, desc]) => {
               const active = introSource === val;
@@ -557,11 +557,11 @@ export function RenderExportPanel({
             <span className="min-w-0 truncate" title={episode.velotrace_film?.rel_path}>
               {episode.velotrace_film
                 ? `已导入 ${episode.velotrace_film.source_name}（${episode.velotrace_film.width}×${episode.velotrace_film.height}）`
-                : '在骑迹「骑行实况」导出 MP4 后导入，放在开场或片尾'}
+                : '在 VeloTrace「骑行实况」导出 MP4 后导入，放在开场或片尾'}
             </span>
             <label className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2 py-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer">
               <Clapperboard className="size-3" />
-              {introBusy ? '导入中…' : episode.velotrace_film ? '重新导入' : '导入骑迹实况'}
+              {introBusy ? '导入中…' : episode.velotrace_film ? '重新导入' : '导入 VeloTrace 实况'}
               <input
                 type="file"
                 accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm"
@@ -574,7 +574,7 @@ export function RenderExportPanel({
                   setIntroBusy(true);
                   try {
                     await api.uploadVelotraceFilm(episode.name, file);
-                    onToast(`已导入骑迹实况，渲染时放在${filmPosition === 'outro' ? '片尾' : '开场'}`, 'ok');
+                    onToast(`已导入 VeloTrace 实况，渲染时放在${filmPosition === 'outro' ? '片尾' : '开场'}`, 'ok');
                     await onRefresh();
                   } catch (err: any) {
                     onToast(err.message, 'err');
@@ -588,7 +588,7 @@ export function RenderExportPanel({
           {introSource === 'velotrace_film' && (
             <>
               <div className="flex items-center justify-between gap-2 text-xs">
-                <div role="radiogroup" aria-label="骑迹实况位置" className="inline-flex rounded-md border border-[var(--border-subtle)] p-0.5">
+                <div role="radiogroup" aria-label="VeloTrace 实况位置" className="inline-flex rounded-md border border-[var(--border-subtle)] p-0.5">
                   {(
                     [
                       ['intro', '开场'],
@@ -1016,22 +1016,22 @@ export function RenderExportPanel({
         </button>
       </div>
 
-      {/* 高光片段 → 骑迹路线影片 */}
+      {/* 高光片段 → VeloTrace 路线影片 */}
       <div className="rounded-xl border border-(--accent-cyan)/30 bg-(--accent-cyan)/[0.05] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-cyan-text)">
             <Clapperboard className="size-3.5" />
-            高光片段 → 骑迹路线影片
+            高光片段 → VeloTrace 路线影片
           </span>
           <span className="tabular-nums rounded-full bg-(--accent-cyan)/15 border border-(--accent-cyan)/30 px-2 py-0.5 text-micro text-(--accent-cyan-text)">
             1920×1080 · 逐镜头
           </span>
         </div>
         <p className="text-micro leading-relaxed text-[var(--text-secondary)]">
-          按分镜每个镜头导出一段调色短片（不叠 HUD），写入校正后的真实拍摄时间。在骑迹「骑行实况 → 相机片段」里选中这些文件，会自动落到路线对应位置。
+          按分镜每个镜头导出一段调色短片（不叠 HUD），写入校正后的真实拍摄时间。在 VeloTrace「骑行实况 → 相机片段」里选中这些文件，会自动落到路线对应位置。
           {episode.hud_sync?.verified
             ? ` 已按核验偏移 ${Number(episode.hud_sync.offset_sec ?? 0) >= 0 ? '+' : ''}${Number(episode.hud_sync.offset_sec ?? 0).toFixed(1)}s 校正时间。`
-            : ' 本期还没完成 HUD 双事件点校时，按相机时钟导出，骑迹里可能需要手动调偏移。'}
+            : ' 本期还没完成 HUD 双事件点校时，按相机时钟导出，VeloTrace 里可能需要手动调偏移。'}
         </p>
         <button
           type="button"

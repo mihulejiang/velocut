@@ -64,7 +64,7 @@ export function MediaTelemetryPanel({
     try {
       const r = await api.importVelotrace(episode.name, ref);
       onToast(
-        r.reused ? `骑迹轨迹未变化，沿用 ${r.velotrace.gpx_file.split('/').pop()}` : `已从骑迹导入：${r.summary.name}`,
+        r.reused ? `VeloTrace 轨迹未变化，沿用 ${r.velotrace.gpx_file.split('/').pop()}` : `已从 VeloTrace 导入：${r.summary.name}`,
         'ok'
       );
       setVtRef('');
@@ -381,7 +381,7 @@ export function MediaTelemetryPanel({
         {episode.velotrace ? (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs">
             <span className="min-w-0 truncate text-[var(--text-secondary)]">
-              骑迹活动：<span className="text-[var(--text-primary)]">{episode.velotrace.name}</span>
+              VeloTrace 活动：<span className="text-[var(--text-primary)]">{episode.velotrace.name}</span>
               {episode.velotrace.start_time ? ` · ${episode.velotrace.start_time.slice(0, 10)}` : ''}
             </span>
             <span className="flex shrink-0 items-center gap-2">
@@ -392,7 +392,7 @@ export function MediaTelemetryPanel({
                   rel="noopener"
                   className="inline-flex items-center gap-1 text-(--accent-cyan-text) hover:underline"
                 >
-                  在骑迹中查看
+                  在 VeloTrace 中查看
                   <ExternalLink className="size-3" />
                 </a>
               )}
@@ -415,7 +415,7 @@ export function MediaTelemetryPanel({
                 type="text"
                 value={vtRef}
                 onChange={(e) => setVtRef(e.target.value)}
-                placeholder="骑迹活动 ID 或链接"
+                placeholder="VeloTrace 活动 ID 或链接"
                 className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
               />
               <button
@@ -424,7 +424,7 @@ export function MediaTelemetryPanel({
                 onClick={() => importFromVelotrace(vtRef.trim())}
                 className="rounded-lg border border-(--accent-cyan)/50 px-3 py-1.5 text-xs font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/10 disabled:opacity-50 shrink-0 cursor-pointer"
               >
-                从骑迹导入
+                从 VeloTrace 导入
               </button>
             </div>
           )

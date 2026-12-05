@@ -1,4 +1,4 @@
-"""骑迹网页直连 VeloCut 桥接接口测试：来源校验、期次 / 高光列举、下载路径校验，以及起本地服务测跨域与上传。"""
+"""VeloTrace 网页直连 VeloCut 桥接接口测试：来源校验、期次 / 高光列举、下载路径校验，以及起本地服务测跨域与上传。"""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class _BridgeFixture(unittest.TestCase):
             raw = root / f"raw-{ep}"
             raw.mkdir()
             episode_store.create_episode(name=ep, raw_dir=str(raw))
-        # A 期关联了骑迹活动；清单里的活动 ID 为空，靠期次关联匹配
+        # A 期关联了 VeloTrace 活动；清单里的活动 ID 为空，靠期次关联匹配
         episode_store.update_episode_state(EP_A, lambda s: s.update({"velotrace": {"activity_id": ACT}}))
         self.ep_a = self.episodes_dir / EP_A
         self.ep_b = self.episodes_dir / EP_B

@@ -1,15 +1,15 @@
-"""骑迹（VeloTrace）骑行实况进 VeloCut：导入骑迹导出的实况短片，渲染时放在成片开场或片尾。
+"""VeloTrace 骑行实况进 VeloCut：导入 VeloTrace 导出的实况短片，渲染时放在成片开场或片尾。
 
-骑迹的骑行实况（3D 路线飞越 + 实时数据仪表）只能在浏览器里渲染，导出后是一个 MP4。这里：
+VeloTrace 的骑行实况（3D 路线飞越 + 实时数据仪表）只能在浏览器里渲染，导出后是一个 MP4。这里：
 
 - 导入：上传的文件存到 ``episodes/<期次>/01_analysis/velotrace/film-vN.<ext>``（该目录已 gitignore），
   不覆盖、不写 ``00_raw``；期次状态记录文件信息并把开场来源切到 ``velotrace_film``。
 - 渲染：位置 ``film_position`` 为 ``intro`` 时替代内置的 2D 轨迹开场；为 ``outro`` 时接在正片之后、
   片尾账单卡之前，开场仍按原逻辑（2D 轨迹开场等）。横屏成片与竖屏高光都用；只做缩放补边到成片分辨率
   与帧率（竖屏实况铺满竖屏，横屏实况上下补黑边），不调色、不叠 VeloCut HUD（实况自带仪表）。
-- 声音：默认去掉原声（骑迹实况多带自己的配乐，与 VeloCut 配乐冲突），换成静音轨，配乐照常铺；
+- 声音：默认去掉原声（VeloTrace 实况多带自己的配乐，与 VeloCut 配乐冲突），换成静音轨，配乐照常铺；
   ``film_keep_audio`` 为真时保留原声（无音轨时仍用静音），配乐在实况这段按 ``FILM_BGM_DUCK_DB`` 压低。
-- 选了骑迹实况但文件缺失时直接报错，不悄悄退回 2D 开场。
+- 选了 VeloTrace 实况但文件缺失时直接报错，不悄悄退回 2D 开场。
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _probe(path: Path) -> dict[str, Any]:
 
 
 def import_film(episode_name: str, filename: str, stream: BinaryIO, length: int) -> dict[str, Any]:
-    """把上传的骑迹实况存进期次并设为开场；返回期次里记录的片段信息。"""
+    """把上传的 VeloTrace 实况存进期次并设为开场；返回期次里记录的片段信息。"""
     ep_dir = get_episode_dir(episode_name)
     if not ep_dir.is_dir():
         raise FileNotFoundError(f"期次目录不存在：{episode_name}")
@@ -123,7 +123,7 @@ def import_film(episode_name: str, filename: str, stream: BinaryIO, length: int)
     update_episode_state(episode_name, _apply)
     append_production_log(
         episode_name,
-        "导入骑迹骑行实况（作为开场）",
+        "导入 VeloTrace 骑行实况（作为开场）",
         "\n".join(
             [
                 f"- **来源文件**：`{name}` -> `{film['rel_path']}`",
@@ -136,13 +136,13 @@ def import_film(episode_name: str, filename: str, stream: BinaryIO, length: int)
 
 
 def resolve_film_intro(state: dict[str, Any], intro_source: str | None) -> Path | None:
-    """开场来源为骑迹实况时返回片段路径；文件缺失直接报错，不退回 2D 开场。"""
+    """开场来源为 VeloTrace 实况时返回片段路径；文件缺失直接报错，不退回 2D 开场。"""
     if (intro_source or "route") != "velotrace_film":
         return None
     film = state.get("velotrace_film") if isinstance(state.get("velotrace_film"), dict) else None
     path = Path(film["file"]) if film and film.get("file") else None
     if path is None or not path.is_file():
-        raise FileNotFoundError("开场选了骑迹实况，但期次里找不到导入的实况文件，请重新导入或改回轨迹开场")
+        raise FileNotFoundError("开场选了 VeloTrace 实况，但期次里找不到导入的实况文件，请重新导入或改回轨迹开场")
     return path
 
 
@@ -150,7 +150,7 @@ def resolve_film_options(state: dict[str, Any], opts: dict[str, Any]) -> tuple[s
     """读取实况位置（intro / outro）与是否保留原声；渲染参数优先，其次期次设置。"""
     position = str(opts.get("film_position") or state.get("film_position") or "intro").strip().lower()
     if position not in FILM_POSITIONS:
-        raise ValueError(f"不支持的骑迹实况位置：{position}（可选 intro / outro）")
+        raise ValueError(f"不支持的 VeloTrace 实况位置：{position}（可选 intro / outro）")
     raw_keep = opts.get("film_keep_audio")
     keep_audio = bool(raw_keep if raw_keep is not None else state.get("film_keep_audio", False))
     return position, keep_audio

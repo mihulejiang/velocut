@@ -927,7 +927,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if sub == "/highlights/reveal":
-                    # 在访达中显示导出目录，方便在骑迹的文件选择框里选这些片段（仅限本期 03_export 下的 highlights-vN）
+                    # 在访达中显示导出目录，方便在 VeloTrace 的文件选择框里选这些片段（仅限本期 03_export 下的 highlights-vN）
                     name = str(body.get("name") or "")
                     if not re.fullmatch(r"highlights-v\d+", name):
                         raise ValueError("非法高光目录名")
@@ -972,7 +972,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     if not tele_file:
                         # 不再退回示例 GPX：那会把假数据记成本期遥测并叠进 HUD。联调时可显式填示例路径。
                         raise ValueError(
-                            "本期还没有遥测文件：请填写 .fit / .gpx 路径或从骑迹导入"
+                            "本期还没有遥测文件：请填写 .fit / .gpx 路径或从 VeloTrace 导入"
                             f"（联调可填 {config.PRESETS_DIR / 'sample_telemetry.gpx'}）"
                         )
                     summary = telemetry.analyze_episode_telemetry(ep_name, tele_file)

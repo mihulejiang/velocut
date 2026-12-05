@@ -127,7 +127,7 @@ export default function App() {
     bootstrap();
   }, [bootstrap]);
 
-  // 骑迹（VeloTrace）活动页跳转过来时带 ?velotrace_activity=<id>：预填新建期次
+  // VeloTrace 活动页跳转过来时带 ?velotrace_activity=<id>：预填新建期次
   const [velotraceStatus, setVelotraceStatus] = useState<VelotraceStatus | null>(null);
   const [velotracePreview, setVelotracePreview] = useState<VelotraceActivitySummary | null>(null);
   useEffect(() => {
@@ -147,7 +147,7 @@ export default function App() {
         const safeName = `${activity.start_date || ''}_${activity.name}`.replace(/[\\/\x00]|\.\./g, '-').replace(/^_/, '');
         setNewEpForm((f) => ({ ...f, name: f.name || safeName }));
       })
-      .catch((e: any) => toast(`读取骑迹活动失败：${e.message}`, 'err'));
+      .catch((e: any) => toast(`读取 VeloTrace 活动失败：${e.message}`, 'err'));
   }, [toast]);
 
   useEffect(() => {
@@ -616,14 +616,14 @@ export default function App() {
               setNewEpOpen(false);
               toast(`已创建期次 ${newEpForm.name}`, 'ok');
               if (vtRaw.trim() && !vtRef) {
-                toast('VELOTRACE_URL 无效，期次未关联骑迹活动', 'info');
+                toast('VELOTRACE_URL 无效，期次未关联 VeloTrace 活动', 'info');
               }
               if (vtRef) {
                 try {
                   const r = await api.importVelotrace(newEpForm.name, vtRef);
-                  toast(`已关联骑迹活动：${r.summary.name}（${r.summary.gps_point_count} 个轨迹点）`, 'ok');
+                  toast(`已关联 VeloTrace 活动：${r.summary.name}（${r.summary.gps_point_count} 个轨迹点）`, 'ok');
                 } catch (err: any) {
-                  toast(`期次已创建，但骑迹导入失败：${err.message}`, 'err');
+                  toast(`期次已创建，但 VeloTrace 导入失败：${err.message}`, 'err');
                 }
               }
               setVelotracePreview(null);
@@ -659,7 +659,7 @@ export default function App() {
           </label>
           <label className="block space-y-1 text-xs">
             <span className="text-[var(--text-secondary)]">
-              可选：骑迹活动 ID 或链接
+              可选：VeloTrace 活动 ID 或链接
               {velotraceStatus && !velotraceStatus.import_configured && (
                 <span className="ms-1 text-[var(--text-muted)]">（VELOTRACE_URL 无效，无法导入）</span>
               )}

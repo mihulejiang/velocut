@@ -23,7 +23,7 @@ echo "  VeloCut · 多智能体骑行剪辑工作台"
 echo "  URL   : http://${HOST}:${PORT}"
 echo "  Python: ${PYTHON_BIN}"
 echo "  Root  : ${ROOT_DIR}"
-echo "  骑迹  : ${VELOTRACE_URL:-未配置}"
+echo "  VeloTrace: ${VELOTRACE_URL:-未配置}"
 echo "=========================================="
 
 exec "$PYTHON_BIN" "$ROOT_DIR/studio_server.py" --host "$HOST" --port "$PORT"

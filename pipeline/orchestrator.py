@@ -781,7 +781,7 @@ class MultiAgentOrchestrator:
                 summary = f"竖屏 9:16 派生完成：{vres['filename']}（{vres['size_mb']} MB）并已通过自动 QA"
                 self._emit_log(episode_name, run_id, "orchestrator", summary, level="success")
             elif effective_mode == "highlights":
-                self._emit_log(episode_name, run_id, "orchestrator", "导出高光片段（逐镜头调色短片，带校正后的拍摄时间，供骑迹路线影片）")
+                self._emit_log(episode_name, run_id, "orchestrator", "导出高光片段（逐镜头调色短片，带校正后的拍摄时间，供 VeloTrace 路线影片）")
                 hres = self._execute_single_agent(
                     episode_name,
                     run_id,

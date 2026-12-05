@@ -1,8 +1,8 @@
-"""与 VeloTrace（骑迹）互通：按活动读取骑行数据包，转成 GPX 交给现有遥测 / HUD 流程。
+"""与 VeloTrace 互通：按活动读取骑行数据包，转成 GPX 交给现有遥测 / HUD 流程。
 
 两个项目是独立仓库，只通过 HTTP 通信：
-- 骑迹地址依次取 ``VELOTRACE_URL``、桌面版实例登记（``desktop_registry``），都没有时默认 ``http://localhost:8080``。
-- 鉴权：配置了 ``VELOTRACE_API_KEY`` 就用 Key；没配时走骑迹的本地免登录（``/auth/local-sign-in``），
+- VeloTrace 地址依次取 ``VELOTRACE_URL``、桌面版实例登记（``desktop_registry``），都没有时默认 ``http://localhost:8080``。
+- 鉴权：配置了 ``VELOTRACE_API_KEY`` 就用 Key；没配时走 VeloTrace 的本地免登录（``/auth/local-sign-in``），
   令牌缓存到过期前，本地使用无需任何配置。凭据只在服务端使用，不下发浏览器。
 - 数据契约见 VeloTrace 仓库 ``docs/integrate/ride-package.md``（``velotrace.ride-package`` 第 1 版）。
 - 导入结果写入 ``episodes/<期次>/01_analysis/velotrace/``，不碰 ``00_raw``，同名文件不覆盖、递增 ``-v2``。
@@ -75,10 +75,10 @@ def status() -> dict[str, Any]:
 
 
 def parse_activity_ref(text: Any) -> str:
-    """从活动 ID、骑迹活动链接或带 ``velotrace_activity`` 参数的链接中取出活动 ID。"""
+    """从活动 ID、VeloTrace 活动链接或带 ``velotrace_activity`` 参数的链接中取出活动 ID。"""
     raw = str(text or "").strip()
     if not raw:
-        raise ValueError("请填写骑迹活动 ID 或活动链接")
+        raise ValueError("请填写 VeloTrace 活动 ID 或活动链接")
     if raw.startswith(("http://", "https://")):
         parsed = urllib.parse.urlparse(raw)
         query_id = urllib.parse.parse_qs(parsed.query).get("velotrace_activity", [""])[0]
@@ -87,12 +87,12 @@ def parse_activity_ref(text: Any) -> str:
     else:
         candidate = raw
     if not _UUID_RE.fullmatch(candidate):
-        raise ValueError(f"无法识别的骑迹活动：{raw}")
+        raise ValueError(f"无法识别的 VeloTrace 活动：{raw}")
     return candidate.lower()
 
 
 def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False) -> str:
-    """用骑迹本地免登录取访问令牌；缓存到过期前 30 秒。"""
+    """用 VeloTrace 本地免登录取访问令牌；缓存到过期前 30 秒。"""
     with _LOCAL_TOKEN_LOCK:
         if not refresh and _LOCAL_TOKEN["token"] and time.time() < _LOCAL_TOKEN["expires_at"]:
             return str(_LOCAL_TOKEN["token"])
@@ -108,14 +108,14 @@ def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise VeloTraceError(
-                    "骑迹没有开启本地免登录模式（LOCAL_AUTO_SIGN_IN_USERNAME），请改配 VELOTRACE_API_KEY"
+                    "VeloTrace 没有开启本地免登录模式（LOCAL_AUTO_SIGN_IN_USERNAME），请改配 VELOTRACE_API_KEY"
                 ) from exc
-            raise VeloTraceError(f"骑迹本地免登录失败：HTTP {exc.code}") from exc
+            raise VeloTraceError(f"VeloTrace 本地免登录失败：HTTP {exc.code}") from exc
         except urllib.error.URLError as exc:
-            raise VeloTraceError(f"无法连接骑迹（{base_url}）：{exc.reason}") from exc
+            raise VeloTraceError(f"无法连接 VeloTrace（{base_url}）：{exc.reason}") from exc
         token = body.get("access_token") if isinstance(body, dict) else None
         if not token:
-            raise VeloTraceError("骑迹本地免登录没有返回访问令牌")
+            raise VeloTraceError("VeloTrace 本地免登录没有返回访问令牌")
         ttl = float(body.get("expires_in") or 300)
         _LOCAL_TOKEN.update(token=token, expires_at=time.time() + max(0.0, ttl - 30))
         return str(token)
@@ -131,7 +131,7 @@ def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC
     """读取一次骑行的数据包（有 Key 用 Key，否则本地免登录），并检查格式版本。"""
     cfg = get_config()
     if not cfg["base_url"]:
-        raise VeloTraceError("VELOTRACE_URL 不是有效的 http(s) 地址，无法从骑迹导入")
+        raise VeloTraceError("VELOTRACE_URL 不是有效的 http(s) 地址，无法从 VeloTrace 导入")
     activity_id = parse_activity_ref(activity_id)
     url = f"{cfg['base_url']}/api/v1/activities/{activity_id}/ride-package"
     try:
@@ -150,19 +150,19 @@ def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise VeloTraceError(
-                    "骑迹拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）"
+                    "VeloTrace 拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）"
                     if cfg["api_key"]
-                    else "骑迹拒绝了本地免登录令牌"
+                    else "VeloTrace 拒绝了本地免登录令牌"
                 ) from exc
             if exc.code == 404:
-                raise VeloTraceError(f"骑迹中找不到该活动，或它不属于当前账号：{activity_id}") from exc
+                raise VeloTraceError(f"VeloTrace 中找不到该活动，或它不属于当前账号：{activity_id}") from exc
             if exc.code == 429:
-                raise VeloTraceError("骑迹请求过于频繁，请稍后再试") from exc
-            raise VeloTraceError(f"骑迹返回 HTTP {exc.code}") from exc
+                raise VeloTraceError("VeloTrace 请求过于频繁，请稍后再试") from exc
+            raise VeloTraceError(f"VeloTrace 返回 HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
-        raise VeloTraceError(f"无法连接骑迹（{cfg['base_url']}）：{exc.reason}") from exc
+        raise VeloTraceError(f"无法连接 VeloTrace（{cfg['base_url']}）：{exc.reason}") from exc
     except json.JSONDecodeError as exc:
-        raise VeloTraceError("骑迹返回的不是 JSON") from exc
+        raise VeloTraceError("VeloTrace 返回的不是 JSON") from exc
     validate_package(payload)
     return payload
 
@@ -170,7 +170,7 @@ def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC
 def validate_package(payload: Any) -> None:
     """拒绝不认识的格式或版本，避免按错误口径叠加 HUD。"""
     if not isinstance(payload, dict) or payload.get("format") != PACKAGE_FORMAT:
-        raise VeloTraceError("不是骑迹骑行数据包（format 不匹配）")
+        raise VeloTraceError("不是 VeloTrace 骑行数据包（format 不匹配）")
     if payload.get("format_version") not in SUPPORTED_FORMAT_VERSIONS:
         raise VeloTraceError(f"不支持的骑行数据包版本：{payload.get('format_version')}")
     if not isinstance(payload.get("activity"), dict) or not isinstance(payload.get("points"), list):
@@ -328,7 +328,7 @@ def _next_free_stem(out_dir: Path, base: str, suffix: str, content: str) -> tupl
 
 
 def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
-    """把骑迹活动导入期次：保存数据包与 GPX，把 GPX 设为期次遥测文件并记录关联。"""
+    """把 VeloTrace 活动导入期次：保存数据包与 GPX，把 GPX 设为期次遥测文件并记录关联。"""
     activity_id = parse_activity_ref(activity_ref)
     ep_dir = get_episode_dir(episode_name)
     if not ep_dir.is_dir():
@@ -373,11 +373,11 @@ def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
     prev_tel = prev_holder.get("telemetry_file")
     append_production_log(
         episode_name,
-        "关联骑迹活动",
+        "关联 VeloTrace 活动",
         "\n".join(
             [
-                f"- **骑迹活动**：{summary['name']}（`{activity_id}`）",
-                f"- **骑迹链接**：{summary['web_url'] or '无'}",
+                f"- **VeloTrace 活动**：{summary['name']}（`{activity_id}`）",
+                f"- **VeloTrace 链接**：{summary['web_url'] or '无'}",
                 f"- **里程 / 轨迹点**：{summary['distance_km']} km / {summary['gps_point_count']} 个 GPS 点",
                 f"- **传感器**：{', '.join(summary['sensors']) or '无'}",
                 f"- **遥测文件**：`{prev_tel or '无'}` -> `{gpx_path}`" + ("（内容未变，复用）" if gpx_reused else ""),

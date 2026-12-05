@@ -242,7 +242,7 @@ def render_vertical_highlight(
 
     fps = int(shotlist.get("target_fps", 24) or 24)
     out_w, out_h = 1080, 1920
-    # 开场来源选了骑迹实况时，竖屏同样按设置位置放实况（文件缺失直接报错，与横屏一致）
+    # 开场来源选了 VeloTrace 实况时，竖屏同样按设置位置放实况（文件缺失直接报错，与横屏一致）
     film_path = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
     film_position, film_keep_audio = resolve_film_options(state, opts) if film_path is not None else ("intro", False)
     beats = load_json(ep_dir / "01_analysis" / "beats.json", default={}) or {}
@@ -321,7 +321,7 @@ def render_vertical_highlight(
             clip_lookup[str(c.get("filename", ""))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
-    # 骑迹实况：只缩放补边到 1080x1920（竖屏实况铺满，横屏实况上下补黑边）；竖屏全硬切拼接，
+    # VeloTrace 实况：只缩放补边到 1080x1920（竖屏实况铺满，横屏实况上下补黑边）；竖屏全硬切拼接，
     # 实况与相邻镜头之间经黑场衔接：开场实况结尾淡出，片尾实况开头淡入、结尾淡出。
     film_seg: Path | None = None
     film_dur = 0.0
@@ -329,10 +329,10 @@ def render_vertical_highlight(
     film_cache_hit = False
     if film_path is not None:
         _check_cancelled(episode_name)
-        emit_progress(progress_cb, 10, f"规格化竖屏骑迹实况{'开场' if film_position == 'intro' else '片尾'}...")
+        emit_progress(progress_cb, 10, f"规格化竖屏 VeloTrace 实况{'开场' if film_position == 'intro' else '片尾'}...")
 
         def _run_film_cmd(cmd: list[str]) -> None:
-            _run_ffmpeg(cmd, "竖屏骑迹实况规格化失败", episode_name=episode_name)
+            _run_ffmpeg(cmd, "竖屏 VeloTrace 实况规格化失败", episode_name=episode_name)
 
         film_seg, film_dur, film_cache_hit, film_has_audio = prepare_film_segment(
             film_path,
@@ -643,7 +643,7 @@ def render_vertical_highlight(
 
     if overlay_png and overlay_png.is_file():
         final_inputs.extend(["-loop", "1", "-t", f"{total_dur:.4f}", "-i", str(overlay_png)])
-        # 骑迹实况自带标题与仪表，文字包装层在实况段不叠
+        # VeloTrace 实况自带标题与仪表，文字包装层在实况段不叠
         txt_enable = (
             f":enable='not(between(t,{film_window[0]:.4f},{film_window[1]:.4f}))'" if film_window else ""
         )
@@ -705,7 +705,7 @@ def render_vertical_highlight(
             hud_log_desc = f"已叠加 {hud_style}（调色后，offset={hud_offset_sec}s）"
 
     film_log_line = (
-        f"- **骑迹实况**：{'开场' if film_position == 'intro' else '片尾'} `{film_dur:.1f}s`"
+        f"- **VeloTrace 实况**：{'开场' if film_position == 'intro' else '片尾'} `{film_dur:.1f}s`"
         f"（{'保留原声' if film_has_audio else '静音'}，缓存{'复用' if film_cache_hit else '新编'}）\n"
         if film_seg is not None
         else ""

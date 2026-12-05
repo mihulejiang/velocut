@@ -60,21 +60,21 @@
 
 ---
 
-## 与骑迹（VeloTrace）互通
+## 与 VeloTrace 互通
 
-骑迹是独立仓库的骑行轨迹平台。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
+VeloTrace 是独立仓库的骑行轨迹平台。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
 
-- **骑迹 → VeloCut**：骑迹活动页的"用这次骑行剪 vlog"打开 `http://127.0.0.1:8765/?velotrace_activity=<活动 ID>`，自动弹出新建期次并预填活动。
-- **VeloCut → 骑迹**：服务端读取 `GET /api/v1/activities/{id}/ride-package`，把数据包转成带心率、踏频、速度、功率扩展的 GPX，设为期次遥测文件，并记录活动 ID 和回链。
-- **配置**：本地使用无需配置。桌面版先读两边共享的实例登记（见下文「桌面版」），找不到时默认连 `http://localhost:8080`，用骑迹的本地免登录模式取令牌（缓存到过期前）。如果骑迹部署到别处或关闭了免登录，再在 `.env` 里设 `VELOTRACE_URL`、`VELOTRACE_API_KEY`（只勾选 `activities:read`），见 `.env.example`。凭据只在服务端使用，不下发浏览器。
+- **VeloTrace → VeloCut**：VeloTrace 活动页的"用这次骑行剪 vlog"打开 `http://127.0.0.1:8765/?velotrace_activity=<活动 ID>`，自动弹出新建期次并预填活动。
+- **VeloCut → VeloTrace**：服务端读取 `GET /api/v1/activities/{id}/ride-package`，把数据包转成带心率、踏频、速度、功率扩展的 GPX，设为期次遥测文件，并记录活动 ID 和回链。
+- **配置**：本地使用无需配置。桌面版先读两边共享的实例登记（见下文「桌面版」），找不到时默认连 `http://localhost:8080`，用 VeloTrace 的本地免登录模式取令牌（缓存到过期前）。如果 VeloTrace 部署到别处或关闭了免登录，再在 `.env` 里设 `VELOTRACE_URL`、`VELOTRACE_API_KEY`（只勾选 `activities:read`），见 `.env.example`。凭据只在服务端使用，不下发浏览器。
 - **落盘位置**：导入的数据保存在 `episodes/<期次>/01_analysis/velotrace/`，不写 `00_raw`；内容变化时按 `-v2` 递增另存。该目录含个人 GPS 轨迹，已加入 `.gitignore`。
 - **校时**：导入只提供遥测，HUD 叠加前仍须完成 ≥2 个视觉事件点校时。
-- **契约**：`velotrace.ride-package` 第 1 版，定义在骑迹仓库的 `docs/integrate/ride-package.md`。遇到不认识的格式或版本时直接拒绝。
-- **骑迹骑行实况 → 开场 / 片尾**：在骑迹「骑行实况」导出 MP4，在渲染面板「开场来源」点「导入骑迹实况」上传（存到 `01_analysis/velotrace/film-vN.*`，不覆盖），开场来源自动切到「骑迹实况」。实况自带数据仪表，所以不调色、不叠 VeloCut HUD；画面按成片分辨率与帧率缩放补边，照常参与转场。选了实况但文件缺失时渲染直接报错，不退回轨迹开场。
+- **契约**：`velotrace.ride-package` 第 1 版，定义在 VeloTrace 仓库的 `docs/integrate/ride-package.md`。遇到不认识的格式或版本时直接拒绝。
+- **VeloTrace 骑行实况 → 开场 / 片尾**：在 VeloTrace「骑行实况」导出 MP4，在渲染面板「开场来源」点「导入 VeloTrace 实况」上传（存到 `01_analysis/velotrace/film-vN.*`，不覆盖），开场来源自动切到「VeloTrace 实况」。实况自带数据仪表，所以不调色、不叠 VeloCut HUD；画面按成片分辨率与帧率缩放补边，照常参与转场。选了实况但文件缺失时渲染直接报错，不退回轨迹开场。
   - **位置**（`film_position`）：「开场」替代内置 2D 轨迹开场；「片尾」接在正片之后（默认 0.5 秒叠化进入，结尾淡出），开场按原逻辑处理；同时有片尾骑行账单卡时顺序为 正片 → 实况 → 账单卡。
   - **原声**（`film_keep_audio`，默认关）：默认去掉原声换静音（避免与配乐冲突）；勾选「保留实况原声」后用实况原声（规格化为 48k 立体声，按片段时长补齐），配乐在实况段按与镜头闪避相同的包络压低约 12 dB；实况本身没有音轨时仍是静音。
   - **竖屏**：竖屏高光派生同样按所选位置放入实况，缩放补边到 1080×1920——竖屏实况铺满，横屏实况上下补黑边；与相邻镜头硬切，经淡入淡出衔接。
-- **高光片段 → 骑迹路线影片**：渲染面板「导出高光片段」（需闸门 1 已批准）按分镜逐镜头导出调色短片到 `03_export/highlights-vN/`，不叠 HUD、不加淡入淡出，默认 1920×1080 H.264，附 `highlights.json` 清单。每段写入真实拍摄时间：原片 `creation_time` + 镜头入点 + 已核验的 `offset_sec`，入点挪到整秒（MP4 只记整秒）；文件名为骑行当地时间的 `VID_YYYYMMDD_HHMMSS_<镜头号>.mp4`（时区取骑迹活动，没有时按原片文件名推算）。在骑迹「骑行实况 → 相机片段」选这些文件即可按时间自动落到路线上；未完成 HUD 校时的期次按相机时钟导出，骑迹里可能要手动调偏移。
+- **高光片段 → VeloTrace 路线影片**：渲染面板「导出高光片段」（需闸门 1 已批准）按分镜逐镜头导出调色短片到 `03_export/highlights-vN/`，不叠 HUD、不加淡入淡出，默认 1920×1080 H.264，附 `highlights.json` 清单。每段写入真实拍摄时间：原片 `creation_time` + 镜头入点 + 已核验的 `offset_sec`，入点挪到整秒（MP4 只记整秒）；文件名为骑行当地时间的 `VID_YYYYMMDD_HHMMSS_<镜头号>.mp4`（时区取 VeloTrace 活动，没有时按原片文件名推算）。在 VeloTrace「骑行实况 → 相机片段」选这些文件即可按时间自动落到路线上；未完成 HUD 校时的期次按相机时钟导出，VeloTrace 里可能要手动调偏移。
 
 ## 桌面版（macOS / Windows）
 
@@ -90,7 +90,7 @@
 - **数据目录**：macOS `~/Library/Application Support/VeloCut`，Windows `%LOCALAPPDATA%\VeloCut`；含 `episodes/`、`presets/`、`assets/bgm/`、`logs/`。可用环境变量 `VELOCUT_DATA_DIR` 或该目录下 `launcher.json` 的 `data_dir` 改到别处；卸载不删除数据。
 - **随包内容**：Python 3.13 与依赖（`requirements-desktop.txt`）、FFmpeg / FFprobe 9.1 静态构建（GPL）、16 首 CC0 / CC BY 配乐；第三方许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。NCS 曲目不可再分发，不在安装包内。
 - **硬件编码**：macOS 用 VideoToolbox；Windows 依次试 NVENC / QSV / AMF，都不可用时回退 libx264。
-- **与骑迹联动**：两个桌面版同时运行时，各自把地址写入共享登记目录（macOS `~/Library/Application Support/Velo/instances`，Windows `%LOCALAPPDATA%\Velo\instances`），对方经健康检查确认后直接连上，端口顺延也不用配置。显式设置的 `VELOTRACE_URL` 优先于登记。格式见骑迹仓库 `docs/integrate/velocut-bridge.md`。
+- **与 VeloTrace 联动**：两个桌面版同时运行时，各自把地址写入共享登记目录（macOS `~/Library/Application Support/Velo/instances`，Windows `%LOCALAPPDATA%\Velo\instances`），对方经健康检查确认后直接连上，端口顺延也不用配置。显式设置的 `VELOTRACE_URL` 优先于登记。格式见 VeloTrace 仓库 `docs/integrate/velocut-bridge.md`。
 - **构建**：`python3 desktop/build.py --bgm-dir <配乐目录>`（需 `uv`、`npm`；Windows 另需 Inno Setup）。CI 见 `.github/workflows/desktop-release.yml`：手动运行产出 artifact，推送 `v*` 标签时生成草稿 Release；配乐从本仓库 `bgm-v1` Release 的 `velocut-bgm-redistributable.zip` 下载。
 
 ## 环境基线与快速开始
