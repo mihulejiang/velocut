@@ -2,7 +2,7 @@
 
 - **制定日期**：2026-11-22
 - **适用对象**：Insta360 GO Ultra 横屏（`16:9`）骑行素材 + `.fit`/`.gpx` 骑行数据
-- **配套基线**：[REQUIREMENTS.md](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/REQUIREMENTS.md)
+- **配套基线**：[REQUIREMENTS.md](REQUIREMENTS.md)
 
 ---
 

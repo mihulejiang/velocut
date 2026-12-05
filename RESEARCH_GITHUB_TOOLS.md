@@ -2,7 +2,7 @@
 
 - **调研日期**：2026-11-23
 - **调研目标**：核实 GitHub 是否存在可一站式完成 **“骑行高光筛选 + `.fit`/`.gpx` 仪表盘同步 + BGM 节奏卡点 + 通透 HDR 调色”**（SAFA Brian 风格横屏 `16:9` 骑行 Vlog）的开源工具。
-- **关联规范**：[REQUIREMENTS.md](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/REQUIREMENTS.md)、[WORKFLOW_SPEC.md](file:///Users/liyongxing/AI/AI%20Materials/Personal%20vlog/WORKFLOW_SPEC.md)
+- **关联规范**：[REQUIREMENTS.md](REQUIREMENTS.md)、[WORKFLOW_SPEC.md](WORKFLOW_SPEC.md)
 
 ---
 
