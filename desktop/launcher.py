@@ -88,13 +88,9 @@ def open_folder(path: Path) -> None:
 
 
 def _tray_icon_image() -> Any:
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle((4, 4, 60, 60), radius=14, fill=(255, 106, 0, 255))
-    draw.polygon([(24, 18), (24, 46), (46, 32)], fill=(255, 255, 255, 255))
-    return img
+    return Image.open(Path(__file__).with_name("icon.png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
 
 
 _TRAY: dict[str, Any] = {"icon": None}

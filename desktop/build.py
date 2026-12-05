@@ -167,14 +167,9 @@ def fetch_ffmpeg(bin_dir: Path) -> None:
 
 
 def make_icon(python: Path, target: Path) -> None:
-    script = (
-        "import sys; from PIL import Image, ImageDraw\n"
-        "img = Image.new('RGBA', (1024, 1024), (0, 0, 0, 0)); d = ImageDraw.Draw(img)\n"
-        "d.rounded_rectangle((64, 64, 960, 960), radius=220, fill=(255, 106, 0, 255))\n"
-        "d.polygon([(384, 288), (384, 736), (736, 512)], fill=(255, 255, 255, 255))\n"
-        "img.save(sys.argv[1])\n"
-    )
-    run(python, "-c", script, target)
+    """用安装包自带的 Pillow 把 ``desktop/icon.png`` 转成 .icns / .ico。"""
+    script = "import sys; from PIL import Image\nImage.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])\n"
+    run(python, "-c", script, ROOT / "desktop" / "icon.png", target)
 
 
 def package_mac(stage: Path, app_version: str) -> Path:
