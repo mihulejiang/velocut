@@ -44,6 +44,13 @@ Name: "{group}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 Name: "{userstartup}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Tasks: autostart
 
+[Registry]
+; velocut:// app links (desktop/electron/main.js): Windows starts VeloCut.exe with the link as an argument.
+Root: HKCU; Subkey: "Software\Classes\velocut"; ValueType: string; ValueName: ""; ValueData: "URL:VeloCut Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\velocut"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\velocut\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\VeloCut.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\velocut\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\VeloCut.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloCut}"; Flags: nowait postinstall skipifsilent
 

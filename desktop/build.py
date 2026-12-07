@@ -189,7 +189,12 @@ def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
     npm, npx = ("npm.cmd", "npx.cmd") if IS_WIN else ("npm", "npx")
     run(npm, "ci", "--no-audit", "--no-fund", cwd=shell)
     target = "win32" if IS_WIN else "darwin"
-    mac_only = [] if IS_WIN else ["--app-bundle-id=io.github.velocut.desktop"]
+    # --protocol 把 velocut:// 写进 Info.plist 的 CFBundleURLTypes（应用间链接）；Windows 由 velocut.iss 写注册表
+    mac_only = [] if IS_WIN else [
+        "--app-bundle-id=io.github.velocut.desktop",
+        "--protocol=velocut",
+        "--protocol-name=VeloCut",
+    ]
     run(
         npx,
         "--no-install",
