@@ -1,5 +1,5 @@
 // VeloCut desktop shell: runs desktop/launcher.py (the studio server) and shows the app in a native window.
-const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, net, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -203,6 +203,74 @@ function showWindow() {
   win.focus()
 }
 
+// New-version check against the project's GitHub Releases (published vX.Y.Z tags only). The app does not update
+// itself: it offers to open the release page, where the installer is downloaded by hand.
+const RELEASES_API = 'https://api.github.com/repos/mihulejiang/velocut/releases?per_page=20'
+
+function versionParts(tag) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag)
+  return match ? match.slice(1).map(Number) : null
+}
+
+function isNewer(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i]
+  return false
+}
+
+// The newest published, non-prerelease release with a vX.Y.Z tag, or null.
+async function latestRelease() {
+  const response = await net.fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
+  if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`)
+  let latest = null
+  for (const release of await response.json()) {
+    const parts = !release.draft && !release.prerelease && versionParts(release.tag_name)
+    if (!parts || !String(release.html_url).startsWith('https://github.com/')) continue
+    if (!latest || isNewer(parts, latest.parts)) latest = { parts, version: parts.join('.'), url: release.html_url }
+  }
+  return latest
+}
+
+function messageBox(options) {
+  return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)
+}
+
+// At startup it stays silent unless a newer version exists; from the menu (`manual`) it also reports
+// "up to date" and failures.
+async function checkForUpdates(manual) {
+  const zh = app.getLocale().startsWith('zh')
+  const current = app.getVersion()
+  try {
+    const latest = await latestRelease()
+    if (latest && isNewer(latest.parts, versionParts(current) || [0, 0, 0])) {
+      const { response } = await messageBox({
+        type: 'info',
+        buttons: zh ? ['下载', '稍后'] : ['Download', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+        message: zh ? `VeloCut ${latest.version} 已发布` : `VeloCut ${latest.version} is available`,
+        detail: zh
+          ? `当前版本 ${current}。下载安装包，退出 VeloCut 后安装新版；数据会保留。`
+          : `You have ${current}. Download it, quit VeloCut and install it; your data is kept.`,
+      })
+      if (response === 0) shell.openExternal(latest.url)
+    } else if (manual) {
+      await messageBox({
+        type: 'info',
+        message: zh ? `VeloCut ${current} 已是最新版本` : `VeloCut ${current} is up to date`,
+      })
+    }
+  } catch (error) {
+    console.error(`Update check failed: ${error.message}`)
+    if (manual) {
+      await messageBox({
+        type: 'warning',
+        message: zh ? '无法检查更新' : 'Could not check for updates',
+        detail: error.message,
+      })
+    }
+  }
+}
+
 function buildMenu() {
   const view = [{ role: 'reload' }, { role: 'forceReload' }]
   if (!app.isPackaged) view.push({ role: 'toggleDevTools' })
@@ -220,6 +288,10 @@ function buildMenu() {
     { role: 'editMenu' },
     { label: 'View', submenu: view },
     { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [{ label: 'Check for Updates…', click: () => checkForUpdates(true) }],
+    },
   ]
   if (isMac) template.unshift({ role: 'appMenu' })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
@@ -274,5 +346,6 @@ if (!app.requestSingleInstanceLock()) {
     windowAllowed = true
     createWindow(pendingPath)
     pendingPath = null
+    if (app.isPackaged) checkForUpdates(false) // unpacked dev runs carry no real version
   })
 }
