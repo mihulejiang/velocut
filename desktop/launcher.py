@@ -1,7 +1,12 @@
-"""VeloCut 桌面版启动器：启动本机服务、登记实例、打开浏览器，并在系统托盘提供打开 / 退出。
+"""VeloCut 桌面版启动器：启动本机服务并登记实例。
 
-源码运行：``python desktop/launcher.py``（数据默认放到用户数据目录，见下）。
-打包后由 PyInstaller 生成的可执行文件直接运行本模块。
+默认（源码运行）：打开浏览器并运行到 SIGINT / SIGTERM。``--shell``（由 Electron 外壳启动）：不打开浏览器，服务可访问后
+向 stdout 写一行 JSON ``{"event": "ready", "url": ..., "data_dir": ...}``，stdin 到达 EOF（或收到 SIGINT / SIGTERM）时退出。
+已有实例在运行时不再启动：默认模式在浏览器打开它，``--shell`` 输出它的 ready 行，均以 0 退出。
+服务线程意外退出时返回 1，以免外壳把崩溃当作交给已运行实例。
+
+源码运行：``python3 desktop/launcher.py [--shell]``（数据默认放到用户数据目录，见下）。
+安装包由自带的 Python 运行本文件（``python -I desktop/launcher.py --shell``）。
 
 数据目录优先级：环境变量 ``VELOCUT_DATA_DIR`` → ``<应用数据>/VeloCut/launcher.json`` 中的 ``data_dir``
 → ``<应用数据>/VeloCut``（macOS ``~/Library/Application Support``，Windows ``%LOCALAPPDATA%``）。
@@ -76,34 +81,11 @@ def redirect_output(log_dir: Path) -> None:
     sys.stderr = stream
 
 
-def open_folder(path: Path) -> None:
-    import subprocess
-
-    if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
-    elif os.name == "nt":
-        os.startfile(str(path))  # type: ignore[attr-defined]
-    else:
-        subprocess.run(["xdg-open", str(path)], check=False)
-
-
-def _tray_icon_image() -> Any:
-    from PIL import Image
-
-    return Image.open(Path(__file__).with_name("icon.png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
-
-
-_TRAY: dict[str, Any] = {"icon": None}
-
-
 def install_signal_handlers(stop: threading.Event) -> None:
     """SIGTERM / SIGINT（系统关机、kill、Ctrl+C）时走正常退出流程，删除登记文件。"""
 
     def _handler(_signum: int, _frame: Any) -> None:
         stop.set()
-        icon = _TRAY.get("icon")
-        if icon is not None:
-            icon.stop()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -112,44 +94,42 @@ def install_signal_handlers(stop: threading.Event) -> None:
             pass
 
 
-def run_tray(url: str, data_dir: Path, stop: threading.Event) -> bool:
-    """显示托盘图标并阻塞到用户选择退出；pystray 不可用时返回 False（调用方改为无托盘运行）。"""
-    try:
-        import pystray
-    except ImportError:  # 当前系统没有可用的托盘后端，不带托盘运行
-        return False
+def stop_on_stdin_eof(stdin: Any, stop: threading.Event) -> None:
+    """父进程关闭 stdin 时置位 ``stop``（Electron 外壳退出时会关闭，Windows 同样适用）。"""
 
-    def _quit(icon: Any, _item: Any) -> None:
-        stop.set()
-        icon.stop()
+    def _watch() -> None:
+        try:
+            while stdin.read(65536):
+                pass
+        finally:
+            stop.set()
 
-    icon = pystray.Icon(
-        "VeloCut",
-        _tray_icon_image(),
-        "VeloCut",
-        menu=pystray.Menu(
-            pystray.MenuItem("打开 VeloCut", lambda *_: webbrowser.open(url), default=True),
-            pystray.MenuItem("打开数据目录", lambda *_: open_folder(data_dir)),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("退出", _quit),
-        ),
-    )
-    _TRAY["icon"] = icon
-    icon.run()
-    return True
+    threading.Thread(target=_watch, name="velocut-stdin", daemon=True).start()
+
+
+def announce_ready(stdout: Any, url: str, data_dir: Path) -> None:
+    """告诉 Electron 外壳界面地址：这是写到原始 stdout 的唯一一行。"""
+    stdout.write(json.dumps({"event": "ready", "url": url, "data_dir": str(data_dir)}) + "\n")
+    stdout.flush()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    no_browser = "--no-browser" in args
-    no_tray = "--no-tray" in args
+    shell = "--shell" in args
+    # 在 redirect_output 之前保存：外壳从 stdout 读 ready 行，并通过关闭 stdin 让本进程退出
+    shell_stdin, shell_stdout = sys.stdin, sys.stdout
 
     existing = desktop_registry.read_instance("velocut")
     if existing:
-        if not no_browser:
+        if shell:
+            announce_ready(shell_stdout, existing["url"], resolve_data_dir())
+        else:
             webbrowser.open(existing["url"])
         return 0
 
+    stop = threading.Event()
+    if shell:  # 一开始就监听，外壳在启动期间退出时，服务起来后也会立即停止
+        stop_on_stdin_eof(shell_stdin, stop)
     data_dir = resolve_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     os.environ["VELOCUT_DATA_DIR"] = str(data_dir)
@@ -172,19 +152,20 @@ def main(argv: Optional[list[str]] = None) -> int:
         version=__version__,
         started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
-    stop = threading.Event()
     install_signal_handlers(stop)
     try:
-        if not no_browser:
+        if shell:
+            announce_ready(shell_stdout, url, data_dir)
+        else:
             webbrowser.open(url)
-        if no_tray or not run_tray(url, data_dir, stop):
-            while not stop.wait(0.5):
-                pass
+        while not stop.wait(0.5) and worker.is_alive():
+            pass
     finally:
         desktop_registry.remove_instance("velocut")
         server.shutdown()
         server.server_close()
-    return 0
+    # 服务线程自行退出时返回非 0，以免外壳误当作交给已运行的实例
+    return 0 if stop.is_set() else 1
 
 
 if __name__ == "__main__":

@@ -1,16 +1,17 @@
 """构建当前平台的 VeloCut 桌面安装包。
 
-macOS：``build/desktop/VeloCut-<版本>-macos-<arch>.dmg``（菜单栏常驻的 ``.app``）。
+macOS：``build/desktop/VeloCut-<版本>-macos-<arch>.dmg``。
 Windows：``build/desktop/VeloCut-<版本>-windows-x64-setup.exe``（Inno Setup，按用户安装，无需管理员）。
 
-安装包自带 Python（uv 提供的 python-build-standalone）、``requirements-desktop.txt`` 中的依赖、已构建的前端、
+程序是 Electron 外壳（``desktop/electron``，用 @electron/packager 打包），在自己的窗口里显示 VeloCut 工作台。
+外壳的 ``resources/velocut`` 目录自带 Python（uv 提供的 python-build-standalone）、``requirements-desktop.txt`` 中的依赖、已构建的前端、
 FFmpeg / FFprobe 静态构建（GPL）与可再分发的配乐（只收 CC0 / CC BY，NCS 等不可再分发的曲目不进安装包）。
 
 用法::
 
     python3 desktop/build.py [--skip-frontend] [--bgm-dir 目录]
 
-需要 PATH 上有 ``uv`` 与 ``npm``；Windows 另需 Inno Setup 的 ``iscc``。
+需要 PATH 上有 ``uv`` 与 ``npm``（npm 同时为外壳安装 Electron）；Windows 另需 Inno Setup 的 ``iscc``。
 配乐音频不入库：默认从 ``assets/bgm`` 取，CI 中用 ``--bgm-dir`` 指向解压后的曲库。
 """
 
@@ -115,6 +116,8 @@ def stage_python(dest: Path) -> Path:
 
 def copy_app(app: Path, bgm_dir: Path) -> None:
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "build", "vendor")
+    # Electron 外壳（含 node_modules）由 packager 单独打包，不进 Python 应用目录
+    ignore_desktop = shutil.ignore_patterns("__pycache__", "*.pyc", "build", "vendor", "electron")
     app.mkdir(parents=True)
     for name in APP_FILES:
         shutil.copy2(ROOT / name, app / name)
@@ -122,7 +125,7 @@ def copy_app(app: Path, bgm_dir: Path) -> None:
         if (ROOT / name).is_file():
             shutil.copy2(ROOT / name, app / name)
     for name in APP_DIRS:
-        shutil.copytree(ROOT / name, app / name, ignore=ignore)
+        shutil.copytree(ROOT / name, app / name, ignore=ignore_desktop if name == "desktop" else ignore)
     copy_bgm(bgm_dir, app / "assets" / "bgm")
 
 
@@ -166,53 +169,69 @@ def fetch_ffmpeg(bin_dir: Path) -> None:
             raise SystemExit(f"FFmpeg 安装包里没有 {tool}")
 
 
-def make_icon(python: Path, target: Path) -> None:
-    """用安装包自带的 Pillow 把 ``desktop/icon.png`` 转成 .icns / .ico。"""
-    script = "import sys; from PIL import Image\nImage.open(sys.argv[1]).convert('RGBA').save(sys.argv[2])\n"
+def make_icons(python: Path) -> Path:
+    """用安装包自带的 Pillow 把 ``desktop/icon.png`` 渲染成应用图标（macOS .icns，Windows .ico）。"""
+    script = (
+        "import sys; from PIL import Image\n"
+        "img = Image.open(sys.argv[1]).convert('RGBA')\n"
+        "side = max(img.size); canvas = Image.new('RGBA', (side, side), (0, 0, 0, 0))\n"
+        "canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))\n"
+        "canvas.resize((1024, 1024)).save(sys.argv[2])\n"
+    )
+    target = OUT / ("velocut.ico" if IS_WIN else "velocut.icns")
     run(python, "-c", script, ROOT / "desktop" / "icon.png", target)
+    return target
 
 
-def package_mac(stage: Path, app_version: str) -> Path:
-    bundle = OUT / "VeloCut.app"
-    contents = bundle / "Contents"
-    (contents / "MacOS").mkdir(parents=True)
-    shutil.move(str(stage), contents / "Resources")
-    make_icon(contents / "Resources" / "python" / "bin" / "python3", contents / "Resources" / "velocut.icns")
-    launcher = contents / "MacOS" / "VeloCut"
-    launcher.write_text(
-        '#!/bin/sh\nDIR="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
-        'exec "$DIR/python/bin/python3" -I "$DIR/app/desktop/launcher.py" "$@"\n',
-        encoding="utf-8",
+def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
+    """打包 Electron 外壳，再把 ``resources`` 移进去作为 ``velocut``；返回 packager 输出目录。"""
+    shell = ROOT / "desktop" / "electron"
+    npm, npx = ("npm.cmd", "npx.cmd") if IS_WIN else ("npm", "npx")
+    run(npm, "ci", "--no-audit", "--no-fund", cwd=shell)
+    target = "win32" if IS_WIN else "darwin"
+    mac_only = [] if IS_WIN else ["--app-bundle-id=io.github.velocut.desktop"]
+    run(
+        npx,
+        "--no-install",
+        "electron-packager",
+        shell,
+        "VeloCut",
+        f"--platform={target}",
+        f"--arch={arch()}",
+        f"--app-version={app_version}",
+        *mac_only,
+        f"--icon={icon}",
+        "--asar",
+        f"--out={OUT / 'packager'}",
+        "--overwrite",
+        cwd=shell,
     )
-    launcher.chmod(0o755)
-    (contents / "Info.plist").write_text(
-        f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>VeloCut</string>
-  <key>CFBundleDisplayName</key><string>VeloCut</string>
-  <key>CFBundleIdentifier</key><string>io.github.velocut.desktop</string>
-  <key>CFBundleVersion</key><string>{app_version}</string>
-  <key>CFBundleShortVersionString</key><string>{app_version}</string>
-  <key>CFBundleExecutable</key><string>VeloCut</string>
-  <key>CFBundleIconFile</key><string>velocut.icns</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-""",
-        encoding="utf-8",
-    )
+    app_dir = OUT / "packager" / f"VeloCut-{target}-{arch()}"
+    # 用移动而不是 --extra-resource：packager 以 fs.cp 复制，会把 Python 目录里的相对符号链接改写成指向本构建目录的绝对路径
+    resources_dir = app_dir / "resources" if IS_WIN else app_dir / "VeloCut.app" / "Contents" / "Resources"
+    shutil.move(resources, resources_dir / "velocut")
+    return app_dir
+
+
+def package_mac(app_dir: Path, app_version: str) -> Path:
+    bundle = app_dir / "VeloCut.app"
+    # 沿用原 .app 的最低系统版本 macOS 14（高于 Electron 自身的最低要求）
+    run("plutil", "-replace", "LSMinimumSystemVersion", "-string", "14.0", bundle / "Contents" / "Info.plist")
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc 签名：arm64 可执行文件必须带签名
     dmg = OUT / f"VeloCut-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloCut", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)
     return dmg
 
 
-def package_windows(stage: Path, app_version: str) -> Path:
-    make_icon(stage / "python" / "python.exe", stage / "velocut.ico")
-    run("iscc", f"/DAppVersion={app_version}", f"/DStageDir={stage}", f"/DOutputDir={OUT}", ROOT / "desktop" / "velocut.iss")
+def package_windows(app_dir: Path, icon: Path, app_version: str) -> Path:
+    run(
+        "iscc",
+        f"/DAppVersion={app_version}",
+        f"/DAppDir={app_dir}",
+        f"/DIconFile={icon}",
+        f"/DOutputDir={OUT}",
+        ROOT / "desktop" / "velocut.iss",
+    )
     return OUT / f"VeloCut-{app_version}-windows-x64-setup.exe"
 
 
@@ -229,11 +248,13 @@ def main() -> int:
     OUT.mkdir(parents=True)
     if not args.skip_frontend:
         build_frontend()
-    stage = OUT / "stage"
-    stage_python(stage / "python")
-    copy_app(stage / "app", args.bgm_dir.resolve())
-    fetch_ffmpeg(stage / "app" / "bin")
-    artifact = package_mac(stage, app_version) if IS_MAC else package_windows(stage, app_version)
+    resources = OUT / "stage" / "velocut"
+    python = stage_python(resources / "python")
+    copy_app(resources / "app", args.bgm_dir.resolve())
+    fetch_ffmpeg(resources / "app" / "bin")
+    icon = make_icons(python)
+    app_dir = package_electron(resources, icon, app_version)
+    artifact = package_mac(app_dir, app_version) if IS_MAC else package_windows(app_dir, icon, app_version)
     print(f"Built {artifact}", flush=True)
     return 0
 

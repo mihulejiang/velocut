@@ -1,0 +1,18 @@
+{
+  "name": "velocut-desktop",
+  "productName": "VeloCut",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.6.1"
+  }
+}

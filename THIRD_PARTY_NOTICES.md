@@ -8,14 +8,12 @@ VeloCut 桌面安装包（GitHub Release 中的 `.dmg` / `-setup.exe`）随附�
 | --- | --- | --- | --- |
 | FFmpeg / FFprobe（macOS） | 9.1 静态构建 | GPL-3.0-or-later（启用 libx264 等 GPL 组件） | 构建：<https://ffmpeg.martin-riedl.de/>；源码：<https://ffmpeg.org/download.html> |
 | FFmpeg / FFprobe（Windows） | 9.1 essentials | GPL-3.0-or-later | 构建：<https://www.gyan.dev/ffmpeg/builds/>；源码：<https://ffmpeg.org/download.html> |
+| Electron（窗口外壳，含 Chromium） | 45.6.1（见 `desktop/electron/package-lock.json`） | MIT；Chromium 及其组件各自的许可（BSD-3-Clause 等） | <https://github.com/electron/electron> |
 | CPython（python-build-standalone） | 3.13 | PSF-2.0（及其内置组件各自的许可） | <https://github.com/astral-sh/python-build-standalone> |
 | NumPy | 见 `requirements-desktop.txt` | BSD-3-Clause | <https://numpy.org/> |
 | SciPy | 同上 | BSD-3-Clause | <https://scipy.org/> |
 | Pillow | 同上 | MIT-CMU | <https://python-pillow.org/> |
-| pystray | 同上 | LGPL-3.0 | <https://github.com/moses-palmer/pystray> |
-| PyObjC（仅 macOS） | 同上 | MIT | <https://github.com/ronaldoussoren/pyobjc> |
 | Send2Trash（仅 Windows） | 同上 | BSD-3-Clause | <https://github.com/arsenetar/send2trash> |
-| six | 同上 | MIT | <https://github.com/benjaminp/six> |
 
 FFmpeg 以独立可执行文件形式随附，VeloCut 通过子进程调用，不链接其库。按 GPL 要求，上表给出了对应版本的源码获取方式。
 

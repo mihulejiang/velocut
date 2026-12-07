@@ -1,6 +1,6 @@
 # VeloCut × VeloTrace 桌面版发布改造方案
 
-- **状态**：2026-12-03 用户确认 D1、D2、D4、D6 并要求开始执行；实施进度见第 9 节。
+- **状态**：2026-12-03 用户确认 D1、D2、D4、D6 并要求开始执行；2026-12-06 用户把界面形态改为 Electron 独立窗口（D1a，取代 D1）；实施进度见第 9 节。
 - **适用范围**：VeloCut（本仓库）与 VeloTrace（`~/Documents/Biking/Bike route/velotrace`，Endurain v0.21.0 的 AGPL-3.0 分支）。
 - **用户目标（原话要点）**：两个项目上线 GitHub，用户直接下载 Release 安装到本机；数据全存用户本地；支持 macOS 和 Windows；两个都装时可以互相联动。
 - **标记说明**：「已查证」= 本次读代码确认；「AI 建议」= 待用户决定的推荐；「待验证」= 需要原型实测。
@@ -223,7 +223,8 @@ P2 与 P3 可并行。
 
 | # | 决定 | 用户选择 | 对方案的影响 |
 | --- | --- | --- | --- |
-| D1 | 界面形态 | 按 AI 推荐：托盘启动器 + 系统浏览器（方案 A） | 3.1 节按 A 实施 |
+| D1 | 界面形态 | 按 AI 推荐：托盘启动器 + 系统浏览器（方案 A） | 3.1 节按 A 实施。**已被 D1a 取代（2026-12-06）** |
+| D1a | 界面形态（2026-12-06 改） | 用户决定：改为 Electron 外壳独立窗口（方案 C，参照 VeloTrace 同日改动），取代 D1 的托盘 + 系统浏览器 | 理由：用户期望有自己窗口和 Dock / 任务栏图标的桌面程序。去掉托盘；Python 后端与数据层不变；包体积增加约一个 Electron；实施见 9.5 节 |
 | D2 | 代码签名 | 不购买签名，原话：“这是纯本地使用项目” | P5 不做签名与公证；P6 用户文档必须写明 mac 首次打开放行（右键打开或系统设置 → 隐私与安全性）与 Windows SmartScreen“仍要运行”步骤；需注意未签名包更易被杀毒软件误报 |
 | D4 | 曲库是否随包 | 配乐随程序附带 | 安装包附带曲库并在关于页与 `THIRD_PARTY_NOTICES.md` 写明署名；**例外见 6.3** |
 | D6 | 首发范围 | 两个平台、两个程序同时首发 | P2、P3 都是首发前必做；P6 冒烟需覆盖 mac 与 Windows 两端联动 |
@@ -308,6 +309,13 @@ P2 与 P3 可并行。
 ### 9.4 未完成 / 未验证
 
 - Windows 端全部未实测（安装、PG、libmagic、硬件编码、中文路径、Inno Setup）；CI 未在 GitHub 上跑过。
-- 托盘菜单（pystray）未手动点测；Safari 未测；VeloCut 用 FFmpeg 9.1 完整出片（HUD、调色、混音）未跑真实期次。
-- 已知限制：macOS 上应用已在运行时再次双击 `.app` 只会激活已有进程，不会重新打开浏览器，需从菜单栏图标打开；升级后新版附带的配乐会补进数据目录，但已有的 `catalog.json` 不会被覆盖，新曲目不会自动出现在曲库列表里。
+- 托盘菜单（pystray）未手动点测（2026-12-06 起托盘已移除，见 9.5）；Safari 未测；VeloCut 用 FFmpeg 9.1 完整出片（HUD、调色、混音）未跑真实期次。
+- 已知限制：macOS 上应用已在运行时再次双击 `.app` 只会激活已有进程，不会重新打开浏览器，需从菜单栏图标打开（2026-12-06 状态：改为 Electron 单实例窗口后已解决，再次启动会显示已有窗口，见 9.5）；升级后新版附带的配乐会补进数据目录，但已有的 `catalog.json` 不会被覆盖，新曲目不会自动出现在曲库列表里。
 - 待用户决定：D3 许可证（VeloCut 仓库尚无 `LICENSE`，构建脚本在有该文件时才随包）、D5 Intel Mac、D7 仓库历史、NCS 4 首不随包的处理、配乐包上传为 `bgm-v1` Release 资产、建仓 / 提交 / 推送。
+
+### 9.5 改为 Electron 独立窗口（2026-12-06，D1a）
+
+- **外壳**：`desktop/electron`（Electron 45.6.1，单实例），启动 `<resources>/velocut/python/bin/python3`（Windows `python\python.exe`）`-I <resources>/velocut/app/desktop/launcher.py --shell`，在自己的窗口加载工作台；File 菜单「打开数据目录」。macOS 关窗口后继续运行，点 Dock 图标重开，Cmd+Q 退出；Windows 关窗口即退出。窗口数据在默认位置下的 `window/`。
+- **`--shell` 协议**：launcher 就绪后向 stdout 写一行 ready JSON（地址、数据目录），stdin 关闭即停止服务。
+- **打包**：`desktop/build.py` 先把 Python 与应用暂存到 `stage/velocut/`，用 @electron/packager 打包外壳，再把 `velocut/` 移入 `VeloCut.app/Contents/Resources`（Windows `resources`）。不用 packager 的 `--extra-resource`：它用 fs.cp 复制，会把 Python 目录里的相对符号链接改写成构建机绝对路径（VeloTrace 已实测）。`desktop/electron` 不进应用目录；macOS 用 `plutil` 保持最低 14.0，不再手写 Info.plist 与 shell 启动脚本；Inno Setup 改为打包 packager 输出并启动 `VeloCut.exe`。
+- **去掉托盘**：不再依赖 pystray / PyObjC，也不再打开默认浏览器。

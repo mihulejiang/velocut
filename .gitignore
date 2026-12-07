@@ -6,6 +6,7 @@
 
 # Frontend build deps & tsbuildinfo
 frontend/node_modules/
+desktop/electron/node_modules/
 frontend/*.tsbuildinfo
 
 # Python virtualenvs & caches

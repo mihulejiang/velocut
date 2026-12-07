@@ -88,12 +88,12 @@ VeloTrace 是独立仓库的骑行轨迹平台。两边只通过 HTTP 通信，�
 | Windows 10/11 x64 | `VeloCut-<版本>-windows-x64-setup.exe`（按用户安装，无需管理员） |
 
 - **首次打开**：安装包未做代码签名。macOS 若拒绝打开，到「系统设置 → 隐私与安全性」点「仍要打开」，或执行一次 `xattr -dr com.apple.quarantine /Applications/VeloCut.app`；Windows SmartScreen 提示时点「更多信息 → 仍要运行」。
-- **运行方式**：启动后常驻菜单栏 / 托盘（打开工作台、打开数据目录、退出），工作台在默认浏览器中打开，默认端口 8765，被占用时顺延。
-- **数据目录**：macOS `~/Library/Application Support/VeloCut`，Windows `%LOCALAPPDATA%\VeloCut`；含 `episodes/`、`presets/`、`assets/bgm/`、`logs/`。可用环境变量 `VELOCUT_DATA_DIR` 或该目录下 `launcher.json` 的 `data_dir` 改到别处；卸载不删除数据。
-- **随包内容**：Python 3.13 与依赖（`requirements-desktop.txt`）、FFmpeg / FFprobe 9.1 静态构建（GPL）、16 首 CC0 / CC BY 配乐；第三方许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。NCS 曲目不可再分发，不在安装包内。
+- **运行方式**：工作台在自己的窗口中运行，有 Dock / 任务栏图标，没有菜单栏 / 托盘图标；本机服务默认端口 8765，被占用时顺延。「打开数据目录」在 **File** 菜单（Windows 窗口菜单栏默认隐藏，按 Alt 显示）。macOS 关闭窗口后程序继续运行，点 Dock 图标重新打开，Cmd+Q 退出；Windows 关闭窗口即退出。
+- **数据目录**：macOS `~/Library/Application Support/VeloCut`，Windows `%LOCALAPPDATA%\VeloCut`；含 `episodes/`、`presets/`、`assets/bgm/`、`logs/`。可用环境变量 `VELOCUT_DATA_DIR` 或该目录下 `launcher.json` 的 `data_dir` 改到别处；卸载不删除数据。窗口自身的数据（Cookie、缓存）在默认位置下的 `window/`：macOS `~/Library/Application Support/VeloCut/window`，Windows `%APPDATA%\VeloCut\window`（漫游 `AppData`，不是 `%LOCALAPPDATA%`）。
+- **随包内容**：Electron 窗口外壳、Python 3.13 与依赖（`requirements-desktop.txt`）、FFmpeg / FFprobe 9.1 静态构建（GPL）、16 首 CC0 / CC BY 配乐；第三方许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。NCS 曲目不可再分发，不在安装包内。
 - **硬件编码**：macOS 用 VideoToolbox；Windows 依次试 NVENC / QSV / AMF，都不可用时回退 libx264。
 - **与 VeloTrace 联动**：两个桌面版同时运行时，各自把地址写入共享登记目录（macOS `~/Library/Application Support/Velo/instances`，Windows `%LOCALAPPDATA%\Velo\instances`），对方经健康检查确认后直接连上，端口顺延也不用配置。显式设置的 `VELOTRACE_URL` 优先于登记。格式见 VeloTrace 仓库 `docs/integrate/velocut-bridge.md`。
-- **构建**：`python3 desktop/build.py --bgm-dir <配乐目录>`（需 `uv`、`npm`；Windows 另需 Inno Setup）。CI 见 `.github/workflows/desktop-release.yml`：手动运行产出 artifact，推送 `v*` 标签时生成草稿 Release；配乐从本仓库 `bgm-v1` Release 的 `velocut-bgm-redistributable.zip` 下载。
+- **构建**：`python3 desktop/build.py --bgm-dir <配乐目录>`（需 `uv`、`npm`，npm 同时为窗口外壳安装 Electron；Windows 另需 Inno Setup）。CI 见 `.github/workflows/desktop-release.yml`：手动运行产出 artifact，推送 `v*` 标签时生成草稿 Release；配乐从本仓库 `bgm-v1` Release 的 `velocut-bgm-redistributable.zip` 下载。
 
 ## 环境基线与快速开始
 

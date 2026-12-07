@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import json
 import os
 import sys
@@ -198,6 +200,40 @@ class RegistryTest(unittest.TestCase):
         (self.reg / "velotrace.json").unlink()
         with mock.patch.dict(os.environ, {"VELOTRACE_URL": ""}):
             self.assertEqual(velotrace_link.get_config()["base_url"], velotrace_link.DEFAULT_VELOTRACE_URL)
+
+
+class LauncherShellProtocolTest(unittest.TestCase):
+    """--shell 协议：ready 行只写到原始 stdout；stdin EOF 即停止；已有实例时直接输出其地址。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        spec = importlib.util.spec_from_file_location("velocut_launcher", WORKSPACE_ROOT / "desktop" / "launcher.py")
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+
+    def test_announce_ready_writes_one_json_line(self) -> None:
+        out = io.StringIO()
+        self.launcher.announce_ready(out, "http://127.0.0.1:8765", Path("/tmp/vc"))
+        self.assertEqual(out.getvalue().count("\n"), 1)
+        self.assertEqual(
+            json.loads(out.getvalue()), {"event": "ready", "url": "http://127.0.0.1:8765", "data_dir": "/tmp/vc"}
+        )
+
+    def test_stdin_eof_sets_stop(self) -> None:
+        stop = threading.Event()
+        self.launcher.stop_on_stdin_eof(io.StringIO("keep-alive"), stop)
+        self.assertTrue(stop.wait(2))
+
+    def test_shell_hands_over_to_existing_instance(self) -> None:
+        out = io.StringIO()
+        with mock.patch.object(
+            self.launcher.desktop_registry, "read_instance", return_value={"url": "http://127.0.0.1:9999"}
+        ), mock.patch.object(self.launcher, "resolve_data_dir", return_value=Path("/tmp/vc")), mock.patch.object(
+            self.launcher.webbrowser, "open"
+        ) as browser, mock.patch.object(sys, "stdout", out):
+            self.assertEqual(self.launcher.main(["--shell"]), 0)
+        browser.assert_not_called()
+        self.assertEqual(json.loads(out.getvalue())["url"], "http://127.0.0.1:9999")
 
 
 if __name__ == "__main__":

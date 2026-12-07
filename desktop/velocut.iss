@@ -1,4 +1,5 @@
-; VeloCut desktop installer (Inno Setup 6). Built by desktop/build.py, which passes AppVersion, StageDir and OutputDir.
+; VeloCut desktop installer (Inno Setup 6). Built by desktop/build.py, which passes AppVersion, AppDir (the
+; @electron/packager output folder), IconFile and OutputDir.
 ; Per-user install without admin rights. User data lives in %LOCALAPPDATA%\VeloCut and is kept on uninstall.
 
 #ifndef AppVersion
@@ -16,15 +17,15 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename=VeloCut-{#AppVersion}-windows-x64-setup
-SetupIconFile={#StageDir}\velocut.ico
-UninstallDisplayIcon={app}\velocut.ico
+SetupIconFile={#IconFile}
+UninstallDisplayIcon={app}\VeloCut.exe
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-#if FileExists(StageDir + "\app\LICENSE")
-LicenseFile={#StageDir}\app\LICENSE
+#if FileExists(AppDir + "\resources\velocut\app\LICENSE")
+LicenseFile={#AppDir}\resources\velocut\app\LICENSE
 #endif
 
 [Languages]
@@ -36,16 +37,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Start VeloCut when I sign in to Windows"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VeloCut"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velocut.ico"
-Name: "{autodesktop}\VeloCut"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velocut.ico"; Tasks: desktopicon
-Name: "{userstartup}\VeloCut"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"" --no-browser"; WorkingDir: "{app}"; IconFilename: "{app}\velocut.ico"; Tasks: autostart
+Name: "{group}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userstartup}\VeloCut"; Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Tasks: autostart
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloCut}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VeloCut.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloCut}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\python"
-Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\resources"
