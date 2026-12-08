@@ -243,6 +243,60 @@ class FetchAndImportTests(unittest.TestCase):
         self.assertIn("关联 VeloTrace 活动", (ep_dir / "PRODUCTION_LOG.md").read_text(encoding="utf-8"))
         self.assertEqual(list(raw_dir.iterdir()), [])
 
+    def test_athlete_profile_persisted_and_consumed_by_hud(self) -> None:
+        from pipeline import hud_renderer
+
+        raw_dir = Path(self._tmp.name) / "raw_ath"
+        raw_dir.mkdir()
+        episode_store.create_episode(name="2026-11-28_运动员", raw_dir=str(raw_dir))
+        pkg = _package(athlete={"ftp": 310, "max_heart_rate": 184, "weight_kg": 64.5})
+        with _FakeVeloTrace(pkg) as fake, self._env(fake.url):
+            velotrace_link.import_into_episode("2026-11-28_运动员", ACTIVITY_ID)
+        state = episode_store.get_episode_state("2026-11-28_运动员")
+        self.assertEqual(state["velotrace"]["athlete"], {"ftp": 310, "max_heart_rate": 184, "weight_kg": 64.5})
+        prof = hud_renderer._resolve_athlete_profile({}, state)
+        self.assertEqual((prof["ftp"], prof["max_hr"], prof["weight_kg"]), (310.0, 184.0, 64.5))
+
+    def test_nan_inf_rejected_and_xml_link_escaped(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        self.assertIsNone(velotrace_link._num(float("nan")))
+        self.assertIsNone(velotrace_link._num(float("inf")))
+        self.assertIsNone(velotrace_link._num(float("-inf")))
+        raw_url = 'http://velotrace.test/activity/1?a=1&b="x"<y>'
+        pkg = _package(web_url=raw_url)
+        gpx_xml = velotrace_link.package_to_gpx(pkg)
+        root = ET.fromstring(gpx_xml)
+        self.assertTrue(root.tag.endswith("gpx"))
+        ns = {"gpx": "http://www.topografix.com/GPX/1/1"}
+        link_el = root.find("gpx:metadata/gpx:link", ns)
+        self.assertIsNotNone(link_el)
+        assert link_el is not None
+        self.assertEqual(link_el.attrib.get("href"), raw_url)
+
+    def test_local_token_scoped_by_base_url_and_live_web_url(self) -> None:
+        with _FakeVeloTrace(_package()) as fake1, _FakeVeloTrace(_package()) as fake2:
+            with self._env(fake1.url, key=""):
+                velotrace_link.fetch_ride_package(ACTIVITY_ID)
+            with self._env(fake2.url, key=""):
+                velotrace_link.fetch_ride_package(ACTIVITY_ID)
+            self.assertEqual(fake1.sign_ins, 1)
+            self.assertEqual(fake2.sign_ins, 1)
+            with self._env(fake2.url, key=""):
+                # 本地旧端口 URL 动态修正为当前实时端口，非本地 URL 保持原值
+                self.assertEqual(
+                    velotrace_link.resolve_live_web_url(
+                        {"activity_id": ACTIVITY_ID, "web_url": f"http://127.0.0.1:12345/activity/{ACTIVITY_ID}"}
+                    ),
+                    f"{fake2.url}/activity/{ACTIVITY_ID}",
+                )
+                self.assertEqual(
+                    velotrace_link.resolve_live_web_url(
+                        {"activity_id": ACTIVITY_ID, "web_url": f"http://velotrace.test/activity/{ACTIVITY_ID}"}
+                    ),
+                    f"http://velotrace.test/activity/{ACTIVITY_ID}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

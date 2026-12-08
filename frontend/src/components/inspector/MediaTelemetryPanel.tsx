@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Crosshair, ExternalLink, Filter, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
+import { Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
 import type { EpisodeDetail, HudThemeMeta, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
@@ -50,6 +50,17 @@ export function MediaTelemetryPanel({
   const [runWhisper, setRunWhisper] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hudSettingBusy, setHudSettingBusy] = useState(false);
+  const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
+
+  useEffect(() => {
+    setHudPreviewRel('');
+    setHudGallery([]);
+    setVtRef('');
+    setSyncEvents([
+      { clip_filename: '', video_t_sec: '2.0', event_type: 'start_moving', label: '起步加速' },
+      { clip_filename: '', video_t_sec: '12.0', event_type: 'brake_stop', label: '刹停归零' },
+    ]);
+  }, [episode.name]);
 
   useEffect(() => {
     setTelePath(episode.telemetry_file || '');
@@ -64,7 +75,7 @@ export function MediaTelemetryPanel({
     try {
       const r = await api.importVelotrace(episode.name, ref);
       onToast(
-        r.reused ? `VeloTrace 轨迹未变化，沿用 ${r.velotrace.gpx_file.split('/').pop()}` : `已从 VeloTrace 导入：${r.summary.name}`,
+        r.reused ? `VeloTrace 轨迹未变化，沿用 ${r.velotrace.gpx_file.split(/[\\/]/).pop()}` : `已从 VeloTrace 导入：${r.summary.name}`,
         'ok'
       );
       setVtRef('');
@@ -83,6 +94,8 @@ export function MediaTelemetryPanel({
   useEffect(() => {
     if (episode.hud_sync?.offset_sec !== undefined && episode.hud_sync?.offset_sec !== null) {
       setOffsetSec(String(episode.hud_sync.offset_sec));
+    } else {
+      setOffsetSec('0.0');
     }
   }, [episode.name, episode.hud_sync?.offset_sec]);
 
@@ -147,7 +160,7 @@ export function MediaTelemetryPanel({
         <button
           type="button"
           onClick={() => onRunAgent('media_inspector')}
-          className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1.5 text-xs font-medium text-white shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1.5 text-xs font-medium text-slate-950 shrink-0 cursor-pointer"
         >
           <Play className="size-3 fill-current" />
           重新体检
@@ -365,6 +378,24 @@ export function MediaTelemetryPanel({
                 placeholder="/Users/.../cyclemetry_hud_alpha.mov（留空使用内置 HUD）"
                 className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-micro text-[var(--text-primary)]"
               />
+              {desktopBridge?.pickFile && (
+                <button
+                  type="button"
+                  disabled={hudSettingBusy}
+                  onClick={async () => {
+                    const picked = await desktopBridge.pickFile({
+                      title: '选择外部透明 HUD 视频 (.mov / .webm / .mp4)',
+                      defaultPath: customHudMov || undefined,
+                      filters: [{ name: '透明 HUD 视频', extensions: ['mov', 'webm', 'mp4'] }],
+                    });
+                    if (picked) setCustomHudMov(picked);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  <FolderOpen className="size-3" />
+                  浏览…
+                </button>
+              )}
               <button
                 type="button"
                 disabled={hudSettingBusy}
@@ -438,6 +469,24 @@ export function MediaTelemetryPanel({
             placeholder="留空使用本期已关联的遥测文件"
             className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
           />
+          {desktopBridge?.pickFile && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const picked = await desktopBridge.pickFile({
+                  title: '选择 .fit / .gpx 码表轨迹文件',
+                  defaultPath: telePath || undefined,
+                  filters: [{ name: '骑行遥测', extensions: ['fit', 'gpx'] }],
+                });
+                if (picked) setTelePath(picked);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+            >
+              <FolderOpen className="size-3" />
+              浏览…
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -453,7 +502,7 @@ export function MediaTelemetryPanel({
                 setBusy(false);
               }
             }}
-            className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-white shrink-0 cursor-pointer"
+            className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-slate-950 shrink-0 cursor-pointer"
           >
             解析遥测
           </button>
@@ -688,7 +737,7 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="flex-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="flex-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-slate-950 cursor-pointer"
             >
               执行双点校时核验
             </button>
@@ -943,7 +992,7 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-emerald)/85 hover:bg-(--accent-emerald) px-2.5 py-1 text-micro font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-emerald)/85 hover:bg-(--accent-emerald) px-2.5 py-1 text-micro font-medium text-slate-950 cursor-pointer"
             >
               检测人声段
             </button>
@@ -986,7 +1035,7 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-amber)/85 hover:bg-(--accent-amber) px-2.5 py-1 text-micro font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-amber)/85 hover:bg-(--accent-amber) px-2.5 py-1 text-micro font-medium text-slate-950 cursor-pointer"
             >
               识别并同步机位
             </button>

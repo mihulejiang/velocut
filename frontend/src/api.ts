@@ -58,9 +58,12 @@ export const api = {
       hud_scale?: number;
       hud_opacity?: number;
       route_intro_sec?: number;
+      enable_route_intro?: boolean;
       summary_position?: 'after_intro' | 'outro' | 'none';
       outro_fade_sec?: number;
       disable_bgm?: boolean;
+      burn_subtitles?: boolean;
+      title_card?: { enabled: boolean; title?: string; subtitle?: string };
       telemetry_file?: string;
       style_note?: string;
       custom_hud_mov?: string;

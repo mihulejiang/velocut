@@ -9,6 +9,7 @@ import queue
 import re
 import subprocess
 import sys
+import threading
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -295,6 +296,24 @@ def _validate_custom_hud_mov(path_val: Any) -> Optional[str]:
     return cleaned
 
 
+def _validate_bgm_filename(bgm_val: Any) -> Optional[str]:
+    """严格校验 BGM 文件名位于 config.BGM_DIR 内，拒绝绝对路径与目录穿越。"""
+    if bgm_val is None:
+        return None
+    cleaned = str(bgm_val).strip()
+    if not cleaned:
+        return None
+    if "\x00" in cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned or Path(cleaned).is_absolute():
+        raise ValueError(f"非法 BGM 路径（禁止路径穿越或绝对路径）：{cleaned}")
+    safe_bgm = _resolve_safe_path(config.BGM_DIR, cleaned)
+    if safe_bgm is None or safe_bgm.parent != config.BGM_DIR.resolve():
+        raise ValueError(f"非法 BGM 路径（越出曲库目录）：{cleaned}")
+    return safe_bgm.name
+
+
+MAX_JSON_BODY_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
 def _open_in_file_manager(target: Path) -> None:
     """用系统文件管理器打开目录：macOS 访达、Windows 资源管理器、其它系统 xdg-open。"""
     if sys.platform == "darwin":
@@ -438,9 +457,20 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json_body(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0:
+        raw_len = (self.headers.get("Content-Length") or "0").strip()
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            self.close_connection = True
+            raise ValueError(f"非法 Content-Length: {raw_len!r}") from exc
+        if length < 0:
+            self.close_connection = True
+            raise ValueError("Content-Length 不能为负数")
+        if length == 0:
             return {}
+        if length > MAX_JSON_BODY_BYTES:
+            self.close_connection = True
+            raise ValueError(f"JSON 请求体超过大小上限（最大 {MAX_JSON_BODY_BYTES // (1024 * 1024)} MB）")
         raw = self.rfile.read(length)
         if not raw:
             return {}
@@ -507,26 +537,34 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             pass
 
     def _handle_sse(self) -> None:
+        self.close_connection = True
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        self.send_header("Connection", "close")
         self.end_headers()
 
         q = ORCHESTRATOR.bus.subscribe()
+        server_shutdown = getattr(self.server, "shutdown_event", None)
         try:
             # 发送初始握手快照
             hello = json.dumps({"status": "connected", "ts": config.WORKSPACE_ROOT.name}, ensure_ascii=False)
             self.wfile.write(f"event: snapshot\ndata: {hello}\n\n".encode("utf-8"))
             self.wfile.flush()
-            while True:
+            while not ORCHESTRATOR.bus.closed and not (server_shutdown is not None and server_shutdown.is_set()):
                 try:
                     msg = q.get(timeout=15.0)
+                    if msg is ORCHESTRATOR.bus._SHUTDOWN or msg is ORCHESTRATOR.bus._WAKE:
+                        if ORCHESTRATOR.bus.closed or (server_shutdown is not None and server_shutdown.is_set()):
+                            break
+                        continue
                     ev = msg["event"]
                     data = json.dumps(msg["data"], ensure_ascii=False)
                     self.wfile.write(f"event: {ev}\ndata: {data}\n\n".encode("utf-8"))
                     self.wfile.flush()
                 except queue.Empty:
+                    if ORCHESTRATOR.bus.closed or (server_shutdown is not None and server_shutdown.is_set()):
+                        break
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -668,13 +706,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 sub = m_ep.group(2) or ""
                 if sub in ("", "/"):
                     detail = episode_store.get_episode_detail(ep_name)
-                    snap = ORCHESTRATOR.get_agents_snapshot(ep_name)
+                    snap = ORCHESTRATOR.get_agents_snapshot(ep_name, detail=detail)
                     detail["agents"] = snap["agents"]
                     detail["active_run_id"] = snap["active_run_id"]
                     detail["recent_logs"] = snap["logs"]
-                    ep_st = episode_store.get_episode_state(ep_name)
-                    if ep_st.get("last_render_cache_stats"):
-                        detail["last_render_cache_stats"] = ep_st["last_render_cache_stats"]
                     # 兼容补齐遥测 sensors 展示字段与发布包 markdown_rel_path
                     ts = detail.get("telemetry_summary")
                     if isinstance(ts, dict):
@@ -712,6 +747,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Unknown GET endpoint: {path}"}, HTTPStatus.NOT_FOUND)
         except PermissionError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+        except FileExistsError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
         except FileNotFoundError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
@@ -735,52 +772,69 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/bgm/upload":
-                qs = urllib.parse.parse_qs(parsed.query)
-                ctype = (self.headers.get("Content-Type") or "").lower()
-                length = int(self.headers.get("Content-Length", "0") or "0")
-                if length <= 0:
-                    raise ValueError("上传的音频内容为空")
-                max_body = beat_sync.MAX_BGM_UPLOAD_BYTES * (2 if "application/json" in ctype else 1)
-                if length > max_body:
-                    raise ValueError(f"音频文件超过大小上限（最大 {beat_sync.MAX_BGM_UPLOAD_BYTES // (1024 * 1024)} MB）")
-                raw_payload = self.rfile.read(length)
-                if "application/json" in ctype:
-                    import base64 as _b64
+                try:
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    ctype = (self.headers.get("Content-Type") or "").lower()
+                    raw_len = (self.headers.get("Content-Length") or "0").strip()
+                    try:
+                        length = int(raw_len)
+                    except ValueError as exc:
+                        raise ValueError(f"非法 Content-Length: {raw_len!r}") from exc
+                    if length <= 0:
+                        raise ValueError("上传的音频内容为空")
+                    max_body = beat_sync.MAX_BGM_UPLOAD_BYTES * (2 if "application/json" in ctype else 1)
+                    if length > max_body:
+                        raise ValueError(f"音频文件超过大小上限（最大 {beat_sync.MAX_BGM_UPLOAD_BYTES // (1024 * 1024)} MB）")
+                    raw_payload = self.rfile.read(length)
+                    if "application/json" in ctype:
+                        import base64 as _b64
 
-                    jbody = json.loads(raw_payload.decode("utf-8"))
-                    up_filename = str(jbody.get("filename") or "").strip()
-                    up_title = jbody.get("title")
-                    up_artist = jbody.get("artist")
-                    up_license = jbody.get("license")
-                    b64_str = str(jbody.get("content_base64") or "").strip()
-                    raw_bytes = _b64.b64decode(b64_str, validate=True)
-                else:
-                    up_filename = (qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "").strip()
-                    up_title = (qs.get("title", [""])[0] or "").strip() or None
-                    up_artist = (qs.get("artist", [""])[0] or "").strip() or None
-                    up_license = (qs.get("license", [""])[0] or "").strip() or None
-                    raw_bytes = raw_payload
-                track = beat_sync.import_local_bgm_file(
-                    up_filename,
-                    raw_bytes,
-                    title=up_title,
-                    artist=up_artist,
-                    license_str=up_license,
-                )
+                        jbody = json.loads(raw_payload.decode("utf-8"))
+                        up_filename = str(jbody.get("filename") or "").strip()
+                        up_title = jbody.get("title")
+                        up_artist = jbody.get("artist")
+                        up_license = jbody.get("license")
+                        b64_str = str(jbody.get("content_base64") or "").strip()
+                        raw_bytes = _b64.b64decode(b64_str, validate=True)
+                    else:
+                        up_filename = (qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "").strip()
+                        up_title = (qs.get("title", [""])[0] or "").strip() or None
+                        up_artist = (qs.get("artist", [""])[0] or "").strip() or None
+                        up_license = (qs.get("license", [""])[0] or "").strip() or None
+                        raw_bytes = raw_payload
+                    track = beat_sync.import_local_bgm_file(
+                        up_filename,
+                        raw_bytes,
+                        title=up_title,
+                        artist=up_artist,
+                        license_str=up_license,
+                    )
+                except Exception:
+                    self.close_connection = True
+                    raise
                 self._send_json({"ok": True, "track": track, "catalog": beat_sync.list_bgm_catalog()}, HTTPStatus.CREATED)
                 return
 
             m_film = re.match(r"^/api/episodes/([^/]+)/velotrace-film$", path)
             if m_film:
-                # 原始视频流上传（不经 JSON），边读边写盘
-                film_ep = urllib.parse.unquote(m_film.group(1))
-                qs = urllib.parse.parse_qs(parsed.query)
-                film = velotrace_film.import_film(
-                    film_ep,
-                    qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "",
-                    self.rfile,
-                    int(self.headers.get("Content-Length", "0") or "0"),
-                )
+                try:
+                    # 原始视频流上传（不经 JSON），边读边写盘
+                    film_ep = urllib.parse.unquote(m_film.group(1))
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    raw_len = (self.headers.get("Content-Length") or "0").strip()
+                    try:
+                        length = int(raw_len)
+                    except ValueError as exc:
+                        raise ValueError(f"非法 Content-Length: {raw_len!r}") from exc
+                    film = velotrace_film.import_film(
+                        film_ep,
+                        qs.get("filename", [""])[0] or self.headers.get("X-Filename") or "",
+                        self.rfile,
+                        length,
+                    )
+                except Exception:
+                    self.close_connection = True
+                    raise
                 ORCHESTRATOR.bus.publish("episode_updated", {"episode": film_ep, "action": "velotrace_film"})
                 self._send_json({"ok": True, "velotrace_film": film}, HTTPStatus.CREATED)
                 return
@@ -802,16 +856,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/bgm/analyze":
-                filename = str(body.get("filename", "")).strip()
-                if not filename:
+                safe_name = _validate_bgm_filename(body.get("filename"))
+                if not safe_name:
                     raise ValueError("缺少 filename")
-                bgm_path = _resolve_safe_path(config.BGM_DIR, filename)
+                bgm_path = _resolve_safe_path(config.BGM_DIR, safe_name)
                 if not bgm_path or not bgm_path.exists():
-                    raise FileNotFoundError(f"BGM 不存在: {filename}")
+                    raise FileNotFoundError(f"BGM 不存在: {safe_name}")
                 ep_name = body.get("episode_name")
                 ep_dir = episode_store.get_episode_dir(ep_name) if ep_name else None
                 target_dur = float(body.get("target_duration_sec", 92.0))
-                beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir)
+                beats = beat_sync.analyze_bgm_beats(
+                    bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir, restrict_to_bgm_dir=True
+                )
                 self._send_json({"ok": True, "beats": beats})
                 return
 
@@ -843,7 +899,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         bgm_filename = Path(sl.get("bgm", {}).get("file", "")).name
                     if not bgm_filename:
                         raise ValueError("请指定 BGM 曲目")
-                    bgm_path = _resolve_safe_path(config.BGM_DIR, bgm_filename)
+                    safe_bgm_name = _validate_bgm_filename(bgm_filename)
+                    bgm_path = _resolve_safe_path(config.BGM_DIR, safe_bgm_name or "")
                     if not bgm_path:
                         raise ValueError(f"非法 BGM 路径: {bgm_filename}")
                     ep_dir = episode_store.get_episode_dir(ep_name)
@@ -855,7 +912,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     min_dur = float(min_dur_raw) if min_dur_raw not in (None, "") else None
                     max_dur = float(max_dur_raw) if max_dur_raw not in (None, "") else None
                     media_inv = config.load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
-                    beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir)
+                    beats = beat_sync.analyze_bgm_beats(
+                        bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir, restrict_to_bgm_dir=True
+                    )
                     aligned = beat_sync.align_shotlist_to_beats(
                         sl,
                         beats,
@@ -892,7 +951,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     bgm_filename_raw = str(body.get("bgm_filename") or "").strip()
                     bgm_filename: str | None = None
                     if not disable_bgm and bgm_filename_raw:
-                        safe_bgm = _resolve_safe_path(config.BGM_DIR, bgm_filename_raw)
+                        safe_name = _validate_bgm_filename(bgm_filename_raw)
+                        safe_bgm = _resolve_safe_path(config.BGM_DIR, safe_name or "")
                         if not safe_bgm or not safe_bgm.is_file():
                             raise ValueError(f"非法或不存在的 BGM 曲目: {bgm_filename_raw}")
                         bgm_filename = safe_bgm.name
@@ -1118,6 +1178,12 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         run_opts["telemetry_file"] = _validate_telemetry_file(run_opts["telemetry_file"])
                     if run_opts.get("custom_hud_mov"):
                         run_opts["custom_hud_mov"] = _validate_custom_hud_mov(run_opts["custom_hud_mov"])
+                    if "bgm_filename" in run_opts and run_opts.get("bgm_filename") is not None:
+                        validated_bgm = _validate_bgm_filename(run_opts.get("bgm_filename"))
+                        if validated_bgm:
+                            run_opts["bgm_filename"] = validated_bgm
+                        else:
+                            run_opts.pop("bgm_filename", None)
                     res = ORCHESTRATOR.start_run(
                         ep_name,
                         mode=str(body.get("mode", "auto_next_gate")),
@@ -1168,6 +1234,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Unknown POST endpoint: {path}"}, HTTPStatus.NOT_FOUND)
         except PermissionError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+        except FileExistsError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
         except FileNotFoundError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
@@ -1239,12 +1307,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     kwargs["hud_opacity"] = float(body["hud_opacity"])
                 if "route_intro_sec" in body and body["route_intro_sec"] is not None and body["route_intro_sec"] != "":
                     kwargs["route_intro_sec"] = float(body["route_intro_sec"])
+                if "enable_route_intro" in body and body["enable_route_intro"] is not None:
+                    kwargs["enable_route_intro"] = bool(body["enable_route_intro"])
                 if "summary_position" in body and body["summary_position"] is not None:
                     kwargs["summary_position"] = str(body["summary_position"]).strip().lower()
                 if "outro_fade_sec" in body and body["outro_fade_sec"] is not None and body["outro_fade_sec"] != "":
                     kwargs["outro_fade_sec"] = float(body["outro_fade_sec"])
                 if "disable_bgm" in body and body["disable_bgm"] is not None:
                     kwargs["disable_bgm"] = bool(body["disable_bgm"])
+                if "burn_subtitles" in body and body["burn_subtitles"] is not None:
+                    kwargs["burn_subtitles"] = bool(body["burn_subtitles"])
+                if "title_card" in body and body["title_card"] is not None:
+                    kwargs["title_card"] = body["title_card"]
                 if "intro_source" in body and body["intro_source"] is not None:
                     kwargs["intro_source"] = str(body["intro_source"])
                 if "telemetry_file" in body:
@@ -1273,6 +1347,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Unknown PUT endpoint: {path}"}, HTTPStatus.NOT_FOUND)
         except PermissionError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+        except FileExistsError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
         except FileNotFoundError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
@@ -1289,8 +1365,26 @@ def prepare_workspace() -> None:
         print(f"VeloCut data dir initialised: {WORKSPACE_ROOT} ({len(seeded)} files seeded)", flush=True)
 
 
+class StudioHTTPServer(ThreadingHTTPServer):
+    """桌面版友好 HTTP 服务：后台守护线程 + 关停不阻塞等待长连 SSE，立即唤醒退出。"""
+
+    daemon_threads = True
+    block_on_close = False
+    allow_reuse_address = True
+
+    def __init__(self, server_address: Tuple[str, int], RequestHandlerClass: Any) -> None:
+        self.shutdown_event = threading.Event()
+        super().__init__(server_address, RequestHandlerClass)
+
+    def shutdown(self) -> None:
+        self.shutdown_event.set()
+        ORCHESTRATOR.bus.wake_all()
+        super().shutdown()
+
+
 def create_server(host: str, port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), StudioRequestHandler)
+    ORCHESTRATOR.bus.reopen()
+    return StudioHTTPServer((host, port), StudioRequestHandler)
 
 
 def main() -> None:
@@ -1307,6 +1401,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nShutting down VeloCut server...", flush=True)
     finally:
+        ORCHESTRATOR.bus.close()
         server.server_close()
 
 

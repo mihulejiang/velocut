@@ -44,7 +44,7 @@ from pipeline.episode_store import (
     load_shotlist,
     update_episode_state,
 )
-from pipeline.hud_renderer import render_hud_overlay_video
+from pipeline.hud_renderer import _resolve_athlete_profile, render_hud_overlay_video
 from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
 from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
 from pipeline.velotrace_film import FILM_BGM_DUCK_DB, prepare_film_segment, resolve_film_intro, resolve_film_options
@@ -734,7 +734,11 @@ def render_episode(
     enable_route_intro = (
         bool(opts["enable_route_intro"])
         if opts.get("enable_route_intro") is not None
-        else bool(mode_meta.get("enable_route_intro", False))
+        else (
+            bool(state["enable_route_intro"])
+            if state.get("enable_route_intro") is not None
+            else bool(mode_meta.get("enable_route_intro", False))
+        )
     )
     # 开场来源：内置 2D 轨迹开场，或导入的 VeloTrace 骑行实况。实况位置为开场时替代 2D 开场（选了即启用开场）；
     # 为片尾时开场按原逻辑走（视频模式 / 渲染参数决定是否有 2D 轨迹开场），实况接在正片之后。
@@ -760,7 +764,11 @@ def render_episode(
     burn_subtitles = (
         bool(opts["burn_subtitles"])
         if opts.get("burn_subtitles") is not None
-        else (video_mode == "voiceover_guide")
+        else (
+            bool(state["burn_subtitles"])
+            if state.get("burn_subtitles") is not None
+            else (video_mode == "voiceover_guide")
+        )
     )
 
     color_data = load_color_presets()
@@ -1502,7 +1510,11 @@ def render_episode(
     # Step 3 & Step 4: 调色完成后叠加可选片头标题 + 可选透明 HUD 视频层
     _check_cancelled(episode_name)
     composite_video = video_assembled
-    title_cfg = opts.get("title_card") if isinstance(opts.get("title_card"), dict) else {}
+    title_cfg = (
+        opts.get("title_card")
+        if isinstance(opts.get("title_card"), dict)
+        else (state.get("title_card") if isinstance(state.get("title_card"), dict) else {})
+    )
     title_enabled = bool(title_cfg.get("enabled") and str(title_cfg.get("title", "")).strip())
     title_png: Path | None = None
     if title_enabled:
@@ -1536,6 +1548,7 @@ def render_episode(
                     "opacity": hud_opacity,
                     "size": [out_w, out_h, fps],
                     "cfg": hud_cfg_now,
+                    "athlete": _resolve_athlete_profile(hud_cfg_now, state),
                     "samples": hashlib.sha256(
                         json.dumps(tl_samples, sort_keys=True, default=str).encode("utf-8")
                     ).hexdigest(),

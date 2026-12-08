@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Film, Maximize2, Music2, Pause, Play, SkipBack, SkipForward, Star, X } from 'lucide-react';
+import { Download, Film, Maximize2, Minimize2, Music2, Pause, Play, SkipBack, SkipForward, Star, X } from 'lucide-react';
 import type { EpisodeDetail, ExportRecord } from '../types';
 import { mediaUrl } from '../api';
 import {
@@ -49,6 +49,7 @@ export function TimelineStudio({
   const shots = useMemo(() => buildDraftShots(episode?.shotlist?.shots || []), [episode?.shotlist]);
   const draftTotal = shots.length ? shots[shots.length - 1].tOut : 0;
   const bgmUrl = useMemo(() => {
+    if (!episode || episode.disable_bgm) return '';
     const rel = bgmRelPath(episode);
     return rel ? mediaUrl(rel) : '';
   }, [episode]);
@@ -59,6 +60,8 @@ export function TimelineStudio({
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [exportDur, setExportDur] = useState(0);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number } | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const draftRef = useRef<DraftPlayerHandle | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -90,9 +93,16 @@ export function TimelineStudio({
     setSource('draft');
     setTime(0);
     setPlaying(false);
+    setVideoDims(null);
     setSelectedIdx(null);
     setProgress(0);
   }, [episode?.name, setProgress]);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
 
   const isDraft = source === 'draft';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
@@ -154,11 +164,13 @@ export function TimelineStudio({
     }
   }, [isDraft]);
 
-  // Space plays / pauses, as in every editor (not while typing).
+  // Space plays / pauses, as in every editor (not while typing or inside a modal dialog).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.code !== 'Space' || el.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.code !== 'Space') return;
+      if (document.querySelector('dialog[open]')) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
       e.preventDefault();
       togglePlay();
     };
@@ -171,6 +183,7 @@ export function TimelineStudio({
     videoRef.current?.pause();
     setPlaying(false);
     setTime(0);
+    setVideoDims(null);
     setProgress(0);
     setSource(next);
   };
@@ -206,6 +219,16 @@ export function TimelineStudio({
 
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / (total || 1)) * 100))}%`;
   const gateVersion = activeExport?.filename || exports[exports.length - 1]?.filename || '';
+  const isPortrait = useMemo(() => {
+    if (!isDraft) {
+      if (videoDims && videoDims.w > 0 && videoDims.h > 0) return videoDims.h > videoDims.w;
+      const vw = activeExport?.qa_report?.video?.width;
+      const vh = activeExport?.qa_report?.video?.height;
+      if (vw && vh) return vh > vw;
+      return activeExport?.kind === 'vertical';
+    }
+    return episode?.video_mode_meta?.aspect === '9:16';
+  }, [isDraft, videoDims, activeExport, episode?.video_mode_meta?.aspect]);
   const backdropShot = selected || currentShot || shots[0];
   const backdrop = backdropShot ? thumbStyle(episode, backdropShot.filename, backdropShot.start_sec, 140) : null;
 
@@ -276,15 +299,19 @@ export function TimelineStudio({
             )}
           </div>
 
-          {/* Stage: the picture is framed at 16:9 and centred, not a black slab. */}
+          {/* Stage: the picture adapts between 16:9 landscape and 9:16 portrait without double letterboxing. */}
           <div
             ref={stageRef}
             style={{ containerType: 'size' }}
             className="relative flex min-h-0 flex-1 items-center justify-center bg-[#05060a] p-4"
           >
             <div
-              style={{ width: 'min(100%, calc(100cqh * 16 / 9))' }}
-              className="relative aspect-video overflow-hidden rounded-md bg-black shadow-[0_12px_40px_-12px_rgb(0_0_0/0.9)] ring-1 ring-white/5"
+              style={
+                isPortrait
+                  ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
+                  : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
+              }
+              className="relative overflow-hidden rounded-md bg-black shadow-[0_12px_40px_-12px_rgb(0_0_0/0.9)] ring-1 ring-white/5"
             >
               {isDraft
                 ? episode && (
@@ -311,11 +338,52 @@ export function TimelineStudio({
                       onPlay={() => setPlaying(true)}
                       onPause={() => setPlaying(false)}
                       onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-                      onLoadedMetadata={(e) => setExportDur(e.currentTarget.duration || 0)}
+                      onLoadedMetadata={(e) => {
+                        setExportDur(e.currentTarget.duration || 0);
+                        setVideoDims({
+                          w: e.currentTarget.videoWidth || 0,
+                          h: e.currentTarget.videoHeight || 0,
+                        });
+                      }}
                       className="absolute inset-0 size-full object-contain"
                     />
                   )}
             </div>
+
+            {isFullscreen && (
+              <div className="absolute inset-x-6 bottom-5 z-30 flex items-center gap-3 rounded-xl bg-black/75 px-3.5 py-2 text-white backdrop-blur-md ring-1 ring-white/15">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label={playing ? '暂停' : '播放'}
+                  className="press grid size-8 shrink-0 place-items-center rounded-full bg-white text-black hover:bg-white/90 cursor-pointer"
+                >
+                  {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 translate-x-px fill-current" />}
+                </button>
+                <span className="tabular-nums text-xs shrink-0">
+                  {fmtClock(time)} <span className="text-white/55">/ {fmtClock(total)}</span>
+                </span>
+                <input
+                  type="range"
+                  aria-label="播放进度"
+                  min={0}
+                  max={Math.max(0.1, total)}
+                  step={0.05}
+                  value={Math.min(time, Math.max(0.1, total))}
+                  onChange={(e) => seek(Number(e.target.value))}
+                  className="min-w-0 flex-1 accent-[var(--accent-orange)] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => void document.exitFullscreen?.().catch(() => {})}
+                  aria-label="退出全屏"
+                  title="退出全屏"
+                  className="press grid size-8 shrink-0 place-items-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+                >
+                  <Minimize2 className="size-4" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Transport */}
@@ -398,6 +466,8 @@ export function TimelineStudio({
               }}
               onSeek={seek}
               approveLabel="通过"
+              approveDisabled={exports.length === 0}
+              approveDisabledTitle="需先渲染生成预览版，才能通过闸门 2"
               defaultApproveComment="预览验收通过"
               onApprove={(comment) => onApproveGate2(gateVersion, comment)}
               onReject={(comment) => onRejectGate2(gateVersion, comment)}
@@ -542,7 +612,7 @@ export function TimelineStudio({
                 />
               ) : (
                 <div className="flex h-9 items-center rounded-md border border-dashed border-[var(--border-subtle)] px-3 text-xs text-[var(--text-muted)]">
-                  还没有配乐
+                  {episode?.disable_bgm ? '已开启纯破风无 BGM 模式' : '还没有配乐'}
                 </div>
               )}
             </div>
@@ -565,7 +635,7 @@ function Stat({ value, label }: { value: React.ReactNode; label: string }) {
 function DraftOverview({ episode, shotCount, total }: { episode: EpisodeDetail | null; shotCount: number; total: number }) {
   const bgm = episode?.shotlist?.bgm;
   const rows: Array<[string, string]> = [
-    ['配乐', bgm?.track ? `${bgm.track}${bgm.artist ? ` · ${bgm.artist}` : ''}` : '未选'],
+    ['配乐', episode?.disable_bgm ? '已关闭（纯破风）' : bgm?.track ? `${bgm.track}${bgm.artist ? ` · ${bgm.artist}` : ''}` : '未选'],
     ['风格', episode?.video_mode_meta?.short_name || episode?.video_mode_meta?.name || '—'],
     ['数据仪表', episode?.use_hud ? '开启' : '关闭'],
   ];

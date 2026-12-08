@@ -1,5 +1,5 @@
 // VeloCut desktop shell: runs desktop/launcher.py (the studio server) and shows the app in a native window.
-const { app, BrowserWindow, Menu, dialog, net, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, screen, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -74,12 +74,16 @@ const isLocalHttp = (url) => url.protocol === 'http:' && ['127.0.0.1', 'localhos
 // localhost and 127.0.0.1 count as the same host.
 const sameLocalOrigin = (a, b) => isLocalHttp(a) && isLocalHttp(b) && a.port === b.port
 
-// Opens a link outside the window: a page of the peer app opens in the peer's window via its scheme, falling back to
-// the system browser when the peer app is not installed; everything else goes to the system browser / mail client.
+const ACTIVITY_LINK_RE = /^\/activity\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i
+
+// Opens a link outside the window: a page of the peer app opens in the peer's window via its scheme (supporting
+// cold-start wakeup even when VeloTrace isn't running yet), falling back to the system browser when not installed;
+// everything else goes to the system browser / mail client.
 function openExternal(url, ownOrigin) {
   const target = new URL(url)
   const peer = isLocalHttp(target) && target.origin !== ownOrigin ? peerUrl() : null
-  if (peer && sameLocalOrigin(target, new URL(peer))) {
+  const isPeerActivity = isLocalHttp(target) && target.origin !== ownOrigin && ACTIVITY_LINK_RE.test(target.pathname)
+  if ((peer && sameLocalOrigin(target, new URL(peer))) || isPeerActivity) {
     const link = `${PEER_APP}://open?path=${encodeURIComponent(target.pathname + target.search + target.hash)}`
     shell.openExternal(link).catch(() => shell.openExternal(url))
   } else {
@@ -88,7 +92,7 @@ function openExternal(url, ownOrigin) {
 }
 
 // The page path of a `velocut://open?path=...` link, or null. Only same-app page paths: a link from any web page must
-// not make the window fire API requests or leave the backend origin.
+// not make the window fire API requests, load raw workspace media directly, or leave the backend origin.
 function appLinkPath(link) {
   let url
   try {
@@ -99,9 +103,35 @@ function appLinkPath(link) {
   if (url.protocol !== `${APP_SCHEME}:` || url.host !== 'open') return null
   const linkPath = url.searchParams.get('path')
   if (typeof linkPath !== 'string' || !linkPath.startsWith('/')) return null
-  if (linkPath.startsWith('//') || linkPath.startsWith('/\\')) return null
-  if (linkPath === '/api' || linkPath.startsWith('/api/')) return null
-  return linkPath
+  if (linkPath.startsWith('//') || linkPath.startsWith('/\\') || linkPath.includes('\\') || linkPath.includes('\0')) {
+    return null
+  }
+  let normalized
+  try {
+    normalized = new URL(linkPath, 'http://127.0.0.1')
+  } catch {
+    return null
+  }
+  if (normalized.origin !== 'http://127.0.0.1') return null
+  let decodedPathname
+  try {
+    decodedPathname = decodeURIComponent(normalized.pathname)
+  } catch {
+    return null
+  }
+  if (
+    decodedPathname.startsWith('//') ||
+    decodedPathname.includes('..') ||
+    decodedPathname.includes('\\') ||
+    decodedPathname.includes('\0')
+  ) {
+    return null
+  }
+  for (const candidate of [normalized.pathname.toLowerCase(), decodedPathname.toLowerCase()]) {
+    if (candidate === '/api' || candidate.startsWith('/api/')) return null
+    if (candidate === '/media' || candidate.startsWith('/media/')) return null
+  }
+  return normalized.pathname + normalized.search + normalized.hash
 }
 
 function handleAppLink(link) {
@@ -131,17 +161,31 @@ function startBackend() {
   const { python, launcher } = launcherCommand()
   const defaultLogs = path.join(isWin ? process.env.LOCALAPPDATA : app.getPath('appData'), 'VeloCut', 'logs')
   const startFailed = `VeloCut could not start.\n\nSee velocut.log in the log folder (default: ${defaultLogs}).`
+  let earlyStderr = ''
   return new Promise((resolve) => {
     backend = spawn(python, ['-I', launcher, '--shell'], {
       cwd: path.dirname(launcher),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    if (app.isPackaged) backend.stderr.resume()
-    else backend.stderr.pipe(process.stderr)
+    backend.stderr.on('data', (chunk) => {
+      const text = chunk.toString('utf8')
+      if (!ready) {
+        earlyStderr = (earlyStderr + text).slice(-4096)
+      }
+      if (!app.isPackaged) process.stderr.write(chunk)
+    })
     readline.createInterface({ input: backend.stdout }).on('line', (line) => {
-      const message = JSON.parse(line)
-      if (message.event === 'ready' && !ready) {
+      const trimmed = String(line || '').trim()
+      if (!trimmed) return
+      let message
+      try {
+        message = JSON.parse(trimmed)
+      } catch (err) {
+        console.warn(`ignoring non-JSON launcher stdout: ${trimmed}`)
+        return
+      }
+      if (message && message.event === 'ready' && !ready) {
         ready = { url: message.url, data_dir: message.data_dir }
         resolve(ready)
       }
@@ -152,7 +196,13 @@ function startBackend() {
     })
     backend.on('exit', (code, signal) => {
       if (shuttingDown) return
-      if (!ready) fail(startFailed)
+      if (!ready) {
+        if (earlyStderr.trim()) {
+          console.error(`launcher early stderr:\n${earlyStderr.trim()}`)
+        }
+        const detail = earlyStderr.trim() ? `\n\n${earlyStderr.trim().slice(-600)}` : ''
+        fail(startFailed + detail)
+      }
       // Exit 0 after ready: the launcher handed over to an already running backend, whose URL the window shows.
       else if (code !== 0) {
         console.error(`launcher exited with code ${code}, signal ${signal}`)
@@ -162,12 +212,95 @@ function startBackend() {
   })
 }
 
+const WINDOW_BOUNDS_FILE = path.join(app.getPath('userData'), 'window-bounds.json')
+
+function loadWindowBounds() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(WINDOW_BOUNDS_FILE, 'utf8'))
+    if (!raw || typeof raw !== 'object') return null
+    const width = Math.max(1024, Number(raw.width) || 1440)
+    const height = Math.max(700, Number(raw.height) || 900)
+    const hasPos = Number.isFinite(raw.x) && Number.isFinite(raw.y)
+    if (hasPos) {
+      const visible = screen.getAllDisplays().some((d) => {
+        const b = d.workArea
+        return raw.x + width > b.x + 80 && raw.x < b.x + b.width - 80 && raw.y + height > b.y + 80 && raw.y < b.y + b.height - 80
+      })
+      if (visible) return { x: Math.round(raw.x), y: Math.round(raw.y), width, height, isMaximized: Boolean(raw.isMaximized) }
+    }
+    return { width, height, isMaximized: Boolean(raw.isMaximized) }
+  } catch {
+    return null
+  }
+}
+
+function saveWindowBounds(targetWin) {
+  if (!targetWin || targetWin.isDestroyed()) return
+  try {
+    const isMaximized = targetWin.isMaximized()
+    const bounds = isMaximized ? targetWin.getNormalBounds() : targetWin.getBounds()
+    fs.mkdirSync(path.dirname(WINDOW_BOUNDS_FILE), { recursive: true })
+    fs.writeFileSync(
+      WINDOW_BOUNDS_FILE,
+      JSON.stringify({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, isMaximized }),
+      'utf8'
+    )
+  } catch (err) {
+    console.warn(`failed to persist window bounds: ${err.message}`)
+  }
+}
+
+function registerIpcHandlers() {
+  const isTrustedSender = (event) => {
+    if (!ready) return false
+    try {
+      const senderOrigin = new URL(event.senderFrame?.url || event.sender.getURL()).origin
+      return senderOrigin === new URL(ready.url).origin
+    } catch {
+      return false
+    }
+  }
+
+  ipcMain.handle('velocut:pick-directory', async (event, options = {}) => {
+    if (!isTrustedSender(event)) return null
+    const opts = {
+      title: typeof options?.title === 'string' ? options.title : '选择目录',
+      defaultPath: typeof options?.defaultPath === 'string' && options.defaultPath.trim() ? options.defaultPath.trim() : undefined,
+      properties: ['openDirectory'],
+    }
+    const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return result.canceled ? null : result.filePaths[0] || null
+  })
+
+  ipcMain.handle('velocut:pick-file', async (event, options = {}) => {
+    if (!isTrustedSender(event)) return null
+    const rawFilters = Array.isArray(options?.filters) ? options.filters : []
+    const filters = rawFilters
+      .filter((f) => f && typeof f.name === 'string' && Array.isArray(f.extensions))
+      .map((f) => ({
+        name: f.name,
+        extensions: f.extensions.filter((ext) => typeof ext === 'string' && /^[a-z0-9]+$/i.test(ext)),
+      }))
+      .filter((f) => f.extensions.length > 0)
+    const opts = {
+      title: typeof options?.title === 'string' ? options.title : '选择文件',
+      defaultPath: typeof options?.defaultPath === 'string' && options.defaultPath.trim() ? options.defaultPath.trim() : undefined,
+      filters: filters.length > 0 ? filters : undefined,
+      properties: ['openFile'],
+    }
+    const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return result.canceled ? null : result.filePaths[0] || null
+  })
+}
+
 // linkPath: an app-link page path to open instead of the start page.
 function createWindow(linkPath = null) {
   const origin = new URL(ready.url).origin
+  const saved = loadWindowBounds()
   win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: saved?.width ?? 1440,
+    height: saved?.height ?? 900,
+    ...(saved?.x !== undefined && saved?.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: 1024,
     minHeight: 700,
     title: 'VeloCut',
@@ -175,7 +308,26 @@ function createWindow(linkPath = null) {
     autoHideMenuBar: true,
     // The frontend's --canvas-bg token (frontend/src/index.css); VeloCut is dark-only.
     backgroundColor: '#07080b',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  if (saved?.isMaximized) win.maximize()
+  let boundsTimer = null
+  const scheduleSaveBounds = () => {
+    clearTimeout(boundsTimer)
+    boundsTimer = setTimeout(() => saveWindowBounds(win), 400)
+  }
+  win.on('resize', scheduleSaveBounds)
+  win.on('move', scheduleSaveBounds)
+  win.on('maximize', scheduleSaveBounds)
+  win.on('unmaximize', scheduleSaveBounds)
+  win.on('close', () => {
+    clearTimeout(boundsTimer)
+    saveWindowBounds(win)
   })
   win.once('ready-to-show', () => win.show())
   win.on('closed', () => {
@@ -272,28 +424,71 @@ async function checkForUpdates(manual) {
 }
 
 function buildMenu() {
-  const view = [{ role: 'reload' }, { role: 'forceReload' }]
-  if (!app.isPackaged) view.push({ role: 'toggleDevTools' })
-  view.push({ type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' })
-  view.push({ type: 'separator' }, { role: 'togglefullscreen' })
+  const zh = app.getLocale().startsWith('zh')
+  const view = [
+    { role: 'reload', ...(zh ? { label: '重新加载' } : {}) },
+    { role: 'forceReload', ...(zh ? { label: '强制重新加载' } : {}) },
+  ]
+  if (!app.isPackaged) view.push({ role: 'toggleDevTools', ...(zh ? { label: '开发者工具' } : {}) })
+  view.push(
+    { type: 'separator' },
+    { role: 'resetZoom', ...(zh ? { label: '实际大小' } : {}) },
+    { role: 'zoomIn', ...(zh ? { label: '放大' } : {}) },
+    { role: 'zoomOut', ...(zh ? { label: '缩小' } : {}) },
+    { type: 'separator' },
+    { role: 'togglefullscreen', ...(zh ? { label: '切换全屏' } : {}) }
+  )
+  const editSubmenu = [
+    { role: 'undo', ...(zh ? { label: '撤销' } : {}) },
+    { role: 'redo', ...(zh ? { label: '重做' } : {}) },
+    { type: 'separator' },
+    { role: 'cut', ...(zh ? { label: '剪切' } : {}) },
+    { role: 'copy', ...(zh ? { label: '复制' } : {}) },
+    { role: 'paste', ...(zh ? { label: '粘贴' } : {}) },
+    { role: 'selectAll', ...(zh ? { label: '全选' } : {}) },
+  ]
+  const windowSubmenu = [
+    { role: 'minimize', ...(zh ? { label: '最小化' } : {}) },
+    { role: 'zoom', ...(zh ? { label: '缩放' } : {}) },
+    ...(isMac
+      ? [{ type: 'separator' }, { role: 'front', ...(zh ? { label: '前置全部窗口' } : {}) }]
+      : [{ role: 'close', ...(zh ? { label: '关闭窗口' } : {}) }]),
+  ]
   const template = [
     {
-      label: 'File',
+      label: zh ? '文件' : 'File',
       submenu: [
-        { label: 'Open Data Folder', click: () => shell.openPath(ready.data_dir) },
+        { label: zh ? '打开数据目录' : 'Open Data Folder', click: () => shell.openPath(ready.data_dir) },
         { type: 'separator' },
-        { role: isMac ? 'close' : 'quit' },
+        { role: isMac ? 'close' : 'quit', ...(zh ? { label: isMac ? '关闭窗口' : '退出 VeloCut' } : {}) },
       ],
     },
-    { role: 'editMenu' },
-    { label: 'View', submenu: view },
-    { role: 'windowMenu' },
+    { label: zh ? '编辑' : 'Edit', submenu: editSubmenu },
+    { label: zh ? '视图' : 'View', submenu: view },
+    { label: zh ? '窗口' : 'Window', role: 'windowMenu', submenu: windowSubmenu },
     {
+      label: zh ? '帮助' : 'Help',
       role: 'help',
-      submenu: [{ label: 'Check for Updates…', click: () => checkForUpdates(true) }],
+      submenu: [{ label: zh ? '检查更新…' : 'Check for Updates…', click: () => checkForUpdates(true) }],
     },
   ]
-  if (isMac) template.unshift({ role: 'appMenu' })
+  if (isMac) {
+    template.unshift({
+      label: app.name,
+      submenu: [
+        { role: 'about', ...(zh ? { label: '关于 VeloCut' } : {}) },
+        { label: zh ? '检查更新…' : 'Check for Updates…', click: () => checkForUpdates(true) },
+        { type: 'separator' },
+        { role: 'services', ...(zh ? { label: '服务' } : {}) },
+        { type: 'separator' },
+        { role: 'hide', ...(zh ? { label: '隐藏 VeloCut' } : {}) },
+        { role: 'hideOthers', ...(zh ? { label: '隐藏其他' } : {}) },
+        { role: 'unhide', ...(zh ? { label: '全部显示' } : {}) },
+        { type: 'separator' },
+        { role: 'quit', ...(zh ? { label: '退出 VeloCut' } : {}) },
+      ],
+    })
+  }
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
@@ -303,7 +498,10 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (shuttingDown) return
   shuttingDown = true
-  for (const window of BrowserWindow.getAllWindows()) window.destroy()
+  for (const window of BrowserWindow.getAllWindows()) {
+    saveWindowBounds(window)
+    window.destroy()
+  }
   const timer = setTimeout(() => {
     console.error('launcher did not stop in time; killing it')
     backend.kill()
@@ -341,6 +539,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(ALLOWED_PERMISSIONS.has(permission))
     })
+    registerIpcHandlers()
     await backendReady
     buildMenu()
     windowAllowed = true

@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
-import subprocess
+import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
+from pipeline import config as _config
 from pipeline.config import (
     FFMPEG_BIN,
     assert_not_raw_write,
@@ -22,6 +25,16 @@ from pipeline.episode_store import get_episode_dir, get_episode_state
 
 PREVIEW_EXTENSIONS = {".mp4", ".mov"}
 PROXY_WIDTH = 960
+_ENV_CACHE_LOCK = threading.Lock()
+_CACHED_ENV: dict[str, Any] | None = None
+
+
+def _get_cached_env() -> dict[str, Any]:
+    global _CACHED_ENV
+    with _ENV_CACHE_LOCK:
+        if _CACHED_ENV is None:
+            _CACHED_ENV = detect_environment()
+        return _CACHED_ENV
 
 
 def resolve_raw_clip(episode_name: str, filename: Any) -> Path:
@@ -68,14 +81,16 @@ def ensure_preview_proxy(episode_name: str, filename: Any) -> Path:
         return out_path
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    hw = (detect_environment().get("ffmpeg") or {}).get("hw_encoders") or []
+    hw = (_get_cached_env().get("ffmpeg") or {}).get("hw_encoders") or []
     hw_enc = preferred_h264_hw_encoder(hw)
     video_args = (
         h264_hw_args(hw_enc, "3M", profile_high=False)
         if hw_enc
         else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26"]
     )
-    tmp_path = out_path.with_name(out_path.stem + ".partial.mp4")
+    pix_fmt_args = [] if "-pix_fmt" in video_args else ["-pix_fmt", "yuv420p"]
+    tmp_path = out_path.with_name(f"{out_path.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.partial.mp4")
+    assert_not_raw_write(tmp_path, raw_dirs=raw_dirs)
     cmd = [
         FFMPEG_BIN,
         "-hide_banner",
@@ -90,8 +105,7 @@ def ensure_preview_proxy(episode_name: str, filename: Any) -> Path:
         "0:a:0?",
         "-vf",
         f"scale={PROXY_WIDTH}:-2",
-        "-pix_fmt",
-        "yuv420p",
+        *pix_fmt_args,
         *video_args,
         "-c:a",
         "aac",
@@ -101,9 +115,12 @@ def ensure_preview_proxy(episode_name: str, filename: Any) -> Path:
         "+faststart",
         str(tmp_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-    if proc.returncode != 0 or not tmp_path.is_file():
+    try:
+        proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=True, timeout=600)
+        if proc.returncode != 0 or not tmp_path.is_file():
+            raise RuntimeError(f"生成预览代理失败：{(proc.stderr or '').strip()[-300:]}")
+        tmp_path.replace(out_path)
+    except Exception:
         tmp_path.unlink(missing_ok=True)
-        raise RuntimeError(f"生成预览代理失败：{(proc.stderr or '').strip()[-300:]}")
-    tmp_path.replace(out_path)
+        raise
     return out_path

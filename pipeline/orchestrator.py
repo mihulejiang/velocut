@@ -57,16 +57,27 @@ def _now_iso() -> str:
 
 
 class EventBus:
-    """线程安全的 SSE 实时事件广播总线。"""
+    """线程安全的 SSE 实时事件广播总线（支持服务关停时立即唤醒全部订阅线程）。"""
+
+    _WAKE: object = object()
+    _SHUTDOWN: object = object()
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._subscribers: List[queue.Queue] = []
+        self._closed = threading.Event()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
 
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=256)
         with self._lock:
-            self._subscribers.append(q)
+            if self._closed.is_set():
+                q.put_nowait(self._SHUTDOWN)
+            else:
+                self._subscribers.append(q)
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
@@ -74,7 +85,38 @@ class EventBus:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
+    def _enqueue_sentinel(self, queues: List[queue.Queue], sentinel: object) -> None:
+        for q in queues:
+            try:
+                q.put_nowait(sentinel)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(sentinel)
+                except Exception:
+                    pass
+
+    def wake_all(self) -> None:
+        """唤醒当前全部 SSE 订阅者检查服务关闭状态，不关闭总线本身。"""
+        with self._lock:
+            subs = list(self._subscribers)
+        self._enqueue_sentinel(subs, self._WAKE)
+
+    def close(self) -> None:
+        """关闭事件总线并立即唤醒全部 SSE 订阅者退出（避免关停阻塞 15s）。"""
+        self._closed.set()
+        with self._lock:
+            subs = list(self._subscribers)
+            self._subscribers.clear()
+        self._enqueue_sentinel(subs, self._SHUTDOWN)
+
+    def reopen(self) -> None:
+        """重新打开事件总线（服务启动或测试重置时调用）。"""
+        self._closed.clear()
+
     def publish(self, event: str, payload: Dict[str, Any]) -> None:
+        if self._closed.is_set():
+            return
         msg = {"event": event, "data": payload}
         with self._lock:
             dead: List[queue.Queue] = []
@@ -123,13 +165,18 @@ class MultiAgentOrchestrator:
                 self._agent_states[episode_name] = states
             return self._agent_states[episode_name]
 
-    def get_agents_snapshot(self, episode_name: str) -> Dict[str, Any]:
+    def get_agents_snapshot(
+        self,
+        episode_name: str,
+        detail: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         states = self._ensure_episode_agents(episode_name)
         # 如果尚无实时运行记录，结合磁盘已有产物推断历史完成态，避免首期展示全灰
-        try:
-            detail = episode_store.get_episode_detail(episode_name)
-        except Exception:
-            detail = {}
+        if detail is None:
+            try:
+                detail = episode_store.get_episode_detail(episode_name)
+            except Exception:
+                detail = {}
 
         with self._lock:
             copied = [dict(states[d["id"]]) for d in AGENT_DEFINITIONS]
@@ -495,12 +542,33 @@ class MultiAgentOrchestrator:
                         if not tracks:
                             raise RuntimeError("assets/bgm/ 曲库为空，请先放入合规 BGM")
                         bgm_filename = tracks[0]["filename"]
-                bgm_path = config.BGM_DIR / bgm_filename
-                if not bgm_path.exists():
+                raw_bgm = str(bgm_filename).strip()
+                if (
+                    not raw_bgm
+                    or "\x00" in raw_bgm
+                    or Path(raw_bgm).is_absolute()
+                    or ".." in Path(raw_bgm).parts
+                    or "/" in raw_bgm
+                    or "\\" in raw_bgm
+                ):
+                    raise ValueError(f"非法 BGM 路径（禁止路径穿越或越出曲库目录）: {bgm_filename}")
+                bgm_root = config.BGM_DIR.resolve()
+                bgm_path = (bgm_root / raw_bgm).resolve()
+                try:
+                    bgm_path.relative_to(bgm_root)
+                except ValueError as exc:
+                    raise ValueError(f"非法 BGM 路径（越出曲库目录）: {bgm_filename}") from exc
+                if not bgm_path.is_file():
                     raise FileNotFoundError(f"未找到曲目文件: {bgm_filename}")
                 ep_dir = episode_store.get_episode_dir(episode_name)
                 target_dur = float(options.get("target_duration_sec", (shotlist or {}).get("actual_total_sec") or mode_meta.get("default_duration_sec", 92.0)))
-                beats = beat_sync.analyze_bgm_beats(bgm_path, target_duration_sec=target_dur, episode_dir=ep_dir, progress_cb=cb)
+                beats = beat_sync.analyze_bgm_beats(
+                    bgm_path,
+                    target_duration_sec=target_dur,
+                    episode_dir=ep_dir,
+                    progress_cb=cb,
+                    restrict_to_bgm_dir=True,
+                )
                 artifacts.append("01_analysis/beats.json")
                 aligned = None
                 if shotlist and options.get("align_shotlist", True):

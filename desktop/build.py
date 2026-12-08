@@ -116,8 +116,10 @@ def stage_python(dest: Path) -> Path:
 
 def copy_app(app: Path, bgm_dir: Path) -> None:
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "build", "vendor")
-    # Electron 外壳（含 node_modules）由 packager 单独打包，不进 Python 应用目录
-    ignore_desktop = shutil.ignore_patterns("__pycache__", "*.pyc", "build", "vendor", "electron")
+    # Electron 外壳（含 node_modules）与构建脚本/安装配置/源图标不进 Python 应用目录
+    ignore_desktop = shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "build", "vendor", "electron", "build.py", "velocut.iss", "icon.png"
+    )
     app.mkdir(parents=True)
     for name in APP_FILES:
         shutil.copy2(ROOT / name, app / name)
@@ -149,6 +151,7 @@ def copy_bgm(source: Path, target: Path) -> None:
 
 def fetch_ffmpeg(bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True)
+    license_written = False
     for url in FFMPEG[(sys.platform, arch())]:
         payload = download(url)
         expected = download(url + ".sha256").decode("utf-8").split()[0].strip().lower()
@@ -162,8 +165,16 @@ def fetch_ffmpeg(bin_dir: Path) -> None:
                     (bin_dir / name).write_bytes(archive.read(member))
                     if not IS_WIN:
                         (bin_dir / name).chmod(0o755)
-                if name == "LICENSE" and IS_WIN:
+                if name in ("LICENSE", "LICENSE.txt", "COPYING.GPLv3"):
                     (bin_dir / "FFMPEG-LICENSE.txt").write_bytes(archive.read(member))
+                    license_written = True
+    if not license_written:
+        (bin_dir / "FFMPEG-LICENSE.txt").write_text(
+            "FFmpeg / FFprobe bundled with VeloCut are distributed under the GNU General Public License (GPL v3).\n"
+            "See THIRD_PARTY_NOTICES.md for build sources, license terms, and corresponding source links.\n"
+            "https://www.gnu.org/licenses/gpl-3.0.txt\n",
+            encoding="utf-8",
+        )
     for tool in ("ffmpeg", "ffprobe"):
         if not (bin_dir / (tool + (".exe" if IS_WIN else ""))).is_file():
             raise SystemExit(f"FFmpeg 安装包里没有 {tool}")
@@ -220,8 +231,23 @@ def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
 
 def package_mac(app_dir: Path, app_version: str) -> Path:
     bundle = app_dir / "VeloCut.app"
-    # 沿用原 .app 的最低系统版本 macOS 14（高于 Electron 自身的最低要求）
-    run("plutil", "-replace", "LSMinimumSystemVersion", "-string", "14.0", bundle / "Contents" / "Info.plist")
+    plist = bundle / "Contents" / "Info.plist"
+    # 沿用原 .app 的最低系统版本 macOS 14，声明视频应用分类并移除未使用的隐私权限声明
+    run("plutil", "-replace", "LSMinimumSystemVersion", "-string", "14.0", plist)
+    run("plutil", "-replace", "LSApplicationCategoryType", "-string", "public.app-category.video", plist)
+    for unused_key in (
+        "NSCameraUsageDescription",
+        "NSMicrophoneUsageDescription",
+        "NSAudioCaptureUsageDescription",
+        "NSBluetoothAlwaysUsageDescription",
+        "NSBluetoothPeripheralUsageDescription",
+    ):
+        subprocess.run(
+            ["plutil", "-remove", unused_key, str(plist)],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc 签名：arm64 可执行文件必须带签名
     dmg = OUT / f"VeloCut-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloCut", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)

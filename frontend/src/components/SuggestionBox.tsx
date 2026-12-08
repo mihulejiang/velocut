@@ -3,7 +3,7 @@ import { ArrowUp, Check, MessageSquarePlus, RotateCcw, X } from 'lucide-react';
 import { fmtTime } from '../api';
 import type { GateRecord } from '../types';
 import { formatSuggestions, useSuggestions, type Suggestion } from '../suggestions';
-import { cn, HoverInfo, StatusPill } from './ui';
+import { cn, HoverInfo, StatusPill, StudioDialog } from './ui';
 
 export interface SuggestionAnchor {
   time_sec?: number;
@@ -24,6 +24,8 @@ export function SuggestionBox({
   onSeek,
   approveLabel = '批准此版',
   rejectLabel = '退回修改',
+  approveDisabled = false,
+  approveDisabledTitle,
   defaultApproveComment,
   onApprove,
   onReject,
@@ -37,6 +39,8 @@ export function SuggestionBox({
   onSeek?: (sec: number) => void;
   approveLabel?: string;
   rejectLabel?: string;
+  approveDisabled?: boolean;
+  approveDisabledTitle?: string;
   defaultApproveComment: string;
   onApprove: (comment: string) => Promise<void> | void;
   onReject: (comment: string) => Promise<void> | void;
@@ -48,6 +52,7 @@ export function SuggestionBox({
   const [pinned, setPinned] = useState<SuggestionAnchor | null>(null);
   const [usePin, setUsePin] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [confirmApproveOpen, setConfirmApproveOpen] = useState(false);
   const live = pinned ?? anchor;
 
   const submitNote = () => {
@@ -64,13 +69,20 @@ export function SuggestionBox({
     setUsePin(true);
   };
 
-  const runGate = async (kind: 'approve' | 'reject') => {
+  const runGate = async (kind: 'approve' | 'reject', skipConfirm = false) => {
+    if (kind === 'approve' && approveDisabled) return;
+    if (kind === 'approve' && !skipConfirm && items.length > 0) {
+      setConfirmApproveOpen(true);
+      return;
+    }
     setBusy(true);
     try {
       const comment = items.length ? formatSuggestions(items) : defaultApproveComment;
       if (kind === 'approve') await onApprove(comment);
       else await onReject(comment);
       clear();
+    } catch {
+      // Caller displays toast; preserve user's suggestions on failure.
     } finally {
       setBusy(false);
     }
@@ -98,7 +110,7 @@ export function SuggestionBox({
           {items.length > 0 && (
             <span
               key={items.length}
-              className="anim-pop grid h-4 min-w-4 place-items-center rounded-full bg-(--accent-orange) px-1 tabular-nums text-micro font-medium text-white"
+              className="anim-pop grid h-4 min-w-4 place-items-center rounded-full bg-(--accent-orange) px-1 tabular-nums text-micro font-semibold text-slate-950"
             >
               {items.length}
             </span>
@@ -228,7 +240,7 @@ export function SuggestionBox({
               disabled={!text.trim()}
               aria-label="添加建议（Enter）"
               title="添加（Enter），Shift+Enter 换行"
-              className="press grid size-7 shrink-0 place-items-center rounded-full bg-(--accent-orange) text-white enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
+              className="press grid size-7 shrink-0 place-items-center rounded-full bg-(--accent-orange) text-slate-950 enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
             >
               <ArrowUp className="size-3.5" />
             </button>
@@ -238,7 +250,8 @@ export function SuggestionBox({
         <div className="grid grid-cols-[auto_1fr] gap-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || approveDisabled}
+            title={approveDisabled ? approveDisabledTitle : undefined}
             onClick={() => runGate('approve')}
             className="press inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] px-3 text-xs font-medium text-[var(--text-secondary)] enabled:hover:border-(--accent-emerald)/50 enabled:hover:text-(--accent-emerald-text) disabled:opacity-40 enabled:cursor-pointer"
           >
@@ -249,13 +262,49 @@ export function SuggestionBox({
             type="button"
             disabled={busy || items.length === 0}
             onClick={() => runGate('reject')}
-            className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-medium text-white enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
+            className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-semibold text-slate-950 enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
           >
             {rejectLabel}
             {items.length > 0 ? ` · ${items.length} 条` : ''}
           </button>
         </div>
       </div>
+
+      <StudioDialog
+        open={confirmApproveOpen}
+        preventClose={busy}
+        onClose={() => setConfirmApproveOpen(false)}
+        title={`确认直接「${approveLabel}」？`}
+        subtitle={`当前仍有 ${items.length} 条未退回的剪辑建议`}
+      >
+        <div className="space-y-4 w-[min(420px,82vw)] text-xs">
+          <p className="leading-relaxed text-[var(--text-secondary)]">
+            直接通过将把这 {items.length} 条建议作为通过备注记录并放行下一阶段，不会退回修改。若希望 AI 先按建议修改，请点击「取消」后使用「{rejectLabel}」。
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              data-dialog-autofocus
+              disabled={busy}
+              onClick={() => setConfirmApproveOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setConfirmApproveOpen(false);
+                await runGate('approve', true);
+              }}
+              className="rounded-lg bg-(--accent-emerald) px-3.5 py-1.5 text-xs font-medium text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            >
+              仍然{approveLabel}
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
     </section>
   );
 }

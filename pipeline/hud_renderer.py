@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import math
 import subprocess
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from pipeline import config as _config
 from pipeline.config import (
     system_font_candidates,
     FFMPEG_BIN,
@@ -34,7 +36,7 @@ HUD_THEMES: list[dict[str, Any]] = [
         "subtitle": "无边框底部暗角 · 超大凝体速度 + 橙色发光 GPS 轨迹",
         "best_for": "SAFA 高光 / 长途骑游",
         "aspect": "16:9",
-        "accent_hex": "#f97316",
+        "accent_hex": "#ff5a1f",
     },
     {
         "id": "velon_peloton",
@@ -298,8 +300,48 @@ def _hr_zone_info(hr_bpm: float, max_hr: float = 190.0) -> tuple[int, str, tuple
     if ratio < 0.82:
         return 3, "Z3", (52, 211, 153, 245)
     if ratio < 0.90:
-        return 4, "Z4", (249, 115, 22, 250)
+        return 4, "Z4", (255, 90, 31, 250)
     return 5, "Z5", (244, 63, 94, 252)
+
+
+def _resolve_athlete_profile(
+    hud_config: dict[str, Any] | None,
+    episode_state: dict[str, Any] | None = None,
+) -> dict[str, float]:
+    """合并骑手生理画像（VeloTrace 导入画像优先，其次 hud_config，缺省回退 260W / 190bpm / 68kg）。"""
+    cfg = hud_config if isinstance(hud_config, dict) else {}
+    ftp = float(cfg.get("ftp_w") or 260.0)
+    max_hr = float(cfg.get("max_hr_bpm") or 190.0)
+    weight_kg = float(cfg.get("rider_weight_kg") or 68.0)
+
+    def _apply_dict(src: Any) -> None:
+        nonlocal ftp, max_hr, weight_kg
+        if not isinstance(src, dict):
+            return
+        for key, target in (("ftp", "ftp"), ("max_heart_rate", "max_hr"), ("weight_kg", "weight_kg")):
+            raw = src.get(key)
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
+                val = float(raw)
+                if target == "ftp" and 50.0 <= val <= 1000.0:
+                    ftp = val
+                elif target == "max_hr" and 100.0 <= val <= 250.0:
+                    max_hr = val
+                elif target == "weight_kg" and 25.0 <= val <= 250.0:
+                    weight_kg = val
+
+    _apply_dict(cfg.get("athlete"))
+    if isinstance(episode_state, dict):
+        vt = episode_state.get("velotrace")
+        if isinstance(vt, dict):
+            if isinstance(vt.get("athlete"), dict):
+                _apply_dict(vt.get("athlete"))
+            elif vt.get("package_file"):
+                pkg = load_json(Path(str(vt["package_file"])), default=None)
+                if isinstance(pkg, dict) and isinstance(pkg.get("athlete"), dict):
+                    _apply_dict(pkg.get("athlete"))
+        _apply_dict(episode_state.get("athlete"))
+
+    return {"ftp": ftp, "max_hr": max_hr, "weight_kg": weight_kg}
 
 
 def _render_route_map_layer(
@@ -451,7 +493,7 @@ def _render_theme_safa_minimal(
     base_ms = max(72, int(round(height * float(layout.get("map_size_ratio", 0.135)))))
     map_size = max(72, int(round(base_ms * scale * (1.10 if scale > 1.05 else 1.0))))
 
-    accent = _rgba_tuple(layout.get("accent_color"), (249, 115, 22, 245))
+    accent = _rgba_tuple(layout.get("accent_color"), (255, 90, 31, 245))
     text_primary = _rgba_tuple(layout.get("text_primary"), (255, 255, 255, 245))
     text_secondary = _rgba_tuple(layout.get("text_secondary"), (210, 218, 228, 195))
     if float(layout.get("hud_opacity", 1.0)) < 0.95:
@@ -463,7 +505,7 @@ def _render_theme_safa_minimal(
             min(245, int(round(text_secondary[3] * 1.18))),
         )
     track_color = _rgba_tuple(layout.get("track_color"), (255, 255, 255, 130))
-    done_color = _rgba_tuple(layout.get("track_done_color"), (249, 115, 22, 235))
+    done_color = _rgba_tuple(layout.get("track_done_color"), (255, 90, 31, 235))
 
     f_speed = _resolve_font("primary", speed_px, hud_config, ttc_index=2)
     f_unit = _resolve_font("label", max(11, int(round(lbl_px * 1.08))), hud_config, ttc_index=1)
@@ -607,10 +649,13 @@ def _render_theme_velon_peloton(
     pwr = sample.get("power")
     hr = sample.get("hr")
     cad = sample.get("cadence")
-    rider_kg = float(hud_config.get("rider_weight_kg") or 68.0)
+    profile = _resolve_athlete_profile(hud_config)
+    rider_kg = profile["weight_kg"]
+    ftp_w = profile["ftp"]
+    max_hr_bpm = profile["max_hr"]
 
     grd_col = _grade_accent_color(grd)
-    _, pwr_z_lbl, pwr_col = _power_zone_info(float(pwr or 0.0)) if pwr is not None else (2, "", grd_col)
+    _, pwr_z_lbl, pwr_col = _power_zone_info(float(pwr or 0.0), ftp=ftp_w) if pwr is not None else (2, "", grd_col)
     accent = pwr_col if pwr is not None else grd_col
 
     # 深黑播报玻璃主条 + 顶部 1px 银白高光线 + 左侧动态区间色竖杠
@@ -689,7 +734,7 @@ def _render_theme_velon_peloton(
             }
         )
     if hr is not None:
-        _, hzl, hz_col = _hr_zone_info(float(hr))
+        _, hzl, hz_col = _hr_zone_info(float(hr), max_hr=max_hr_bpm)
         cells.append(
             {
                 "label": "HEART RATE",
@@ -815,8 +860,9 @@ def _render_theme_norcal_crit(
     hr = sample.get("hr")
     cad = sample.get("cadence")
 
+    profile = _resolve_athlete_profile(hud_config)
     has_pwr = pwr is not None
-    z_idx, z_lbl, z_col = _power_zone_info(float(pwr)) if has_pwr else (
+    z_idx, z_lbl, z_col = _power_zone_info(float(pwr), ftp=profile["ftp"]) if has_pwr else (
         min(7, max(1, int(spd // 8) + 1)),
         f"{spd:.0f} KM/H",
         _grade_accent_color(grd),
@@ -938,7 +984,7 @@ def _render_theme_norcal_crit(
 
     # 右副卡：HR + CAD / DIST
     if hr is not None:
-        _, hzl, hzc = _hr_zone_info(float(hr))
+        _, hzl, hzc = _hr_zone_info(float(hr), max_hr=profile["max_hr"])
         r_lbl, r_val, r_sub, r_dot = f"HR · {hzl}", f"{int(hr)}", (f"{int(cad)}rpm" if cad is not None else "bpm"), hzc
     else:
         r_lbl, r_val, r_sub, r_dot = "DISTANCE", f"{dist:.1f}", "km", (56, 189, 248, 240)
@@ -1245,6 +1291,7 @@ def _render_theme_vertical_pill(
     def _pdiv(xp: int) -> None:
         pdraw.line([(xp, int(ph * 0.24)), (xp, int(ph * 0.76))], fill=(255, 255, 255, 48), width=2)
 
+    profile = _resolve_athlete_profile(hud_config)
     # 中段 2–3 项精炼指标（坡度 + 心率/功率 + 海拔）
     chips: list[tuple[str, str, tuple[int, int, int, int]]] = [
         ("GRADE", f"{grd:+.1f}%", grd_col),
@@ -1252,13 +1299,13 @@ def _render_theme_vertical_pill(
     if pwr is not None:
         chips.append(("POWER", f"{int(pwr)}W", (255, 255, 255, 248)))
     elif hr is not None:
-        _, _, hc = _hr_zone_info(float(hr))
+        _, _, hc = _hr_zone_info(float(hr), max_hr=profile["max_hr"])
         chips.append(("HR", f"{int(hr)}bpm", hc))
     else:
         chips.append(("ELEV", f"{elev:.0f}m", (235, 242, 250, 245)))
 
     if hr is not None and pwr is not None:
-        _, _, hc = _hr_zone_info(float(hr))
+        _, _, hc = _hr_zone_info(float(hr), max_hr=profile["max_hr"])
         chips.append(("HR", f"{int(hr)}", hc))
 
     map_box = max(32, int(round(ph * 0.74))) if len(projected_route) >= 2 else 0
@@ -1304,6 +1351,7 @@ def _apply_hud_overrides(
     hud_config: dict[str, Any] | None,
     hud_scale: float | None = None,
     hud_opacity: float | None = None,
+    episode_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cfg = copy.deepcopy(hud_config or load_hud_config())
     layout = cfg.setdefault("layout", {})
@@ -1311,6 +1359,16 @@ def _apply_hud_overrides(
         layout["hud_scale"] = max(0.6, min(1.8, float(hud_scale)))
     if hud_opacity is not None:
         layout["hud_opacity"] = max(0.05, min(1.0, float(hud_opacity)))
+    if episode_state is not None:
+        prof = _resolve_athlete_profile(cfg, episode_state=episode_state)
+        cfg["ftp_w"] = prof["ftp"]
+        cfg["max_hr_bpm"] = prof["max_hr"]
+        cfg["rider_weight_kg"] = prof["weight_kg"]
+        cfg["athlete"] = {
+            "ftp": prof["ftp"],
+            "max_heart_rate": prof["max_hr"],
+            "weight_kg": prof["weight_kg"],
+        }
     return cfg
 
 
@@ -1360,9 +1418,12 @@ def render_hud_frame_image(
     elev_series: list[float] | None = None,
     hud_scale: float | None = None,
     hud_opacity: float | None = None,
+    episode_state: dict[str, Any] | None = None,
 ) -> Image.Image:
     """绘制单帧指定皮肤的透明 RGBA HUD 叠层（5 套电影/赛事皮肤）。"""
-    cfg = _apply_hud_overrides(hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity)
+    cfg = _apply_hud_overrides(
+        hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity, episode_state=episode_state
+    )
     layout = cfg.get("layout", {})
     theme = normalize_hud_theme(hud_style)
     scale = max(0.6, min(1.8, float(layout.get("hud_scale", 1.0))))
@@ -1541,7 +1602,9 @@ def render_hud_preview_png(
     """生成带实景骑行背景的 HUD 预览 PNG 到 02_work/hud_overlay/<out_filename>（支持全部 5 套皮肤）。"""
     ep_dir = get_episode_dir(episode_name)
     state = get_episode_state(episode_name)
-    hud_cfg = _apply_hud_overrides(load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity)
+    hud_cfg = _apply_hud_overrides(
+        load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity, episode_state=state
+    )
     eff_style = normalize_hud_theme(
         hud_style or ("velon_peloton" if state.get("video_mode") == "kom_descent" else "safa_minimal")
     )
@@ -1597,7 +1660,10 @@ def render_hud_theme_gallery(
 ) -> dict[str, Any]:
     """一键在同张实景骑行画面上渲染全部 5 套 HUD 皮肤对比图，保存至 02_work/hud_overlay/themes/。"""
     ep_dir = get_episode_dir(episode_name)
-    hud_cfg = _apply_hud_overrides(load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity)
+    state = get_episode_state(episode_name)
+    hud_cfg = _apply_hud_overrides(
+        load_hud_config(), hud_scale=hud_scale, hud_opacity=hud_opacity, episode_state=state
+    )
     sample, route_coords, progress_ratio, elev_series, bg_img, is_demo, raw_dirs = _load_preview_context(
         episode_name=episode_name,
         telemetry_file=telemetry_file,
@@ -1668,7 +1734,9 @@ def render_hud_overlay_video(
     assert_not_raw_write(out_path, raw_dirs=raw_dirs)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    cfg = _apply_hud_overrides(hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity)
+    cfg = _apply_hud_overrides(
+        hud_config, hud_scale=hud_scale, hud_opacity=hud_opacity, episode_state=state
+    )
     layout = cfg.get("layout", {})
     theme = normalize_hud_theme(hud_style)
     hud_fps = 4
@@ -1711,7 +1779,14 @@ def render_hud_overlay_video(
     blank_bytes = bytes(width * height * 4)
     total_steps = len(smoothed_samples)
 
+    is_cancel_fn = getattr(_config, "is_cancelled", None)
+    reg_fn = getattr(_config, "register_subprocess", None)
+    unreg_fn = getattr(_config, "unregister_subprocess", None)
+    drain_fn = getattr(_config, "start_pipe_drainer", None)
+
     def _run_pipe(codec_args: list[str]) -> tuple[int, str]:
+        if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            raise RuntimeError("任务已被用户中止")
         cmd = [
             FFMPEG_BIN,
             "-y",
@@ -1733,30 +1808,65 @@ def render_hud_overlay_video(
             *codec_args,
             str(out_path),
         ]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        drain_thread, stderr_chunks = drain_fn(proc.stderr) if callable(drain_fn) else (None, [])
+        if episode_name and callable(reg_fn):
+            reg_fn(episode_name, proc)
         assert proc.stdin is not None
         try:
-            for idx, entry in enumerate(smoothed_samples):
-                if entry.get("hud_enabled", True) is False:
-                    proc.stdin.write(blank_bytes)
-                else:
-                    sample = entry.get("sample") or entry
-                    pr = float(entry.get("progress_ratio", 0.0))
-                    frame_img = _compose_hud_on_base(
-                        base_scrim, sample, projected, pr, width, height, cfg, hud_style=theme, elev_series=elev_series
-                    )
-                    proc.stdin.write(frame_img.tobytes())
-                if progress_cb and (idx % max(1, total_steps // 20) == 0 or idx == total_steps - 1):
-                    emit_progress(progress_cb, (idx + 1) / float(total_steps), f"渲染透明 HUD ({theme}) {idx + 1}/{total_steps}...")
+            try:
+                for idx, entry in enumerate(smoothed_samples):
+                    if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+                        try:
+                            proc.terminate()
+                        except OSError:
+                            pass
+                        raise RuntimeError("任务已被用户中止")
+                    if entry.get("hud_enabled", True) is False:
+                        frame_bytes = blank_bytes
+                    else:
+                        sample = entry.get("sample") or entry
+                        pr = float(entry.get("progress_ratio", 0.0))
+                        frame_img = _compose_hud_on_base(
+                            base_scrim, sample, projected, pr, width, height, cfg, hud_style=theme, elev_series=elev_series
+                        )
+                        frame_bytes = frame_img.tobytes()
+                    try:
+                        proc.stdin.write(frame_bytes)
+                    except OSError as exc:
+                        if isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL):
+                            break
+                        raise
+                    if progress_cb and (idx % max(1, total_steps // 20) == 0 or idx == total_steps - 1):
+                        emit_progress(progress_cb, (idx + 1) / float(total_steps), f"渲染透明 HUD ({theme}) {idx + 1}/{total_steps}...")
+            finally:
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                    proc.stdin = None
+            proc.wait()
+            if drain_thread is not None:
+                drain_thread.join(timeout=2.0)
         finally:
-            if proc.stdin is not None:
+            if proc.poll() is None:
                 try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-                proc.stdin = None
-        _, stderr_b = proc.communicate()
-        return proc.returncode, stderr_b.decode("utf-8", errors="ignore")
+                    proc.terminate()
+                    proc.wait(timeout=1.5)
+                except (OSError, subprocess.SubprocessError):
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+            if episode_name and callable(unreg_fn):
+                unreg_fn(episode_name, proc)
+        if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            out_path.unlink(missing_ok=True)
+            raise RuntimeError("任务已被用户中止")
+        err_text = b"".join(stderr_chunks).decode("utf-8", errors="ignore")
+        return proc.returncode, err_text
 
     rc, err = _run_pipe(["-c:v", "qtrle", "-pix_fmt", "argb"])
     if rc != 0 or not out_path.is_file():

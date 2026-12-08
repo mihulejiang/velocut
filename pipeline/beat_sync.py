@@ -88,13 +88,43 @@ def list_bgm_catalog() -> dict[str, Any]:
     }
 
 
-def _resolve_bgm_path(bgm_path: Path | str) -> Path:
-    p = Path(bgm_path)
-    if p.is_file():
-        return p.resolve()
-    cand = BGM_DIR / p.name
+def _resolve_bgm_path(bgm_path: Path | str, *, restrict_to_bgm_dir: bool = False) -> Path:
+    raw = str(bgm_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError(f"非法 BGM 路径：{bgm_path!r}")
+    p = Path(raw)
+    if ".." in p.parts:
+        raise ValueError(f"非法 BGM 路径（禁止路径穿越）：{bgm_path!r}")
+    bgm_root = BGM_DIR.resolve()
+    if restrict_to_bgm_dir:
+        if p.is_absolute():
+            cand = p.resolve()
+        else:
+            cand = (bgm_root / p).resolve()
+        try:
+            cand.relative_to(bgm_root)
+        except ValueError as exc:
+            raise ValueError(f"BGM 文件必须位于曲库目录内：{bgm_path}") from exc
+        if cand.suffix.lower() not in ALLOWED_BGM_EXTENSIONS:
+            raise ValueError(f"不支持的 BGM 音频格式：{cand.suffix}")
+        if cand.is_file():
+            return cand
+        raise FileNotFoundError(f"BGM 音频文件不存在：{bgm_path}")
+    if p.is_absolute():
+        resolved = p.resolve()
+        if resolved.is_file():
+            if resolved.suffix.lower() not in ALLOWED_BGM_EXTENSIONS:
+                raise ValueError(f"不支持的 BGM 音频格式：{resolved.suffix}")
+            return resolved
+    cand = (bgm_root / p).resolve()
+    try:
+        cand.relative_to(bgm_root)
+    except ValueError as exc:
+        raise ValueError(f"非法 BGM 路径（越出曲库目录）：{bgm_path}") from exc
+    if cand.suffix.lower() not in ALLOWED_BGM_EXTENSIONS:
+        raise ValueError(f"不支持的 BGM 音频格式：{cand.suffix}")
     if cand.is_file():
-        return cand.resolve()
+        return cand
     raise FileNotFoundError(f"BGM 音频文件不存在：{bgm_path}")
 
 
@@ -273,9 +303,11 @@ def analyze_bgm_beats(
     target_duration_sec: float = 92.0,
     episode_dir: Path | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
+    *,
+    restrict_to_bgm_dir: bool = False,
 ) -> dict[str, Any]:
     """用 ffmpeg + numpy/scipy 分析 BGM 的 1s RMS、主 BPM（防半频误判）、强拍相位与 Drop 能量跃升点。"""
-    audio_file = _resolve_bgm_path(bgm_path)
+    audio_file = _resolve_bgm_path(bgm_path, restrict_to_bgm_dir=restrict_to_bgm_dir)
     sr = 22050
     emit_progress(progress_cb, 15, "解码 BGM 音频流...")
     samples = _decode_mono_pcm(audio_file, sample_rate=sr)

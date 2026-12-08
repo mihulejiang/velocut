@@ -70,13 +70,94 @@ def pick_port(preferred: int) -> int:
     raise RuntimeError(f"端口 {preferred}–{preferred + PORT_SEARCH - 1} 都被占用，无法启动 VeloCut")
 
 
+LOG_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+LOG_BACKUP_COUNT = 3
+
+
+class _RotatingLogStream:
+    """线程安全的按体积轮转日志流，避免桌面版长期运行导致 velocut.log 无限增长。"""
+
+    encoding = "utf-8"
+
+    def __init__(self, path: Path, max_bytes: int = LOG_MAX_BYTES, backup_count: int = LOG_BACKUP_COUNT) -> None:
+        self._path = path
+        self._max_bytes = max_bytes
+        self._backup_count = backup_count
+        self._lock = threading.Lock()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._rotate_if_needed(force_check=True)
+        self._fh = self._path.open("a", encoding="utf-8", buffering=1)
+
+    def _rotate_files(self) -> None:
+        for i in range(self._backup_count, 0, -1):
+            src = self._path.with_name(f"{self._path.name}.{i}")
+            dst = self._path.with_name(f"{self._path.name}.{i + 1}")
+            if i == self._backup_count:
+                src.unlink(missing_ok=True)
+            elif src.exists():
+                os.replace(src, dst)
+        if self._path.exists():
+            os.replace(self._path, self._path.with_name(f"{self._path.name}.1"))
+
+    def _rotate_if_needed(self, *, force_check: bool = False) -> None:
+        try:
+            size = self._path.stat().st_size if self._path.exists() else 0
+        except OSError:
+            return
+        if size < self._max_bytes:
+            return
+        if not force_check and hasattr(self, "_fh") and self._fh:
+            try:
+                self._fh.flush()
+                self._fh.close()
+            except OSError:
+                pass
+        try:
+            self._rotate_files()
+        except OSError:
+            pass
+        finally:
+            if not force_check and (not hasattr(self, "_fh") or self._fh is None or self._fh.closed):
+                self._fh = self._path.open("a", encoding="utf-8", buffering=1)
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        with self._lock:
+            self._rotate_if_needed()
+            written = self._fh.write(data)
+            return written
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        with self._lock:
+            try:
+                self._fh.flush()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._fh.flush()
+                self._fh.close()
+            except OSError:
+                pass
+
+    def isatty(self) -> bool:
+        return False
+
+
 def redirect_output(log_dir: Path) -> None:
-    """窗口化打包程序没有控制台（stdout/stderr 为 None），HTTP 访问日志会因此报错，统一写到日志文件。"""
+    """窗口化打包程序没有控制台（stdout/stderr 为 None），HTTP 访问日志会因此报错，统一写到轮转日志文件。"""
     if sys.stdout is not None and sys.stderr is not None and sys.stdout.isatty():
         return
     log_dir.mkdir(parents=True, exist_ok=True)
-    # 替换 stdout / stderr，随进程存活，不关闭
-    stream = (log_dir / "velocut.log").open("a", encoding="utf-8", buffering=1)
+    # 替换 stdout / stderr，随进程存活并按体积自动轮转
+    stream: Any = _RotatingLogStream(log_dir / "velocut.log")
     sys.stdout = stream
     sys.stderr = stream
 
@@ -162,6 +243,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             pass
     finally:
         desktop_registry.remove_instance("velocut")
+        studio_server.ORCHESTRATOR.bus.close()
         server.shutdown()
         server.server_close()
     # 服务线程自行退出时返回非 0，以免外壳误当作交给已运行的实例

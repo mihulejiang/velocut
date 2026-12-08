@@ -332,6 +332,71 @@ def request_cancel(episode_name: str) -> int:
     return len(alive)
 
 
+def start_pipe_drainer(
+    pipe: Any,
+    *,
+    max_bytes: int = 256 * 1024,
+) -> tuple[threading.Thread, list[bytes]]:
+    """后台守护线程持续读取子进程管道（如 stderr），彻底避免向 stdin 写帧时因 64KB 管道写满导致死锁。"""
+    chunks: list[bytes] = []
+
+    def _drain() -> None:
+        if pipe is None:
+            return
+        total = 0
+        try:
+            while True:
+                data = pipe.read(8192)
+                if not data:
+                    break
+                if total < max_bytes:
+                    keep = data[: max_bytes - total]
+                    chunks.append(keep)
+                    total += len(keep)
+        except OSError:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=_drain, name="velocut-pipe-drain", daemon=True)
+    thread.start()
+    return thread, chunks
+
+
+def run_cancellable_subprocess(
+    cmd: list[str],
+    *,
+    episode_name: str | None = None,
+    text: bool = False,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[Any]:
+    """可协作中止的子进程执行封装：登记至活动子进程表，取消时立即终止并在 finally 注销。"""
+    if episode_name and is_cancelled(episode_name):
+        raise RuntimeError("任务已被用户中止")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text)
+    if episode_name:
+        register_subprocess(episode_name, proc)
+    try:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2.0)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            raise
+    finally:
+        if episode_name:
+            unregister_subprocess(episode_name, proc)
+    if episode_name and is_cancelled(episode_name):
+        raise RuntimeError("任务已被用户中止")
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def load_color_presets() -> dict[str, Any]:
     data = load_json(COLOR_PRESETS_PATH, default={})
     if not isinstance(data, dict):

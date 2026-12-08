@@ -692,6 +692,145 @@ class ContractsAndSafetyTests(unittest.TestCase):
         self.assertLessEqual(max_a_75, 196)
         self.assertGreaterEqual(max_a_75, 175)
 
+    def test_sse_shutdown_does_not_block(self) -> None:
+        import time
+
+        srv = studio_server.create_server("127.0.0.1", 0)
+        self.assertTrue(srv.daemon_threads)
+        self.assertFalse(srv.block_on_close)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+
+        connected = threading.Event()
+        sse_done = threading.Event()
+
+        def _client() -> None:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            try:
+                conn.request("GET", "/api/events")
+                resp = conn.getresponse()
+                line = resp.fp.readline()
+                if line:
+                    connected.set()
+                resp.read()
+            except Exception:
+                pass
+            finally:
+                conn.close()
+                sse_done.set()
+
+        ct = threading.Thread(target=_client, daemon=True)
+        ct.start()
+        self.assertTrue(connected.wait(3.0), "SSE 客户端应在 3 秒内建立连接")
+
+        t0 = time.monotonic()
+        srv.shutdown()
+        srv.server_close()
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 2.0, f"含活跃 SSE 连接时 shutdown 不应阻塞 15s，实测 {elapsed:.2f}s")
+        self.assertTrue(sse_done.wait(2.0), "SSE 处理线程应在 shutdown 后立即退出")
+
+    def test_bgm_filename_traversal_rejected_in_api_and_beat_sync(self) -> None:
+        ep_name = "2026-11-26_bgm_traversal"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir))
+
+        with self.assertRaises(ValueError):
+            beat_sync._resolve_bgm_path("../outside.mp3", restrict_to_bgm_dir=True)
+        with self.assertRaises(ValueError):
+            beat_sync._resolve_bgm_path("/tmp/outside.mp3", restrict_to_bgm_dir=True)
+        with self.assertRaises(ValueError):
+            beat_sync._resolve_bgm_path("catalog.json", restrict_to_bgm_dir=False)
+
+        with _LocalTestServer() as srv:
+            for bad in ("../../etc/passwd", "/tmp/evil.mp3", "sub/../track.mp3"):
+                status, payload = srv.request(
+                    "POST",
+                    f"/api/episodes/{ep_name}/agents/run",
+                    body={
+                        "mode": "single",
+                        "agent_id": "music_architect",
+                        "options": {"bgm_filename": bad},
+                    },
+                )
+                self.assertEqual(status, 400, f"非法 bgm_filename={bad!r} 应返回 400，实际 {status} {payload}")
+
+    def test_create_episode_duplicate_returns_409_and_negative_length_400(self) -> None:
+        ep_name = "2026-11-26_dup_ep"
+        with _LocalTestServer() as srv:
+            s1, p1 = srv.request("POST", "/api/episodes", body={"name": ep_name, "raw_dir": str(self.external_raw_dir)})
+            self.assertEqual(s1, 201, f"首次创建应返回 201: {s1} {p1}")
+            s2, p2 = srv.request("POST", "/api/episodes", body={"name": ep_name, "raw_dir": str(self.external_raw_dir)})
+            self.assertEqual(s2, 409, f"重复创建应返回 409 Conflict: {s2} {p2}")
+
+            conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5.0)
+            conn.request(
+                "POST",
+                "/api/episodes",
+                body=b"",
+                headers={"Content-Type": "application/json", "Content-Length": "-10", "Connection": "close"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 400)
+
+    def test_render_settings_persist_route_intro_subtitles_and_title_card(self) -> None:
+        ep_name = "2026-11-26_render_pack_persist"
+        episode_store.create_episode(ep_name, str(self.external_raw_dir))
+        with _LocalTestServer() as srv:
+            status, payload = srv.request(
+                "PUT",
+                f"/api/episodes/{ep_name}/settings",
+                body={
+                    "enable_route_intro": True,
+                    "burn_subtitles": True,
+                    "title_card": {"enabled": True, "title": "流溪河拉练", "subtitle": "80KM"},
+                },
+            )
+            self.assertEqual(status, 200, f"PUT /settings 失败: {status} {payload}")
+            g_status, detail = srv.request("GET", f"/api/episodes/{ep_name}")
+            self.assertEqual(g_status, 200)
+            self.assertIs(detail.get("enable_route_intro"), True)
+            self.assertIs(detail.get("burn_subtitles"), True)
+            self.assertEqual(detail.get("title_card"), {"enabled": True, "title": "流溪河拉练", "subtitle": "80KM"})
+
+    def test_cancellable_subprocess_and_pipe_drainer(self) -> None:
+        import subprocess
+        import time
+
+        # 1. Pipe drainer handles >128KB output without deadlocking on 64KB pipe buffer
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stderr.write('x' * 200000); sys.stderr.flush()"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        th, chunks = config.start_pipe_drainer(proc.stderr)
+        proc.wait(timeout=5)
+        th.join(timeout=2)
+        self.assertGreater(sum(len(c) for c in chunks), 65536)
+
+        # 2. Cancellable subprocess terminates promptly when episode cancel flag is set
+        ep_cancel = "2026-11-26_cancel_subproc"
+        config.reset_cancel_flag(ep_cancel)
+
+        def _trigger_cancel() -> None:
+            time.sleep(0.25)
+            config.request_cancel(ep_cancel)
+
+        t = threading.Thread(target=_trigger_cancel, daemon=True)
+        t.start()
+        t0 = time.monotonic()
+        with self.assertRaises(RuntimeError):
+            config.run_cancellable_subprocess(
+                [sys.executable, "-c", "import time; time.sleep(15)"],
+                episode_name=ep_cancel,
+                timeout=15.0,
+            )
+        elapsed = time.monotonic() - t0
+        config.reset_cancel_flag(ep_cancel)
+        self.assertLess(elapsed, 3.0, f"取消子进程耗时过长: {elapsed:.2f}s")
+
 
 if __name__ == "__main__":
     unittest.main()

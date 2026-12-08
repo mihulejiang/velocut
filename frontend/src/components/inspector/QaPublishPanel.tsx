@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
 import { api } from '../../api';
@@ -29,13 +29,25 @@ export function QaPublishPanel({
   const [exportSelected, setExportSelected] = useState<string[]>([]);
   const [trashConfirmOpen, setTrashConfirmOpen] = useState(false);
 
+  useEffect(() => {
+    setCleanupPlan(null);
+    setCleanupSelected([]);
+    setCleanupConfirmOpen(false);
+    setExportPlan(null);
+    setExportSelected([]);
+    setTrashConfirmOpen(false);
+  }, [episode.name]);
+
   const loadExportPlan = async () => {
+    setBusy(true);
     try {
       const plan = await api.getExportCleanupPlan(episode.name);
       setExportPlan(plan);
       setExportSelected(plan.items.filter((i) => i.recommended).map((i) => i.filename));
     } catch (e: any) {
       onToast(e.message, 'err');
+    } finally {
+      setBusy(false);
     }
   };
   const trashMb = (exportPlan?.items || [])
@@ -57,7 +69,7 @@ export function QaPublishPanel({
         <button
           type="button"
           onClick={onOpenTimeline}
-          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
+          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
         >
           影院播放审片 →
         </button>
@@ -124,24 +136,36 @@ export function QaPublishPanel({
         gateLabel="闸门 2"
         gate={episode.gates?.gate_2_preview}
         approveLabel="批准预览"
+        approveDisabled={exports.length === 0}
+        approveDisabledTitle="需先渲染生成预览版，才能通过闸门 2"
         defaultApproveComment="预览验收通过"
         onApprove={async (comment) => {
-          await api.updateGate(episode.name, 'gate_2_preview', {
-            status: 'approved',
-            version: latestExport?.filename || '',
-            comment,
-          });
-          onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
-          await onRefresh();
+          try {
+            await api.updateGate(episode.name, 'gate_2_preview', {
+              status: 'approved',
+              version: latestExport?.filename || '',
+              comment,
+            });
+            onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
+            await onRefresh();
+          } catch (e: any) {
+            onToast(`批准闸门 2 失败：${e.message}`, 'err');
+            throw e;
+          }
         }}
         onReject={async (comment) => {
-          await api.updateGate(episode.name, 'gate_2_preview', {
-            status: 'revision_requested',
-            version: latestExport?.filename || '',
-            comment,
-          });
-          onToast('已提交剪辑建议并退回修改', 'info');
-          await onRefresh();
+          try {
+            await api.updateGate(episode.name, 'gate_2_preview', {
+              status: 'revision_requested',
+              version: latestExport?.filename || '',
+              comment,
+            });
+            onToast('已提交剪辑建议并退回修改', 'info');
+            await onRefresh();
+          } catch (e: any) {
+            onToast(`退回修改失败：${e.message}`, 'err');
+            throw e;
+          }
         }}
       />
 
@@ -188,8 +212,9 @@ export function QaPublishPanel({
           </span>
           <button
             type="button"
+            disabled={busy}
             onClick={loadExportPlan}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 disabled:opacity-50 cursor-pointer"
           >
             {exportPlan ? '刷新' : '查看版本'}
           </button>
@@ -238,7 +263,9 @@ export function QaPublishPanel({
                     {isFinal && !isSelected && (
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={async () => {
+                          setBusy(true);
                           try {
                             await api.selectFinal(episode.name, it.filename);
                             onToast(`已选定终版 ${it.filename}`, 'ok');
@@ -246,9 +273,11 @@ export function QaPublishPanel({
                             await loadExportPlan();
                           } catch (e: any) {
                             onToast(e.message, 'err');
+                          } finally {
+                            setBusy(false);
                           }
                         }}
-                        className="text-(--accent-cyan-text) hover:underline cursor-pointer"
+                        className="text-(--accent-cyan-text) hover:underline disabled:opacity-50 cursor-pointer"
                       >
                         设为选定终版
                       </button>
@@ -260,7 +289,7 @@ export function QaPublishPanel({
             })}
             <button
               type="button"
-              disabled={exportSelected.length === 0}
+              disabled={busy || exportSelected.length === 0}
               onClick={() => setTrashConfirmOpen(true)}
               className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
@@ -272,6 +301,7 @@ export function QaPublishPanel({
 
       <StudioDialog
         open={trashConfirmOpen}
+        preventClose={busy}
         onClose={() => setTrashConfirmOpen(false)}
         title="确认把旧版本移到废纸篓"
         subtitle="文件移到系统废纸篓（Windows 为回收站），清空前都能恢复；选定终版与闸门 2 审批版本不会被移动"
@@ -286,14 +316,18 @@ export function QaPublishPanel({
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              data-dialog-autofocus
+              disabled={busy}
               onClick={() => setTrashConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
             >
               取消
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={async () => {
+                setBusy(true);
                 try {
                   const res = await api.trashExports(episode.name, exportSelected);
                   setTrashConfirmOpen(false);
@@ -302,11 +336,13 @@ export function QaPublishPanel({
                   await loadExportPlan();
                 } catch (e: any) {
                   onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
             >
-              移到废纸篓
+              {busy ? '处理中…' : '移到废纸篓'}
             </button>
           </div>
         </div>
@@ -318,12 +354,20 @@ export function QaPublishPanel({
           <span className="text-xs font-medium">安全清理 02_work 中间缓存</span>
           <button
             type="button"
+            disabled={busy}
             onClick={async () => {
-              const plan = await api.getCleanupPlan(episode.name);
-              setCleanupPlan(plan);
-              setCleanupSelected(plan.items.filter((i) => i.safe).map((i) => i.name));
+              setBusy(true);
+              try {
+                const plan = await api.getCleanupPlan(episode.name);
+                setCleanupPlan(plan);
+                setCleanupSelected(plan.items.filter((i) => i.safe).map((i) => i.name));
+              } catch (e: any) {
+                onToast(`扫描缓存失败：${e.message}`, 'err');
+              } finally {
+                setBusy(false);
+              }
             }}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 cursor-pointer"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 disabled:opacity-50 cursor-pointer"
           >
             扫描缓存
           </button>
@@ -359,7 +403,7 @@ export function QaPublishPanel({
             ))}
             <button
               type="button"
-              disabled={cleanupSelected.length === 0}
+              disabled={busy || cleanupSelected.length === 0}
               onClick={() => setCleanupConfirmOpen(true)}
               className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
@@ -372,6 +416,7 @@ export function QaPublishPanel({
       {/* Secondary Confirm Dialog for Safe Cleanup */}
       <StudioDialog
         open={cleanupConfirmOpen}
+        preventClose={busy}
         onClose={() => setCleanupConfirmOpen(false)}
         title="确认清理 02_work 中间缓存"
         subtitle="仅删除勾选的中间切片目录，绝不触碰原片、01_analysis 或 03_export 成片"
@@ -385,23 +430,33 @@ export function QaPublishPanel({
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              data-dialog-autofocus
+              disabled={busy}
               onClick={() => setCleanupConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
             >
               取消
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={async () => {
-                const res = await api.executeCleanup(episode.name, cleanupSelected);
-                setCleanupConfirmOpen(false);
-                setCleanupPlan(null);
-                onToast(`已安全清理 ${res.deleted.length} 项，释放 ${res.freed_mb} MB`, 'ok');
-                await onRefresh();
+                setBusy(true);
+                try {
+                  const res = await api.executeCleanup(episode.name, cleanupSelected);
+                  setCleanupConfirmOpen(false);
+                  setCleanupPlan(null);
+                  onToast(`已安全清理 ${res.deleted.length} 项，释放 ${res.freed_mb} MB`, 'ok');
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(`清理缓存失败：${e.message}`, 'err');
+                } finally {
+                  setBusy(false);
+                }
               }}
-              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
             >
-              确认永久清理
+              {busy ? '清理中…' : '确认永久清理'}
             </button>
           </div>
         </div>

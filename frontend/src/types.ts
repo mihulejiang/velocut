@@ -265,12 +265,19 @@ export interface BgmTrack {
   exists?: boolean;
 }
 
+export interface VelotraceAthlete {
+  ftp?: number | null;
+  max_heart_rate?: number | null;
+  weight_kg?: number | null;
+}
+
 /** 期次关联的 VeloTrace 活动。 */
 export interface VelotraceLink {
   activity_id: string;
   name: string;
   start_time?: string | null;
   web_url?: string | null;
+  athlete?: VelotraceAthlete | null;
   gpx_file: string;
   imported_at: string;
 }
@@ -290,6 +297,7 @@ export interface VelotraceActivitySummary {
   distance_km: number;
   elevation_gain_m?: number | null;
   web_url?: string | null;
+  athlete?: VelotraceAthlete | null;
   gps_point_count: number;
   sensors: string[];
 }
@@ -329,9 +337,12 @@ export interface EpisodeDetail {
   hud_scale?: number;
   hud_opacity?: number;
   route_intro_sec?: number;
+  enable_route_intro?: boolean | null;
   summary_position?: 'after_intro' | 'outro' | 'none' | string;
   outro_fade_sec?: number;
   disable_bgm?: boolean;
+  burn_subtitles?: boolean | null;
+  title_card?: { enabled: boolean; title?: string; subtitle?: string } | null;
   custom_hud_mov?: string | null;
   style_note?: string;
   velotrace?: VelotraceLink | null;

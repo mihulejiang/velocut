@@ -317,9 +317,12 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("hud_scale", 1.0)
             data.setdefault("hud_opacity", 1.0)
             data.setdefault("route_intro_sec", 6.5)
+            data.setdefault("enable_route_intro", None)
             data.setdefault("summary_position", "outro")
             data.setdefault("outro_fade_sec", 2.0)
             data.setdefault("disable_bgm", False)
+            data.setdefault("burn_subtitles", None)
+            data.setdefault("title_card", None)
             data.setdefault("custom_hud_mov", None)
             data.setdefault("style_note", "")
             data.setdefault("created_at", _file_mtime_iso(ep_dir) or now_iso())
@@ -477,9 +480,12 @@ def update_episode_settings(
     hud_scale: float | None = None,
     hud_opacity: float | None = None,
     route_intro_sec: float | None = None,
+    enable_route_intro: bool | None = None,
     summary_position: str | None = None,
     outro_fade_sec: float | None = None,
     disable_bgm: bool | None = None,
+    burn_subtitles: bool | None = None,
+    title_card: dict[str, Any] | None = None,
     intro_source: str | None = None,
     film_position: str | None = None,
     film_keep_audio: bool | None = None,
@@ -521,6 +527,12 @@ def update_episode_settings(
                 log_changes.append(f"- **轨迹开场时长**：`{state.get('route_intro_sec', 6.5)}s` -> `{val_intro}s`")
             state["route_intro_sec"] = val_intro
 
+        if enable_route_intro is not None:
+            val_en_intro = bool(enable_route_intro)
+            if val_en_intro != state.get("enable_route_intro"):
+                log_changes.append(f"- **启用轨迹开场**：`{state.get('enable_route_intro')}` -> `{val_en_intro}`")
+            state["enable_route_intro"] = val_en_intro
+
         if summary_position is not None:
             pos = str(summary_position).strip().lower()
             if pos not in ("after_intro", "outro", "none"):
@@ -540,6 +552,24 @@ def update_episode_settings(
             if val_no_bgm != bool(state.get("disable_bgm", False)):
                 log_changes.append(f"- **纯破风无 BGM 模式**：`{bool(state.get('disable_bgm', False))}` -> `{val_no_bgm}`")
             state["disable_bgm"] = val_no_bgm
+
+        if burn_subtitles is not None:
+            val_sub = bool(burn_subtitles)
+            if val_sub != state.get("burn_subtitles"):
+                log_changes.append(f"- **压制字幕**：`{state.get('burn_subtitles')}` -> `{val_sub}`")
+            state["burn_subtitles"] = val_sub
+
+        if title_card is not None:
+            if not isinstance(title_card, dict):
+                raise ValueError("title_card 必须为 JSON 对象")
+            cleaned_tc = {
+                "enabled": bool(title_card.get("enabled", False)),
+                "title": str(title_card.get("title") or "").strip(),
+                "subtitle": str(title_card.get("subtitle") or "").strip(),
+            }
+            if cleaned_tc != state.get("title_card"):
+                log_changes.append(f"- **极简片头标题**：`enabled={cleaned_tc['enabled']}`")
+            state["title_card"] = cleaned_tc
 
         if telemetry_file is not None:
             state["telemetry_file"] = str(telemetry_file).strip() or None
@@ -1084,13 +1114,21 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
                 "intro_mp4_rel": safe_rel_path(intro_mp4) if intro_mp4.is_file() else "",
             }
 
+    velotrace_info = copy.deepcopy(state.get("velotrace")) if isinstance(state.get("velotrace"), dict) else None
+    if velotrace_info is not None:
+        from pipeline import velotrace_link
+
+        live_url = velotrace_link.resolve_live_web_url(velotrace_info)
+        if live_url:
+            velotrace_info["web_url"] = live_url
+
     return {
         "name": episode_name,
         "video_mode": video_mode_meta["id"],
         "video_mode_meta": video_mode_meta,
         "raw_dir": state.get("raw_dir", ""),
         "telemetry_file": state.get("telemetry_file"),
-        "velotrace": state.get("velotrace") or None,
+        "velotrace": velotrace_info,
         "velotrace_film": state.get("velotrace_film") or None,
         "intro_source": state.get("intro_source") or "route",
         "film_position": state.get("film_position") or "intro",
@@ -1101,10 +1139,14 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),
         "hud_opacity": float(state.get("hud_opacity", 1.0) or 1.0),
         "route_intro_sec": float(state.get("route_intro_sec", 6.5) or 6.5),
+        "enable_route_intro": state.get("enable_route_intro"),
         "summary_position": str(state.get("summary_position") or "outro"),
         "outro_fade_sec": float(state.get("outro_fade_sec", 2.0) or 2.0),
         "disable_bgm": bool(state.get("disable_bgm", False)),
+        "burn_subtitles": state.get("burn_subtitles"),
+        "title_card": state.get("title_card") or None,
         "custom_hud_mov": state.get("custom_hud_mov") or None,
+        "last_render_cache_stats": state.get("last_render_cache_stats") or None,
         "style_note": state.get("style_note", ""),
         "created_at": state.get("created_at"),
         "final_status": state.get("final_status", "not_started"),

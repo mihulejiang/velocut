@@ -12,9 +12,12 @@ VeloTrace 的骑行实况可以插入运动相机片段，按视频里的拍摄�
 
 from __future__ import annotations
 
+import errno
 import math
 import os
 import re
+import shutil
+import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any, Callable
@@ -244,81 +247,101 @@ def export_highlight_clips(
     )
 
     export_dir = ep_dir / "03_export"
-    out_dir = _next_highlights_dir(export_dir)
-    assert_not_raw_write(out_dir, raw_dirs=raw_dirs)
-    out_dir.mkdir(parents=True)
+    assert_not_raw_write(export_dir, raw_dirs=raw_dirs)
+    export_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = export_dir / f".staging_highlights_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    assert_not_raw_write(staging_dir, raw_dirs=raw_dirs)
+    staging_dir.mkdir(parents=True)
 
+    pix_fmt_args = [] if "-pix_fmt" in enc_args else ["-pix_fmt", "yuv420p"]
     exported: list[dict[str, Any]] = []
     total = len(plan["clips"])
-    for i, clip in enumerate(plan["clips"]):
-        emit_progress(progress_cb, 0.05 + 0.9 * (i / total), f"导出高光 {i + 1}/{total}：{clip['shot_id']}")
-        shot = clip.pop("_shot")
-        _, preset = _pick_preset_for_shot(shot, presets_map, default_daylight, default_golden)
-        vf = build_hdr_vf(preset, clip["src_width"], clip["src_height"], out_w, out_h, fps)
-        dur = clip["n_frames"] / float(fps)
-        target = out_dir / clip["filename"]
-        tmp = out_dir / f".tmp_{clip['filename']}"
-        assert_not_raw_write(tmp, raw_dirs=raw_dirs)
+    try:
+        for i, clip in enumerate(plan["clips"]):
+            emit_progress(progress_cb, 0.05 + 0.9 * (i / total), f"导出高光 {i + 1}/{total}：{clip['shot_id']}")
+            shot = clip.pop("_shot")
+            _, preset = _pick_preset_for_shot(shot, presets_map, default_daylight, default_golden)
+            vf = build_hdr_vf(preset, clip["src_width"], clip["src_height"], out_w, out_h, fps)
+            dur = clip["n_frames"] / float(fps)
+            target = staging_dir / clip["filename"]
+            tmp = staging_dir / f".tmp_{clip['filename']}"
+            assert_not_raw_write(tmp, raw_dirs=raw_dirs)
 
-        cmd = [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip['source_in_sec']:.3f}"]
-        cmd += ["-i", clip["source_path"]]
-        if clip["has_audio"]:
-            group = audio_groups.get(str(shot.get("audio_group") or "wind")) or audio_groups.get("wind") or {}
-            # 只做风噪低切 / 高切；音量留给 VeloTrace 混音
-            af = (
-                f"atrim=0:{dur:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                f"highpass=f={int(group.get('highpass_hz', 240))},lowpass=f={int(group.get('lowpass_hz', 12000))},"
-                f"apad=whole_dur={dur:.6f},atrim=0:{dur:.6f}"
-            )
-            cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", af, "-c:a", "aac", "-b:a", "192k"]
-        else:
-            cmd += ["-map", "0:v:0", "-an"]
-        cmd += ["-frames:v", str(clip["n_frames"]), "-vf", vf, *enc_args, "-pix_fmt", "yuv420p"]
-        # 不继承原片元数据，只写校正后的拍摄时间
-        cmd += ["-map_metadata", "-1", "-metadata", f"creation_time={clip['recorded_at']}"]
-        cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
-        _run_ffmpeg(cmd, f"导出高光 {clip['shot_id']} 失败", episode_name=episode_name)
-        os.replace(tmp, target)
-
-        exported.append(
-            {
-                k: clip[k]
-                for k in (
-                    "shot_id",
-                    "filename",
-                    "source_file",
-                    "source_in_sec",
-                    "duration_sec",
-                    "recorded_at",
-                    "recorded_local",
-                    "act",
-                    "notes",
+            cmd = [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip['source_in_sec']:.3f}"]
+            cmd += ["-i", clip["source_path"]]
+            if clip["has_audio"]:
+                group = audio_groups.get(str(shot.get("audio_group") or "wind")) or audio_groups.get("wind") or {}
+                # 只做风噪低切 / 高切；音量留给 VeloTrace 混音
+                af = (
+                    f"atrim=0:{dur:.6f},asetpts=PTS-STARTPTS,aresample=48000,"
+                    f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                    f"highpass=f={int(group.get('highpass_hz', 240))},lowpass=f={int(group.get('lowpass_hz', 12000))},"
+                    f"apad=whole_dur={dur:.6f},atrim=0:{dur:.6f}"
                 )
-            }
-            | {"size_mb": round(target.stat().st_size / (1024 * 1024), 2)}
-        )
+                cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", af, "-c:a", "aac", "-b:a", "192k"]
+            else:
+                cmd += ["-map", "0:v:0", "-an"]
+            cmd += ["-frames:v", str(clip["n_frames"]), "-vf", vf, *enc_args, *pix_fmt_args]
+            # 不继承原片元数据，只写校正后的拍摄时间
+            cmd += ["-map_metadata", "-1", "-metadata", f"creation_time={clip['recorded_at']}"]
+            cmd += ["-movflags", "+faststart", "-f", "mp4", str(tmp)]
+            _run_ffmpeg(cmd, f"导出高光 {clip['shot_id']} 失败", episode_name=episode_name)
+            os.replace(tmp, target)
 
-    link = state.get("velotrace") if isinstance(state.get("velotrace"), dict) else {}
-    manifest = {
-        "format": "velocut.highlight-clips",
-        "format_version": 1,
-        "episode_name": episode_name,
-        "exported_at": now_iso(),
-        "shotlist": plan["shotlist"],
-        "resolution": f"{out_w}x{out_h}",
-        "fps": fps,
-        "time_basis": "原片 creation_time + 镜头入点 + offset_sec，入点对齐到整秒",
-        "offset_sec": plan["offset_sec"],
-        "offset_verified": plan["offset_verified"],
-        "timezone": plan["timezone"],
-        "timezone_sources": plan["timezone_sources"],
-        "velotrace_activity_id": (link or {}).get("activity_id"),
-        "velotrace_web_url": (link or {}).get("web_url"),
-        "clips": exported,
-        "skipped": plan["skipped"],
-    }
-    save_json(out_dir / "highlights.json", manifest, raw_dirs=raw_dirs)
+            exported.append(
+                {
+                    k: clip[k]
+                    for k in (
+                        "shot_id",
+                        "filename",
+                        "source_file",
+                        "source_in_sec",
+                        "duration_sec",
+                        "recorded_at",
+                        "recorded_local",
+                        "act",
+                        "notes",
+                    )
+                }
+                | {"size_mb": round(target.stat().st_size / (1024 * 1024), 2)}
+            )
+
+        link = state.get("velotrace") if isinstance(state.get("velotrace"), dict) else {}
+        manifest = {
+            "format": "velocut.highlight-clips",
+            "format_version": 1,
+            "episode_name": episode_name,
+            "exported_at": now_iso(),
+            "shotlist": plan["shotlist"],
+            "resolution": f"{out_w}x{out_h}",
+            "fps": fps,
+            "time_basis": "原片 creation_time + 镜头入点 + offset_sec，入点对齐到整秒",
+            "offset_sec": plan["offset_sec"],
+            "offset_verified": plan["offset_verified"],
+            "timezone": plan["timezone"],
+            "timezone_sources": plan["timezone_sources"],
+            "velotrace_activity_id": (link or {}).get("activity_id"),
+            "velotrace_web_url": (link or {}).get("web_url"),
+            "clips": exported,
+            "skipped": plan["skipped"],
+        }
+        save_json(staging_dir / "highlights.json", manifest, raw_dirs=raw_dirs)
+
+        out_dir = _next_highlights_dir(export_dir)
+        assert_not_raw_write(out_dir, raw_dirs=raw_dirs)
+        for attempt in range(32):
+            try:
+                os.rename(staging_dir, out_dir)
+                break
+            except OSError as exc:
+                if exc.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.EACCES) and attempt < 31:
+                    out_dir = _next_highlights_dir(export_dir)
+                    assert_not_raw_write(out_dir, raw_dirs=raw_dirs)
+                    continue
+                raise
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
 
     rel_dir = safe_rel_path(out_dir)
     update_episode_state(

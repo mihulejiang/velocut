@@ -14,6 +14,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pipeline import config as _config
 from pipeline.beat_sync import align_shotlist_to_beats, analyze_bgm_beats, list_bgm_catalog
 from pipeline.config import (
     system_font_candidates,
@@ -118,7 +119,7 @@ def _detect_freeframe(
     return bool(reasons), "；".join(reasons)
 
 
-def _probe_video(file_path: Path) -> dict[str, Any]:
+def _probe_video(file_path: Path, episode_name: str | None = None) -> dict[str, Any]:
     cmd = [
         FFPROBE_BIN,
         "-v",
@@ -129,7 +130,7 @@ def _probe_video(file_path: Path) -> dict[str, Any]:
         "-show_streams",
         str(file_path),
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=True)
     if proc.returncode != 0 or not proc.stdout.strip():
         raise RuntimeError(f"ffprobe 检测失败：{file_path.name}")
     info = json.loads(proc.stdout)
@@ -181,7 +182,11 @@ def _probe_video(file_path: Path) -> dict[str, Any]:
     }
 
 
-def _analyze_clip_audio(file_path: Path, has_audio: bool) -> dict[str, Any]:
+def _analyze_clip_audio(
+    file_path: Path,
+    has_audio: bool,
+    episode_name: str | None = None,
+) -> dict[str, Any]:
     if not has_audio:
         return {
             "windows": [],
@@ -212,7 +217,7 @@ def _analyze_clip_audio(file_path: Path, has_audio: bool) -> dict[str, Any]:
         "f32le",
         "pipe:1",
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=False)
     if proc.returncode != 0 or not proc.stdout:
         return {
             "windows": [],
@@ -302,7 +307,7 @@ def _analyze_clip_audio(file_path: Path, has_audio: bool) -> dict[str, Any]:
     }
 
 
-def _analyze_clip_motion(file_path: Path) -> dict[str, Any]:
+def _analyze_clip_motion(file_path: Path, episode_name: str | None = None) -> dict[str, Any]:
     """用 ffmpeg 1fps 缩放 160x90 灰度帧计算帧差 motion_score，识别静止等待区间与高动态段。"""
     w, h = 160, 90
     cmd = [
@@ -318,7 +323,7 @@ def _analyze_clip_motion(file_path: Path) -> dict[str, Any]:
         "rawvideo",
         "pipe:1",
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=False)
     frame_bytes = w * h
     if proc.returncode != 0 or len(proc.stdout) < frame_bytes * 2:
         return {
@@ -412,6 +417,7 @@ def _generate_contact_sheets_for_clip(
     clip: dict[str, Any],
     out_dir: Path,
     raw_dirs: list[Path] | None = None,
+    episode_name: str | None = None,
 ) -> list[str]:
     """用 ffmpeg 管道抽帧 + PIL 拼装带文件名与 MM:SS 时间码标签的接触表。"""
     src = Path(clip["abs_path"])
@@ -447,7 +453,7 @@ def _generate_contact_sheets_for_clip(
         "rgb24",
         "pipe:1",
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=False)
     frame_bytes = tile_w * tile_h * 3
     n_frames = len(proc.stdout) // frame_bytes
     if proc.returncode != 0 or n_frames == 0:
@@ -508,6 +514,7 @@ def _extract_nd_check_frames(
     clips: list[dict[str, Any]],
     nd_dir: Path,
     raw_dirs: list[Path] | None = None,
+    episode_name: str | None = None,
 ) -> list[str]:
     if not clips:
         return []
@@ -516,6 +523,8 @@ def _extract_nd_check_frames(
     idxs = sorted({0, len(clips) // 2, len(clips) - 1})
     saved: list[str] = []
     for idx in idxs[:3]:
+        if episode_name and _config.is_cancelled(episode_name):
+            raise RuntimeError("任务已被用户中止")
         c = clips[idx]
         src = Path(c["abs_path"])
         dur = float(c.get("duration_sec") or 0.0)
@@ -542,7 +551,7 @@ def _extract_nd_check_frames(
             "2",
             str(out_jpg),
         ]
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=False)
         if proc.returncode == 0 and out_jpg.is_file():
             saved.append(safe_rel_path(out_jpg))
     return saved
@@ -592,17 +601,19 @@ def inspect_episode_media(
     total_n = len(video_files)
 
     for idx, vf in enumerate(video_files, start=1):
+        if _config.is_cancelled(episode_name):
+            raise RuntimeError("任务已被用户中止")
         emit_progress(progress_cb, (idx - 0.8) / (total_n + 1), f"体检素材 {idx}/{total_n}: {vf.name}")
 
-        meta = _probe_video(vf)
+        meta = _probe_video(vf, episode_name=episode_name)
         cid = _derive_clip_id(vf.name, existing_ids)
         existing_ids.add(cid)
         meta["id"] = cid
         clips.append(meta)
 
         emit_progress(progress_cb, (idx - 0.4) / (total_n + 1), f"分析风噪与动态 {idx}/{total_n}: {vf.name}")
-        audio_metrics = _analyze_clip_audio(vf, has_audio=bool(meta["acodec"]))
-        motion_metrics = _analyze_clip_motion(vf)
+        audio_metrics = _analyze_clip_audio(vf, has_audio=bool(meta["acodec"]), episode_name=episode_name)
+        motion_metrics = _analyze_clip_motion(vf, episode_name=episode_name)
         activity_clips[cid] = {
             "filename": vf.name,
             "duration_sec": meta["duration_sec"],
@@ -612,10 +623,12 @@ def inspect_episode_media(
 
         if generate_sheets and not meta["is_360_insv"]:
             emit_progress(progress_cb, idx / (total_n + 1), f"生成接触表 {idx}/{total_n}: {cid}")
-            contact_sheets_created.extend(_generate_contact_sheets_for_clip(meta, cs_dir, raw_dirs=raw_dirs))
+            contact_sheets_created.extend(
+                _generate_contact_sheets_for_clip(meta, cs_dir, raw_dirs=raw_dirs, episode_name=episode_name)
+            )
 
     nd_frames = _extract_nd_check_frames(
-        [c for c in clips if not c["is_360_insv"]], nd_dir, raw_dirs=raw_dirs
+        [c for c in clips if not c["is_360_insv"]], nd_dir, raw_dirs=raw_dirs, episode_name=episode_name
     )
 
     # 汇总规格与风险
@@ -797,9 +810,10 @@ def auto_draft_shotlist(
     beats_data = load_json(analysis_dir / "beats.json", default=None)
     if bgm_filename:
         beats_data = analyze_bgm_beats(
-            BGM_DIR / bgm_filename if not Path(bgm_filename).is_file() else Path(bgm_filename),
+            bgm_filename,
             target_duration_sec=eff_target_dur,
             episode_dir=ep_dir,
+            restrict_to_bgm_dir=True,
         )
     elif not isinstance(beats_data, dict):
         cat = list_bgm_catalog()

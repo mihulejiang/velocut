@@ -33,10 +33,14 @@ export function BgmLibraryPanel({
   const [uploadStatus, setUploadStatus] = useState('');
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const prevEpisodeRef = useRef(episode.name);
 
   useEffect(() => {
-    const bound = episode.shotlist?.bgm?.file?.split('/').pop() || episode.beats_summary?.file?.split('/').pop() || '';
-    if (bound) {
+    const bound = episode.shotlist?.bgm?.file?.split(/[\\/]/).pop() || episode.beats_summary?.file?.split(/[\\/]/).pop() || '';
+    if (prevEpisodeRef.current !== episode.name) {
+      prevEpisodeRef.current = episode.name;
+      setAuditionFile(bound);
+    } else if (bound) {
       setAuditionFile((prev) => prev || bound);
     }
   }, [episode.name, episode.shotlist?.bgm?.file, episode.beats_summary?.file]);
@@ -166,7 +170,7 @@ export function BgmLibraryPanel({
           <button
             type="submit"
             disabled={uploading}
-            className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 shrink-0 cursor-pointer"
+            className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-slate-950 disabled:opacity-50 shrink-0 cursor-pointer"
           >
             {uploading ? '导入中…' : '上传入库'}
           </button>
@@ -231,7 +235,7 @@ export function BgmLibraryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-xs font-medium text-white shrink-0 cursor-pointer"
+              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-xs font-semibold text-slate-950 shrink-0 cursor-pointer"
             >
               分析强拍并绑定
             </button>

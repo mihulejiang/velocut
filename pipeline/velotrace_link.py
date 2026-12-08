@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 import os
 import re
 import threading
@@ -19,10 +20,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from pipeline import desktop_registry
 from pipeline.config import assert_not_raw_write, now_iso
@@ -40,8 +42,8 @@ MERGE_TOLERANCE_SEC = 1.0
 REQUEST_TIMEOUT_SEC = 30.0
 DEFAULT_VELOTRACE_URL = "http://localhost:8080"
 
-#: 本地免登录拿到的访问令牌（进程内缓存，过期前复用，避免每次导入都新建一个会话）。
-_LOCAL_TOKEN: dict[str, Any] = {"token": None, "expires_at": 0.0}
+#: 本地免登录拿到的访问令牌（按 base_url 隔离缓存，过期前复用，避免不同端口/实例混用令牌）。
+_LOCAL_TOKEN: dict[str, Any] = {"base_url": None, "token": None, "expires_at": 0.0}
 _LOCAL_TOKEN_LOCK = threading.Lock()
 
 _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
@@ -92,9 +94,14 @@ def parse_activity_ref(text: Any) -> str:
 
 
 def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False) -> str:
-    """用 VeloTrace 本地免登录取访问令牌；缓存到过期前 30 秒。"""
+    """用 VeloTrace 本地免登录取访问令牌；按 base_url 隔离缓存到过期前 30 秒。"""
     with _LOCAL_TOKEN_LOCK:
-        if not refresh and _LOCAL_TOKEN["token"] and time.time() < _LOCAL_TOKEN["expires_at"]:
+        if (
+            not refresh
+            and _LOCAL_TOKEN.get("base_url") == base_url
+            and _LOCAL_TOKEN.get("token")
+            and time.time() < float(_LOCAL_TOKEN.get("expires_at") or 0.0)
+        ):
             return str(_LOCAL_TOKEN["token"])
         req = urllib.request.Request(
             f"{base_url}/api/v1/auth/local-sign-in",
@@ -117,7 +124,7 @@ def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False)
         if not token:
             raise VeloTraceError("VeloTrace 本地免登录没有返回访问令牌")
         ttl = float(body.get("expires_in") or 300)
-        _LOCAL_TOKEN.update(token=token, expires_at=time.time() + max(0.0, ttl - 30))
+        _LOCAL_TOKEN.update(base_url=base_url, token=token, expires_at=time.time() + max(0.0, ttl - 30))
         return str(token)
 
 
@@ -190,7 +197,54 @@ def _parse_time(value: Any) -> datetime | None:
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    val = float(value)
+    return val if math.isfinite(val) else None
+
+
+def _is_local_url(url: str | None) -> bool:
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        return parsed.scheme in ("http", "https") and (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+    except ValueError:
+        return False
+
+
+def resolve_live_web_url(link: dict[str, Any] | None) -> str | None:
+    """动态构造 VeloTrace 活动链接：本地动态端口实例重启后始终使用当前实时 base_url，不依赖陈旧端口。"""
+    if not isinstance(link, dict):
+        return None
+    activity_id = str(link.get("activity_id") or "").strip()
+    saved = str(link.get("web_url") or "").strip() or None
+    if saved and not _is_local_url(saved):
+        return saved
+    cfg = get_config()
+    base = cfg.get("base_url")
+    if base and activity_id:
+        return f"{base}/activity/{activity_id}"
+    return saved
+
+
+def _extract_athlete(package: dict[str, Any]) -> dict[str, Any] | None:
+    """从 VeloTrace ride-package 提取骑手生理画像（FTP / 最大心率 / 体重），字段缺失或非法时置 None。"""
+    raw = package.get("athlete")
+    if not isinstance(raw, dict):
+        return None
+    ftp_v = _num(raw.get("ftp"))
+    max_hr_v = _num(raw.get("max_heart_rate"))
+    weight_v = _num(raw.get("weight_kg"))
+    ftp = int(round(ftp_v)) if ftp_v is not None and 50.0 <= ftp_v <= 1000.0 else None
+    max_hr = int(round(max_hr_v)) if max_hr_v is not None and 100.0 <= max_hr_v <= 250.0 else None
+    weight_kg = round(weight_v, 2) if weight_v is not None and 25.0 <= weight_v <= 250.0 else None
+    if ftp is None and max_hr is None and weight_kg is None:
+        return None
+    return {
+        "ftp": ftp,
+        "max_heart_rate": max_hr,
+        "weight_kg": weight_kg,
+    }
 
 
 _SENSOR_FIELDS = ("elevation_m", "speed_mps", "heart_rate_bpm", "power_w", "cadence_rpm")
@@ -244,13 +298,14 @@ def package_to_gpx(package: dict[str, Any]) -> str:
         raise VeloTraceError("该活动没有 GPS 轨迹，无法生成 HUD 遥测文件")
     activity = package["activity"]
     name = escape(str(activity.get("name") or "VeloTrace ride"))
-    link = escape(str(package.get("web_url") or ""))
+    raw_link = str(package.get("web_url") or "").strip()
+    link_xml = f"<link href={quoteattr(raw_link)}/>" if raw_link else ""
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<gpx version="1.1" creator="VeloCut (from VeloTrace ride package)"'
         ' xmlns="http://www.topografix.com/GPX/1/1"'
         ' xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2">',
-        f"  <metadata><name>{name}</name>" + (f'<link href="{link}"/>' if link else "") + "</metadata>",
+        f"  <metadata><name>{name}</name>{link_xml}</metadata>",
         f"  <trk><name>{name}</name><trkseg>",
     ]
     for p in track:
@@ -298,15 +353,20 @@ def summarize_package(package: dict[str, Any]) -> dict[str, Any]:
         if any(_num(p.get(field)) is not None for p in points)
     ]
     start = _parse_time(activity.get("start_time"))
+    athlete = _extract_athlete(package)
+    activity_id = str(activity.get("id") or "")
+    raw_web_url = package.get("web_url")
+    live_web_url = resolve_live_web_url({"activity_id": activity_id, "web_url": raw_web_url})
     return {
-        "activity_id": str(activity.get("id") or ""),
+        "activity_id": activity_id,
         "name": activity.get("name") or "",
         "start_time": activity.get("start_time"),
         "timezone": activity.get("timezone"),
         "start_date": start.date().isoformat() if start else None,
         "distance_km": round(float(activity.get("distance_m") or 0) / 1000.0, 2),
         "elevation_gain_m": activity.get("elevation_gain_m"),
-        "web_url": package.get("web_url"),
+        "web_url": live_web_url,
+        "athlete": athlete,
         "point_count": len(points),
         "gps_point_count": sum(1 for p in points if _num(p.get("lat")) is not None and _num(p.get("lon")) is not None),
         "sensors": sensors,
@@ -346,13 +406,21 @@ def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
     base = f"ride-{activity_id[:8]}"
     gpx_path, gpx_reused = _next_free_stem(out_dir, base, ".gpx", gpx_text)
     pkg_path = gpx_path.with_suffix(".json")
-    for path, text, reused in ((gpx_path, gpx_text, gpx_reused), (pkg_path, package_text, pkg_path.exists())):
+    pkg_same = pkg_path.is_file() and pkg_path.read_text(encoding="utf-8") == package_text
+    for path, text, reused in ((gpx_path, gpx_text, gpx_reused), (pkg_path, package_text, pkg_same)):
         assert_not_raw_write(path, raw_dirs=raw_dirs)
         if not reused:
-            path.write_text(text, encoding="utf-8")
+            tmp_p = path.with_name(f".{path.name}.{uuid.uuid4().hex[:6]}.tmp")
+            assert_not_raw_write(tmp_p, raw_dirs=raw_dirs)
+            try:
+                tmp_p.write_text(text, encoding="utf-8")
+                os.replace(tmp_p, path)
+            except Exception:
+                tmp_p.unlink(missing_ok=True)
+                raise
 
     summary = summarize_package(package)
-    link = {
+    link: dict[str, Any] = {
         "activity_id": activity_id,
         "name": summary["name"],
         "start_time": summary["start_time"],
@@ -362,6 +430,8 @@ def import_into_episode(episode_name: str, activity_ref: Any) -> dict[str, Any]:
         "package_file": str(pkg_path),
         "imported_at": now_iso(),
     }
+    if summary.get("athlete"):
+        link["athlete"] = summary["athlete"]
     prev_holder: dict[str, Any] = {}
 
     def _link(latest: dict[str, Any]) -> None:

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
@@ -16,6 +16,7 @@ export function RenderExportPanel({
   onHudScaleChange,
   onHudOpacityChange,
   onRefresh,
+  onRefreshPresets,
   onRunAgent,
   onOpenLightbox,
   onToast,
@@ -31,6 +32,7 @@ export function RenderExportPanel({
   onHudScaleChange: (scale: number) => void;
   onHudOpacityChange: (opacity: number) => void;
   onRefresh: () => Promise<void>;
+  onRefreshPresets: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
@@ -99,11 +101,17 @@ export function RenderExportPanel({
   const [remuxDisableBgm, setRemuxDisableBgm] = useState(false);
   const [remuxBusy, setRemuxBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const prevEpisodeRef = useRef(episode.name);
+  const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
+  const gate1Approved = episode.gates?.gate_1_shotlist?.status === 'approved';
 
   useEffect(() => {
-    setTitleMain(episode.name);
     const mm = episode.video_mode_meta;
-    setEnableRouteIntro(Boolean(mm?.enable_route_intro));
+    setEnableRouteIntro(
+      typeof episode.enable_route_intro === 'boolean'
+        ? episode.enable_route_intro
+        : Boolean(mm?.enable_route_intro)
+    );
     setRouteIntroSec(typeof episode.route_intro_sec === 'number' ? episode.route_intro_sec : 6.5);
     const savedPos = episode.summary_position;
     if (savedPos === 'after_intro' || savedPos === 'outro' || savedPos === 'none') {
@@ -112,16 +120,29 @@ export function RenderExportPanel({
       setSummaryPosition(mm?.enable_summary_outro ? 'outro' : 'none');
     }
     setOutroFadeSec(typeof episode.outro_fade_sec === 'number' ? episode.outro_fade_sec : 2.0);
-    setBurnSubtitles(episode.video_mode === 'voiceover_guide');
+    setBurnSubtitles(
+      typeof episode.burn_subtitles === 'boolean'
+        ? episode.burn_subtitles
+        : episode.video_mode === 'voiceover_guide'
+    );
     setDisableBgm(Boolean(episode.disable_bgm));
+    const tc = episode.title_card;
+    setTitleEnabled(Boolean(tc?.enabled));
+    setTitleMain(tc?.title || episode.name);
+    setTitleSub(tc?.subtitle || '');
     setRouteIntroLocal(episode.route_intro_preview || null);
   }, [
     episode.name,
     episode.video_mode,
+    episode.enable_route_intro,
     episode.route_intro_sec,
     episode.summary_position,
     episode.outro_fade_sec,
+    episode.burn_subtitles,
     episode.disable_bgm,
+    episode.title_card?.enabled,
+    episode.title_card?.title,
+    episode.title_card?.subtitle,
   ]);
 
   useEffect(() => {
@@ -143,18 +164,25 @@ export function RenderExportPanel({
   }, [episode.name, episode.exports?.length]);
 
   useEffect(() => {
-    const bound = episode.shotlist?.bgm?.file?.split('/').pop() || bgmTracks[0]?.filename || '';
-    if (bound) {
+    const bound = episode.shotlist?.bgm?.file?.split(/[\\/]/).pop() || bgmTracks[0]?.filename || '';
+    if (prevEpisodeRef.current !== episode.name) {
+      prevEpisodeRef.current = episode.name;
+      setRemuxBgm(bound);
+    } else if (bound) {
       setRemuxBgm((prev) => prev || bound);
     }
   }, [episode.name, episode.shotlist?.bgm?.file, bgmTracks.length]);
 
+  const activeGradeKeyRef = useRef(activeGradeKey);
+  activeGradeKeyRef.current = activeGradeKey;
+
   useEffect(() => {
-    if (presets?.color?.presets) {
-      const k = presets.color.default_preset || 'safa_hdr_daylight';
-      setActiveGradeKey(k);
-      setGradeDraft(structuredClone(presets.color.presets[k] || null));
-    }
+    const map = presets?.color?.presets;
+    if (!map) return;
+    const cur = activeGradeKeyRef.current;
+    const nextKey = cur && cur in map ? cur : presets.color.default_preset || 'safa_hdr_daylight';
+    setActiveGradeKey(nextKey);
+    setGradeDraft(structuredClone(map[nextKey] || null));
   }, [presets]);
 
   const handleToggleHud = async (next: boolean) => {
@@ -191,12 +219,15 @@ export function RenderExportPanel({
         hud_style: hudStyle,
         hud_scale: hudScale,
         hud_opacity: hudOpacity,
+        enable_route_intro: enableRouteIntro,
         route_intro_sec: routeIntroSec,
         summary_position: summaryPosition,
         outro_fade_sec: outroFadeSec,
+        burn_subtitles: burnSubtitles,
+        title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
         disable_bgm: disableBgm,
       });
-      onToast('已保存本期 HUD / 开场 / 收尾 / BGM 渲染参数', 'ok');
+      onToast('已保存本期 HUD / 片头标题 / 轨迹开场 / 字幕 / BGM 参数', 'ok');
       await onRefresh();
     } catch (e: any) {
       onToast(e.message, 'err');
@@ -265,14 +296,23 @@ export function RenderExportPanel({
             <span className="font-medium">HDR 滤镜参数微调</span>
             <button
               type="button"
+              disabled={busy}
               onClick={async () => {
                 if (!presets) return;
-                const next = structuredClone(presets.color);
-                next.presets[activeGradeKey] = gradeDraft;
-                await api.savePreset('color', next);
-                onToast(`已固化调色预设：${activeGradeKey}`, 'ok');
+                setBusy(true);
+                try {
+                  const next = structuredClone(presets.color);
+                  next.presets[activeGradeKey] = gradeDraft;
+                  await api.savePreset('color', next);
+                  await onRefreshPresets();
+                  onToast(`已固化调色预设：${activeGradeKey}`, 'ok');
+                } catch (e: any) {
+                  onToast(`保存调色预设失败：${e.message}`, 'err');
+                } finally {
+                  setBusy(false);
+                }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-(--text-primary)/10 hover:bg-(--text-primary)/15 px-2.5 py-1 text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-(--text-primary)/10 hover:bg-(--text-primary)/15 px-2.5 py-1 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               <Save className="size-3" />
               保存预设
@@ -355,6 +395,24 @@ export function RenderExportPanel({
               placeholder="/Users/.../cyclemetry_hud_alpha.mov（留空使用内置 HUD）"
               className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-micro text-[var(--text-primary)]"
             />
+            {desktopBridge?.pickFile && (
+              <button
+                type="button"
+                disabled={hudSettingBusy}
+                onClick={async () => {
+                  const picked = await desktopBridge.pickFile({
+                    title: '选择外部透明 HUD 视频 (.mov / .webm / .mp4)',
+                    defaultPath: customHudMov || undefined,
+                    filters: [{ name: '透明 HUD 视频', extensions: ['mov', 'webm', 'mp4'] }],
+                  });
+                  if (picked) setCustomHudMov(picked);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                <FolderOpen className="size-3" />
+                浏览…
+              </button>
+            )}
             <button
               type="button"
               disabled={hudSettingBusy}
@@ -817,17 +875,28 @@ export function RenderExportPanel({
       </div>
 
       {/* Preview & Final Render Actions */}
+      {!gate1Approved && (
+        <div className="rounded-xl border border-(--accent-amber)/35 bg-(--accent-amber)/10 px-3 py-2 text-xs text-(--accent-amber-text)">
+          闸门 1（分镜单）尚未批准：建议先在「闸门 1」审阅并批准分镜后再渲染，避免返工。
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onRunAgent('render_engineer', buildRenderOptions('preview'))}
-          className="rounded-xl bg-[var(--accent-orange)] py-2.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
+          onClick={() => {
+            if (!gate1Approved) onToast('提示：闸门 1 尚未批准，将按当前分镜尝试渲染', 'info');
+            onRunAgent('render_engineer', buildRenderOptions('preview'));
+          }}
+          className="rounded-xl bg-[var(--accent-orange)] py-2.5 text-xs font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
         >
           渲染 720p 预览版 (vN)
         </button>
         <button
           type="button"
-          onClick={() => onRunAgent('render_engineer', buildRenderOptions('final'))}
+          onClick={() => {
+            if (!gate1Approved) onToast('提示：闸门 1 尚未批准，将按当前分镜尝试渲染', 'info');
+            onRunAgent('render_engineer', buildRenderOptions('final'));
+          }}
           className="rounded-xl border border-(--accent-emerald)/40 bg-(--accent-emerald)/15 py-2.5 text-xs font-medium text-(--accent-emerald-text) hover:bg-(--accent-emerald)/25 cursor-pointer"
         >
           渲染 2K 终版 (final-vN)

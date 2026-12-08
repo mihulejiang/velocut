@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import errno
 import math
 import subprocess
 import urllib.request
@@ -17,6 +18,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+from pipeline import config as _config
 from pipeline.config import (
     system_font_candidates,
     FFMPEG_BIN,
@@ -791,6 +793,7 @@ def render_route_intro_clip(
         ]
     )
 
+    pix_fmt_args = [] if "-pix_fmt" in enc else ["-pix_fmt", "yuv420p"]
     cmd = [
         FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
@@ -801,7 +804,7 @@ def render_route_intro_clip(
         "-vf", ",".join(vf_parts),
         "-video_track_timescale", str(fps * 1000),
         *enc,
-        "-pix_fmt", "yuv420p",
+        *pix_fmt_args,
         "-color_primaries", "bt709",
         "-color_trc", "bt709",
         "-colorspace", "bt709",
@@ -809,31 +812,70 @@ def render_route_intro_clip(
         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
         str(out_mp4),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    if _config.is_cancelled(episode_name):
+        raise RuntimeError("任务已被用户中止")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    drain_thread, stderr_chunks = _config.start_pipe_drainer(proc.stderr)
+    _config.register_subprocess(episode_name, proc)
     assert proc.stdin is not None
     preview_png = out_mp4.with_suffix(".png")
-    for f_idx in range(n_frames):
-        t_norm = f_idx / float(max(1, n_frames - 1))
-        frame_img = _draw_route_intro_frame(
-            bg_master=bg_master,
-            route_coords=smooth_coords,
-            t_norm=t_norm,
-            title=t_main,
-            subtitle=t_sub,
-            stats=stats,
-            width=width,
-            height=height,
-            master_scale=master_scale,
-            show_metrics=show_metrics,
-        )
-        if f_idx == int(n_frames * 0.72):
-            frame_img.save(preview_png, format="PNG")
-        proc.stdin.write(frame_img.tobytes())
-        if f_idx % max(1, fps) == 0:
-            emit_progress(progress_cb, int(100 * f_idx / n_frames), f"渲染动态底图轨迹开场 {f_idx}/{n_frames} 帧...")
-    proc.stdin.close()
-    err = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
-    rc = proc.wait()
+    try:
+        try:
+            for f_idx in range(n_frames):
+                if _config.is_cancelled(episode_name):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    raise RuntimeError("任务已被用户中止")
+                t_norm = f_idx / float(max(1, n_frames - 1))
+                frame_img = _draw_route_intro_frame(
+                    bg_master=bg_master,
+                    route_coords=smooth_coords,
+                    t_norm=t_norm,
+                    title=t_main,
+                    subtitle=t_sub,
+                    stats=stats,
+                    width=width,
+                    height=height,
+                    master_scale=master_scale,
+                    show_metrics=show_metrics,
+                )
+                if f_idx == int(n_frames * 0.72):
+                    frame_img.save(preview_png, format="PNG")
+                try:
+                    proc.stdin.write(frame_img.tobytes())
+                except OSError as exc:
+                    if isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL):
+                        break
+                    raise
+                if f_idx % max(1, fps) == 0:
+                    emit_progress(progress_cb, int(100 * f_idx / n_frames), f"渲染动态底图轨迹开场 {f_idx}/{n_frames} 帧...")
+        finally:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.stdin = None
+        rc = proc.wait()
+        drain_thread.join(timeout=2.0)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        _config.unregister_subprocess(episode_name, proc)
+    if _config.is_cancelled(episode_name):
+        out_mp4.unlink(missing_ok=True)
+        raise RuntimeError("任务已被用户中止")
+    err = b"".join(stderr_chunks).decode("utf-8", errors="ignore")
     if rc != 0:
         raise RuntimeError(f"动态轨迹开场渲染失败（rc={rc}）：{err}")
 
@@ -963,6 +1005,7 @@ def render_summary_outro_clip(
         ]
     )
 
+    pix_fmt_args = [] if "-pix_fmt" in enc else ["-pix_fmt", "yuv420p"]
     cmd = [
         FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
         "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
@@ -973,7 +1016,7 @@ def render_summary_outro_clip(
         "-vf", ",".join(vf_parts),
         "-video_track_timescale", str(fps * 1000),
         *enc,
-        "-pix_fmt", "yuv420p",
+        *pix_fmt_args,
         "-color_primaries", "bt709",
         "-color_trc", "bt709",
         "-colorspace", "bt709",
@@ -981,28 +1024,67 @@ def render_summary_outro_clip(
         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
         str(out_mp4),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    if _config.is_cancelled(episode_name):
+        raise RuntimeError("任务已被用户中止")
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    drain_thread, stderr_chunks = _config.start_pipe_drainer(proc.stderr)
+    _config.register_subprocess(episode_name, proc)
     assert proc.stdin is not None
     card_png = out_mp4.with_suffix(".png")
-    for f_idx in range(n_frames):
-        t_norm = f_idx / float(max(1, n_frames - 1))
-        frame_img = _draw_summary_outro_frame(
-            bg_master=bg_master,
-            elev_norm=elev_norm,
-            t_norm=t_norm,
-            head_text=head_text,
-            metrics=metrics,
-            bgm_credit=bgm_credit,
-            width=width,
-            height=height,
-            master_scale=master_scale,
-        )
-        if f_idx == int(n_frames * 0.72):
-            frame_img.save(card_png, format="PNG")
-        proc.stdin.write(frame_img.tobytes())
-    proc.stdin.close()
-    err = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
-    rc = proc.wait()
+    try:
+        try:
+            for f_idx in range(n_frames):
+                if _config.is_cancelled(episode_name):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    raise RuntimeError("任务已被用户中止")
+                t_norm = f_idx / float(max(1, n_frames - 1))
+                frame_img = _draw_summary_outro_frame(
+                    bg_master=bg_master,
+                    elev_norm=elev_norm,
+                    t_norm=t_norm,
+                    head_text=head_text,
+                    metrics=metrics,
+                    bgm_credit=bgm_credit,
+                    width=width,
+                    height=height,
+                    master_scale=master_scale,
+                )
+                if f_idx == int(n_frames * 0.72):
+                    frame_img.save(card_png, format="PNG")
+                try:
+                    proc.stdin.write(frame_img.tobytes())
+                except OSError as exc:
+                    if isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL):
+                        break
+                    raise
+        finally:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.stdin = None
+        rc = proc.wait()
+        drain_thread.join(timeout=2.0)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except (OSError, subprocess.SubprocessError):
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        _config.unregister_subprocess(episode_name, proc)
+    if _config.is_cancelled(episode_name):
+        out_mp4.unlink(missing_ok=True)
+        raise RuntimeError("任务已被用户中止")
+    err = b"".join(stderr_chunks).decode("utf-8", errors="ignore")
     if rc != 0:
         raise RuntimeError(f"片尾总结账单卡渲染失败（rc={rc}）：{err}")
 
