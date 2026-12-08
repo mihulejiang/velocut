@@ -95,6 +95,6 @@ export function bgmRelPath(episode: EpisodeDetail | null): string {
   if (!raw) return '';
   const i = raw.indexOf('assets/bgm/');
   if (i >= 0) return raw.slice(i);
-  const name = raw.split('/').pop();
+  const name = raw.split(/[\\/]/).pop();
   return name ? `assets/bgm/${name}` : '';
 }

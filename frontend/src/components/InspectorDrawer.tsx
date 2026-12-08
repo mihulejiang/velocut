@@ -15,7 +15,7 @@ const FALLBACK_HUD_THEMES: HudThemeMeta[] = [
     subtitle: '无边框底部暗角 + 发光轨迹',
     best_for: 'SAFA 高光',
     aspect: '16:9',
-    accent_hex: '#f97316',
+    accent_hex: '#ff5a1f',
   },
   {
     id: 'velon_peloton',
@@ -106,6 +106,7 @@ export function InspectorDrawer({
   onClose,
   onRefresh,
   onRefreshBgm,
+  onRefreshPresets,
   onRunAgent,
   onOpenLightbox,
   onOpenTimeline,
@@ -118,6 +119,7 @@ export function InspectorDrawer({
   onClose: () => void;
   onRefresh: () => Promise<void>;
   onRefreshBgm: () => Promise<void>;
+  onRefreshPresets: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onOpenTimeline: () => void;
@@ -142,6 +144,17 @@ export function InspectorDrawer({
     episode?.hud_opacity,
     episode?.video_mode_meta?.hud_style,
   ]);
+
+  useEffect(() => {
+    if (!nodeKey || !episode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('dialog[open]')) return;
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [nodeKey, episode, onClose]);
 
   if (!nodeKey || !episode) return null;
 
@@ -226,6 +239,7 @@ export function InspectorDrawer({
             onHudScaleChange={setHudScale}
             onHudOpacityChange={setHudOpacity}
             onRefresh={onRefresh}
+            onRefreshPresets={onRefreshPresets}
             onRunAgent={onRunAgent}
             onOpenLightbox={onOpenLightbox}
             onToast={onToast}

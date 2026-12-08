@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Save, Star, Trash2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types';
 import { api, fmtTime } from '../../api';
@@ -50,17 +50,22 @@ export function ShotlistGatePanel({
   const [busy, setBusy] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
 
+  const shotlistRev = useMemo(() => (episode.shotlist ? JSON.stringify(episode.shotlist) : ''), [episode.shotlist]);
+
   useEffect(() => {
+    setPreviewIdx(null);
     if (episode.shotlist) {
       setDraft(structuredClone(episode.shotlist));
       setDirty(false);
-      const bound = episode.shotlist.bgm?.file?.split('/').pop() || '';
-      if (bound) setAlignBgm(bound);
+      const bound = episode.shotlist.bgm?.file?.split(/[\\/]/).pop() || '';
+      setAlignBgm(bound);
     } else {
       setDraft(null);
       setDirty(false);
+      setAlignBgm('');
     }
-  }, [episode.name, episode.video_mode, episode.shotlist_filename, episode.shotlist?.shots?.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [episode.name, episode.video_mode, episode.shotlist_filename, shotlistRev]);
 
   const clips = episode.media_inventory?.clips || [];
   const curationByFile = new Map(
@@ -104,7 +109,11 @@ export function ShotlistGatePanel({
 
   const addShot = () => {
     const base: ShotlistDoc = draft ? structuredClone(draft) : { episode_name: episode.name, target_fps: 24, shots: [] };
-    const n = base.shots.length + 1;
+    const maxId = base.shots.reduce((m, s) => {
+      const match = /^C(\d+)$/i.exec(String(s.shot_id || '').trim());
+      return match ? Math.max(m, Number(match[1])) : m;
+    }, 0);
+    const n = maxId + 1;
     base.shots.push({
       shot_id: `C${String(n).padStart(2, '0')}`,
       act: 'Act1 晨光出发',
@@ -164,6 +173,10 @@ export function ShotlistGatePanel({
           onClick={async () => {
             setBusy(true);
             try {
+              if (dirty && draft) {
+                await api.saveShotlist(episode.name, draft);
+                setDirty(false);
+              }
               const climaxShot = shots.find((s) => s.is_climax)?.shot_id;
               const minVal = minDurSec.trim() ? Number(minDurSec) : undefined;
               const maxVal = maxDurSec.trim() ? Number(maxDurSec) : undefined;
@@ -221,7 +234,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-35 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-35 cursor-pointer"
         >
           <Save className="size-3" />
           保存
@@ -507,10 +520,19 @@ export function ShotlistGatePanel({
                     <option value={shot.color_preset}>{shot.color_preset}（预设已不存在）</option>
                   )}
                 </select>
-                <label className="inline-flex items-center gap-1 text-micro text-[var(--text-secondary)] px-1 cursor-pointer">
+                <label
+                  title={episode.use_hud ? '单镜头 HUD 叠层开关' : '整期 HUD 已关闭（请先开启整期 HUD 总开关）'}
+                  className={cn(
+                    'inline-flex items-center gap-1 text-micro px-1',
+                    episode.use_hud
+                      ? 'text-[var(--text-secondary)] cursor-pointer'
+                      : 'text-[var(--text-muted)] opacity-55 cursor-not-allowed'
+                  )}
+                >
                   <input
                     type="checkbox"
-                    checked={shot.hud_enabled !== false}
+                    disabled={!episode.use_hud}
+                    checked={Boolean(episode.use_hud) && shot.hud_enabled !== false}
                     onChange={(e) => updateShot(idx, { hud_enabled: e.target.checked })}
                   />
                   HUD
@@ -535,19 +557,31 @@ export function ShotlistGatePanel({
         gateLabel="闸门 1"
         gate={episode.gates?.gate_1_shotlist}
         approveLabel="批准分镜单"
+        approveDisabled={!draft || shots.length === 0}
+        approveDisabledTitle="需先生成或添加分镜后再批准闸门 1"
         rejectLabel="退回分镜修改"
         defaultApproveComment="分镜单已审阅通过"
         onApprove={async (comment) => {
-          if (dirty && draft) await api.saveShotlist(episode.name, draft);
-          await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'approved', comment });
-          setDirty(false);
-          onToast('闸门 1 已批准，可进入阶段 2 渲染预览', 'ok');
-          await onRefresh();
+          try {
+            if (dirty && draft) await api.saveShotlist(episode.name, draft);
+            await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'approved', comment });
+            setDirty(false);
+            onToast('闸门 1 已批准，可进入阶段 2 渲染预览', 'ok');
+            await onRefresh();
+          } catch (e: any) {
+            onToast(`批准闸门 1 失败：${e.message}`, 'err');
+            throw e;
+          }
         }}
         onReject={async (comment) => {
-          await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'revision_requested', comment });
-          onToast('已提交剪辑建议并退回分镜修改', 'info');
-          await onRefresh();
+          try {
+            await api.updateGate(episode.name, 'gate_1_shotlist', { status: 'revision_requested', comment });
+            onToast('已提交剪辑建议并退回分镜修改', 'info');
+            await onRefresh();
+          } catch (e: any) {
+            onToast(`退回修改失败：${e.message}`, 'err');
+            throw e;
+          }
         }}
       />
     </>

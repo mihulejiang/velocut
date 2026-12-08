@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { X } from 'lucide-react';
@@ -27,6 +27,11 @@ export function StatusPill({
       cls: 'bg-(--accent-emerald)/12 text-(--accent-emerald-text) border-(--accent-emerald)/25',
       dot: 'bg-(--accent-emerald)',
     },
+    accepted: {
+      text: '已验收',
+      cls: 'bg-(--accent-emerald)/12 text-(--accent-emerald-text) border-(--accent-emerald)/25',
+      dot: 'bg-(--accent-emerald)',
+    },
     running: {
       text: '执行中',
       cls: 'bg-(--accent-cyan)/15 text-(--accent-cyan-text) border-(--accent-cyan)/35',
@@ -37,9 +42,24 @@ export function StatusPill({
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
       dot: 'bg-(--accent-amber) animate-pulse',
     },
+    pending_review: {
+      text: '待审批',
+      cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
+      dot: 'bg-(--accent-amber) animate-pulse',
+    },
+    pending_user_acceptance: {
+      text: '待终审',
+      cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
+      dot: 'bg-(--accent-amber) animate-pulse',
+    },
     pending: {
       text: '待审批',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
+      dot: 'bg-(--accent-amber)',
+    },
+    cancelled: {
+      text: '已中止',
+      cls: 'bg-(--accent-amber)/12 text-(--accent-amber-text) border-(--accent-amber)/30',
       dot: 'bg-(--accent-amber)',
     },
     revision_requested: {
@@ -47,10 +67,25 @@ export function StatusPill({
       cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
       dot: 'bg-(--accent-rose)',
     },
+    changes_requested: {
+      text: '需修改',
+      cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
+      dot: 'bg-(--accent-rose)',
+    },
+    rejected: {
+      text: '已退回',
+      cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
+      dot: 'bg-(--accent-rose)',
+    },
     failed: {
       text: '失败',
       cls: 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/35',
       dot: 'bg-(--accent-rose)',
+    },
+    not_started: {
+      text: '未开始',
+      cls: 'bg-(--text-muted)/10 text-(--text-secondary) border-(--text-muted)/25',
+      dot: 'bg-(--text-muted)',
     },
     idle: {
       text: '待命',
@@ -124,6 +159,7 @@ export function HoverInfo({
 export function StudioDialog({
   open,
   onClose,
+  preventClose = false,
   title,
   subtitle,
   children,
@@ -131,19 +167,21 @@ export function StudioDialog({
 }: {
   open: boolean;
   onClose: () => void;
+  preventClose?: boolean;
   title: string;
   subtitle?: string;
   children: React.ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
-  const titleId = `dlg-${title.replace(/\s+/g, '-')}`;
+  const titleId = useId();
 
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
     if (open && !dlg.open) {
       dlg.showModal();
+      dlg.querySelector<HTMLElement>('[data-dialog-autofocus]')?.focus();
     } else if (!open && dlg.open) {
       dlg.close();
     }
@@ -152,11 +190,22 @@ export function StudioDialog({
   useEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    const handleClose = () => onClose();
+    const handleCancel = (event: Event) => {
+      if (preventClose) event.preventDefault();
+    };
+    const handleClose = () => {
+      if (preventClose && open) {
+        if (!dlg.open) dlg.showModal();
+        return;
+      }
+      onClose();
+    };
+    dlg.addEventListener('cancel', handleCancel);
     dlg.addEventListener('close', handleClose);
 
     // Mandatory Safari fallback when closedby attribute is unsupported
     const handleClick = (event: MouseEvent) => {
+      if (preventClose) return;
       if ('closedBy' in HTMLDialogElement.prototype) return;
       if (event.target !== dlg) return;
       const rect = dlg.getBoundingClientRect();
@@ -169,15 +218,16 @@ export function StudioDialog({
     };
     dlg.addEventListener('click', handleClick);
     return () => {
+      dlg.removeEventListener('cancel', handleCancel);
       dlg.removeEventListener('close', handleClose);
       dlg.removeEventListener('click', handleClick);
     };
-  }, [onClose]);
+  }, [onClose, preventClose, open]);
 
   return (
     <dialog
       ref={ref}
-      {...({ closedby: 'any' } as any)}
+      {...({ closedby: preventClose ? 'none' : 'any' } as any)}
       aria-labelledby={titleId}
       className={cn('studio-dialog', className)}
     >
@@ -190,9 +240,10 @@ export function StudioDialog({
         </div>
         <button
           type="button"
-          onClick={() => ref.current?.close()}
+          disabled={preventClose}
+          onClick={() => !preventClose && ref.current?.close()}
           aria-label="关闭弹窗"
-          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-(--text-primary)/5 hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
+          className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/5 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors shrink-0 enabled:cursor-pointer"
         >
           <X className="size-4" />
         </button>

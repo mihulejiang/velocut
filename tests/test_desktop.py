@@ -117,6 +117,17 @@ class SystemTrashTest(unittest.TestCase):
             qa_publish._send_to_system_trash(Path("/tmp/x.mp4"))
         self.assertEqual(calls, ["/tmp/x.mp4"])
 
+    def test_macos_uses_osascript_finder_fallback_when_send2trash_missing(self) -> None:
+        fake_res = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.dict(sys.modules, {"send2trash": None}), mock.patch.object(
+            qa_publish.sys, "platform", "darwin"
+        ), mock.patch.object(qa_publish.subprocess, "run", return_value=fake_res) as run_mock:
+            qa_publish._send_to_system_trash(Path("/tmp/test_tcc.mp4"))
+        run_mock.assert_called_once()
+        cmd = run_mock.call_args[0][0]
+        self.assertEqual(cmd[0], "osascript")
+        self.assertEqual(cmd[-1], str(Path("/tmp/test_tcc.mp4").resolve()))
+
 
 class _Health(BaseHTTPRequestHandler):
     app = "velotrace"
@@ -234,6 +245,34 @@ class LauncherShellProtocolTest(unittest.TestCase):
             self.assertEqual(self.launcher.main(["--shell"]), 0)
         browser.assert_not_called()
         self.assertEqual(json.loads(out.getvalue())["url"], "http://127.0.0.1:9999")
+
+    def test_rotating_log_stream_rotates_and_caps_backups(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        log_path = tmp / "velocut.log"
+        stream = self.launcher._RotatingLogStream(log_path, max_bytes=64, backup_count=2)
+        try:
+            for i in range(6):
+                stream.write(f"line-{i}-" + ("a" * 50) + "\n")
+        finally:
+            stream.close()
+        self.assertTrue(log_path.is_file())
+        self.assertTrue((tmp / "velocut.log.1").is_file())
+        self.assertTrue((tmp / "velocut.log.2").is_file())
+        self.assertFalse((tmp / "velocut.log.3").exists())
+
+    def test_rotating_log_stream_recovers_open_handle_on_rotation_error(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        log_path = tmp / "velocut.log"
+        stream = self.launcher._RotatingLogStream(log_path, max_bytes=32, backup_count=2)
+        try:
+            self.assertEqual(stream.encoding, "utf-8")
+            stream.writelines(["a" * 40 + "\n"])
+            with mock.patch.object(stream, "_rotate_files", side_effect=OSError("locked")):
+                stream.write("after-rotation-error\n")
+            self.assertFalse(stream._fh.closed)
+        finally:
+            stream.close()
+        self.assertIn("after-rotation-error", log_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

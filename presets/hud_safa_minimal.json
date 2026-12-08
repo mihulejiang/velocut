@@ -3,6 +3,8 @@
   "name": "VeloCut Pro Cycling HUD Suite",
   "default_theme": "safa_minimal",
   "rider_weight_kg": 68.0,
+  "ftp_w": 260,
+  "max_hr_bpm": 190,
   "style": "5 套电影/赛事级高颜值骑行 HUD 皮肤（SAFA 极简 / Velon 环法 / NorCal 绕圈 / F1 放坡弧形 / 9:16 悬浮胶囊）+ 3s 数据平滑滤波",
   "renderer_preference": ["builtin_pil", "gopro_overlay"],
   "units": {
@@ -23,11 +25,11 @@
     "metric_value_size_ratio": 0.025,
     "metric_label_size_ratio": 0.013,
     "map_size_ratio": 0.135,
-    "accent_color": [249, 115, 22, 245],
+    "accent_color": [255, 90, 31, 245],
     "text_primary": [255, 255, 255, 245],
     "text_secondary": [210, 218, 228, 195],
     "track_color": [255, 255, 255, 130],
-    "track_done_color": [249, 115, 22, 235]
+    "track_done_color": [255, 90, 31, 235]
   },
   "fields": {
     "speed": true,

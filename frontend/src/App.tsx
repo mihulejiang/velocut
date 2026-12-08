@@ -5,7 +5,7 @@ import {
   ChevronRight,
   ClipboardCopy,
   Cpu,
-  Film,
+  FolderOpen,
   Layers,
   Loader2,
   Play,
@@ -39,8 +39,37 @@ const TimelineStudio = lazy(() =>
   import('./components/TimelineStudio').then((m) => ({ default: m.TimelineStudio }))
 );
 
+function VeloCutLogo({ className = 'size-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 100 100" aria-hidden="true" className={className}>
+      <rect width="100" height="100" rx="22.5" fill="#FF4D1A" />
+      <polygon points="63,15.5 84,11.5 54,74 47,66" fill="#fff" />
+      <polygon
+        points="16,25 34.5,21.5 57,76 50,86"
+        fill="#FF4D1A"
+        stroke="#FF4D1A"
+        strokeWidth="6.4"
+        strokeLinejoin="miter"
+      />
+      <polygon points="16,25 34.5,21.5 57,76 50,86" fill="#fff" />
+      <polygon points="50,44 90,26 90,30.5 50,48.5" fill="#FF4D1A" />
+    </svg>
+  );
+}
+
+const DEFAULT_NEW_EP_FORM = {
+  name: '',
+  raw_dir: '',
+  telemetry_file: '',
+  velotrace_activity: '',
+  use_hud: false,
+  video_mode: 'safa_cinema',
+  style_note: 'SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR + 零假 ND）',
+};
+
 export default function App() {
   const [viewMode, setViewMode] = useState<'canvas' | 'timeline'>('canvas');
+  const [bootstrapped, setBootstrapped] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeListItem[]>([]);
   const [currentName, setCurrentName] = useState<string>('');
@@ -57,21 +86,19 @@ export default function App() {
   const [activeProgress, setActiveProgress] = useState<{ percent: number; message: string } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
+  const currentNameRef = useRef<string>('');
+  const loadSeqRef = useRef(0);
 
   // Dialogs & Toasts
   const [modeModalOpen, setModeModalOpen] = useState(false);
   const [applyModeHud, setApplyModeHud] = useState(false);
   const [handoffText, setHandoffText] = useState<string | null>(null);
+  const [gate1ConfirmOpen, setGate1ConfirmOpen] = useState(false);
+  const [gate1Approving, setGate1Approving] = useState(false);
   const [newEpOpen, setNewEpOpen] = useState(false);
-  const [newEpForm, setNewEpForm] = useState({
-    name: '',
-    raw_dir: '',
-    telemetry_file: '',
-    velotrace_activity: '',
-    use_hud: false,
-    video_mode: 'safa_cinema',
-    style_note: 'SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR + 零假 ND）',
-  });
+  const [creatingEp, setCreatingEp] = useState(false);
+  const [newEpForm, setNewEpForm] = useState(DEFAULT_NEW_EP_FORM);
+  const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
   const [lightbox, setLightbox] = useState<{
     items: Array<{ url: string; title: string; caption?: string }>;
     index: number;
@@ -87,13 +114,14 @@ export default function App() {
   const loadEpisodeDetail = useCallback(
     async (name: string) => {
       if (!name) return;
+      const seq = ++loadSeqRef.current;
       try {
         const d = await api.getEpisode(name);
+        if (seq !== loadSeqRef.current || currentNameRef.current !== name) return;
         setEpisode(d);
-        if (Array.isArray(d.recent_logs) && d.recent_logs.length) {
-          setLogs(d.recent_logs);
-        }
+        setLogs(Array.isArray(d.recent_logs) ? d.recent_logs : []);
       } catch (e: any) {
+        if (seq !== loadSeqRef.current || currentNameRef.current !== name) return;
         toast(`加载期次失败：${e.message}`, 'err');
       }
     },
@@ -110,16 +138,22 @@ export default function App() {
         api.getModes(),
       ]);
       setHealth(h);
-      setEpisodes(eps.episodes || []);
+      const list = eps.episodes || [];
+      setEpisodes(list);
       setBgmTracks(bgm.tracks || []);
       setPresets(pre);
       setVideoModes(modesRes.modes || pre.modes?.modes || []);
-      const first = eps.episodes?.[0]?.name || '';
+      const first = list[0]?.name || '';
       if (first) {
-        setCurrentName((prev) => prev || first);
+        setCurrentName((prev) => (prev && list.some((e) => e.name === prev) ? prev : first));
+      } else {
+        setCurrentName('');
+        setEpisode(null);
       }
     } catch (e: any) {
       toast(`初始化连接失败：${e.message}`, 'err');
+    } finally {
+      setBootstrapped(true);
     }
   }, [toast]);
 
@@ -151,10 +185,17 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (currentName) loadEpisodeDetail(currentName);
+    currentNameRef.current = currentName;
+    setLogs([]);
+    setActiveProgress(null);
+    if (currentName) {
+      loadEpisodeDetail(currentName);
+    } else {
+      setEpisode(null);
+    }
   }, [currentName, loadEpisodeDetail]);
 
-  // SSE Realtime Subscription
+  // Persistent single SSE Realtime Subscription (filters by currentNameRef to isolate episodes)
   useEffect(() => {
     const es = new EventSource('/api/events');
     es.addEventListener('snapshot', () => setSseConnected(true));
@@ -164,6 +205,8 @@ export default function App() {
     es.addEventListener('log', (ev) => {
       try {
         const data: LogEntry = JSON.parse(ev.data);
+        const cur = currentNameRef.current;
+        if (!cur || (data.episode && data.episode !== cur)) return;
         setLogs((prev) => [...prev.slice(-180), data]);
       } catch {}
     });
@@ -171,6 +214,8 @@ export default function App() {
     es.addEventListener('progress', (ev) => {
       try {
         const data = JSON.parse(ev.data);
+        const cur = currentNameRef.current;
+        if (!cur || (data.episode && data.episode !== cur)) return;
         setActiveProgress({ percent: Number(data.percent || 0), message: String(data.message || '') });
       } catch {}
     });
@@ -193,15 +238,16 @@ export default function App() {
     es.addEventListener('episode_updated', (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        if (data.status && data.status !== 'running') setActiveProgress(null);
-        if (data.episode && data.episode === currentName) {
+        const cur = currentNameRef.current;
+        if (data.episode && data.episode === cur) {
+          if (data.status && data.status !== 'running') setActiveProgress(null);
           loadEpisodeDetail(data.episode);
         }
       } catch {}
     });
 
     return () => es.close();
-  }, [currentName, loadEpisodeDetail]);
+  }, [loadEpisodeDetail]);
 
   useEffect(() => {
     if (logsOpen) logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -253,9 +299,7 @@ export default function App() {
         {/* Left: Brand & Episode Picker */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex size-7 items-center justify-center rounded-lg bg-(--accent-orange) text-white">
-              <Film className="size-3.5" />
-            </span>
+            <VeloCutLogo className="size-7 shrink-0 rounded-lg" />
             <h1 className="text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
           </div>
 
@@ -263,18 +307,23 @@ export default function App() {
 
           <select
             aria-label="选择骑行期次"
+            disabled={episodes.length === 0}
             value={currentName}
             onChange={(e) => {
               setSelectedNode(null);
               setCurrentName(e.target.value);
             }}
-            className="h-7 max-w-[190px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap truncate focus:outline-none focus:border-[var(--accent-cyan)]"
+            className="h-7 max-w-[190px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap truncate focus:outline-none focus:border-[var(--accent-cyan)] disabled:opacity-50"
           >
-            {episodes.map((ep) => (
-              <option key={ep.name} value={ep.name}>
-                {ep.name} ({ep.clip_count ?? 0}片/{ep.export_count ?? 0}导)
-              </option>
-            ))}
+            {episodes.length === 0 ? (
+              <option value="">暂无期次</option>
+            ) : (
+              episodes.map((ep) => (
+                <option key={ep.name} value={ep.name}>
+                  {ep.name} ({ep.clip_count ?? 0}片/{ep.export_count ?? 0}导)
+                </option>
+              ))
+            )}
           </select>
 
           <button
@@ -323,13 +372,14 @@ export default function App() {
           </button>
           <button
             type="button"
+            disabled={!currentName}
             onClick={() => setViewMode('timeline')}
             aria-pressed={viewMode === 'timeline'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition enabled:cursor-pointer disabled:opacity-40',
               viewMode === 'timeline'
                 ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
             )}
           >
             <Layers className="size-3.5 text-[var(--accent-orange)] shrink-0" />
@@ -366,9 +416,9 @@ export default function App() {
 
           <button
             type="button"
-            disabled={isRunning}
+            disabled={isRunning || !currentName}
             onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap hover:brightness-110 disabled:opacity-70 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-semibold text-slate-950 whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
@@ -405,7 +455,7 @@ export default function App() {
           <button
             type="button"
             {...({ popovertarget: 'velocut-env-popover' } as any)}
-            className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+            className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
           >
             <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
             <Cpu className="size-3" />
@@ -435,9 +485,10 @@ export default function App() {
 
           <button
             type="button"
+            disabled={!currentName}
             onClick={() => currentName && loadEpisodeDetail(currentName)}
             aria-label="刷新数据"
-            className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+            className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
           >
             <RefreshCw className="size-3.5" />
           </button>
@@ -449,7 +500,57 @@ export default function App() {
           Main Workspace: Canvas Mode OR Cinema Timeline Mode
           ==================================================================== */}
       <main className="relative min-h-0 flex-1 overflow-hidden">
-        {viewMode === 'canvas' ? (
+        {bootstrapped && episodes.length === 0 ? (
+          <section
+            aria-label="首次使用引导"
+            className="flex size-full items-center justify-center p-6"
+          >
+            <div className="glass-panel w-[min(560px,100%)] rounded-2xl p-8 text-center space-y-6">
+              <div className="flex flex-col items-center gap-3">
+                <VeloCutLogo className="size-14 rounded-2xl shadow-[0_12px_36px_-10px_rgb(255_77_26/0.55)]" />
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                    欢迎使用 VeloCut 骑行剪辑工作台
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                    本地只读引用骑行原片，不复制、不改动源文件；全程锁定 1.0x 原速、通透 HDR 与真实遥测 HUD。
+                  </p>
+                </div>
+              </div>
+
+              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-start">
+                {[
+                  ['01', '关联只读素材', '指定原片目录与 .fit/.gpx 或 VeloTrace 骑行记录'],
+                  ['02', '体检与分镜审批', '自动生成接触表、强拍对齐并在闸门 1 人工把关'],
+                  ['03', '调色 HUD 与发布', '硬件加速导出 720p 预览、2K 终版及 9:16 竖屏'],
+                ].map(([step, title, desc]) => (
+                  <li
+                    key={step}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]/80 p-3 space-y-1"
+                  >
+                    <div className="tabular-nums text-micro font-medium text-(--accent-orange-text)">STEP {step}</div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">{title}</div>
+                    <p className="text-micro leading-relaxed text-[var(--text-muted)]">{desc}</p>
+                  </li>
+                ))}
+              </ol>
+
+              <div className="flex flex-col items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setNewEpOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_10px_28px_-8px_rgb(255_90_31/0.6)] hover:brightness-110 transition cursor-pointer"
+                >
+                  <Plus className="size-4" />
+                  新建第一期骑行 Vlog
+                </button>
+                <span className="tabular-nums text-micro text-[var(--text-muted)]">
+                  FFmpeg {env.ffmpeg_version || '检测中'} · Python {env.python_version || '检测中'} · {sseConnected ? '本地引擎就绪' : '正在连接本地引擎'}
+                </span>
+              </div>
+            </div>
+          </section>
+        ) : viewMode === 'canvas' ? (
           <>
             <WorkflowCanvas
               episode={episode}
@@ -457,14 +558,9 @@ export default function App() {
               onSelectNode={setSelectedNode}
               onRunAgent={(aid) => triggerRun('single', aid)}
               onRunStage={(stage) => triggerRun(stage)}
-              onQuickApproveGate1={async () => {
-                if (!currentName) return;
-                await api.updateGate(currentName, 'gate_1_shotlist', {
-                  status: 'approved',
-                  comment: '画布快捷批准分镜单',
-                });
-                toast('闸门 1 已批准', 'ok');
-                await loadEpisodeDetail(currentName);
+              onQuickApproveGate1={() => {
+                if (!currentName || !episode?.shotlist?.shots?.length) return;
+                setGate1ConfirmOpen(true);
               }}
               onOpenTimeline={() => setViewMode('timeline')}
               onToggleLogs={() => setLogsOpen((v) => !v)}
@@ -485,6 +581,10 @@ export default function App() {
                 const bgm = await api.getBgmCatalog();
                 setBgmTracks(bgm.tracks || []);
               }}
+              onRefreshPresets={async () => {
+                const pre = await api.getPresets();
+                setPresets(pre);
+              }}
               onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
               onOpenLightbox={(items, index) => setLightbox({ items, index })}
               onOpenTimeline={() => setViewMode('timeline')}
@@ -504,22 +604,37 @@ export default function App() {
               episode={episode}
               onApproveGate2={async (ver, comment) => {
                 if (!currentName) return;
-                await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
-                toast('闸门 2 预览验收已通过', 'ok');
-                await loadEpisodeDetail(currentName);
+                try {
+                  await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
+                  toast('闸门 2 预览验收已通过', 'ok');
+                  await loadEpisodeDetail(currentName);
+                } catch (e: any) {
+                  toast(`闸门 2 通过失败：${e.message}`, 'err');
+                  throw e;
+                }
               }}
               onRejectGate2={async (ver, comment) => {
                 if (!currentName) return;
-                await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
-                toast('已记录退回修改意见', 'info');
-                await loadEpisodeDetail(currentName);
+                try {
+                  await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
+                  toast('已记录退回修改意见', 'info');
+                  await loadEpisodeDetail(currentName);
+                } catch (e: any) {
+                  toast(`退回修改失败：${e.message}`, 'err');
+                  throw e;
+                }
               }}
               onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
               onGeneratePublishKit={async (exportFilename) => {
                 if (!currentName) return;
-                await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
-                toast('发布文案、封面与 FCPXML 已生成', 'ok');
-                await loadEpisodeDetail(currentName);
+                try {
+                  await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
+                  toast('发布文案、封面与 FCPXML 已生成', 'ok');
+                  await loadEpisodeDetail(currentName);
+                } catch (e: any) {
+                  toast(`生成发布包失败：${e.message}`, 'err');
+                  throw e;
+                }
               }}
               onOpenLightbox={(items, index) => setLightbox({ items, index })}
               onToast={toast}
@@ -597,10 +712,65 @@ export default function App() {
       </main>
 
       {/* ====================================================================
-          Dialogs: Create Episode + High-res Media Lightbox
+          Dialogs: Gate 1 Confirm + Create Episode + High-res Media Lightbox
           ==================================================================== */}
       <StudioDialog
+        open={gate1ConfirmOpen}
+        preventClose={gate1Approving}
+        onClose={() => setGate1ConfirmOpen(false)}
+        title="确认批准闸门 1（分镜单）"
+        subtitle="批准后将放行进入阶段 2 渲染预览；建议已核对分镜顺序、1.0x 原速与强拍对齐"
+      >
+        <div className="space-y-4 w-[min(420px,82vw)]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs text-[var(--text-secondary)] space-y-1">
+            <div>
+              期次：<span className="font-mono text-[var(--text-primary)]">{currentName}</span>
+            </div>
+            <div>
+              镜头数：<span className="tabular-nums text-[var(--text-primary)]">{episode?.shotlist?.shots?.length || 0} 镜</span>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              data-dialog-autofocus
+              disabled={gate1Approving}
+              onClick={() => setGate1ConfirmOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={gate1Approving}
+              onClick={async () => {
+                if (!currentName) return;
+                setGate1Approving(true);
+                try {
+                  await api.updateGate(currentName, 'gate_1_shotlist', {
+                    status: 'approved',
+                    comment: '画布快捷批准分镜单',
+                  });
+                  setGate1ConfirmOpen(false);
+                  toast('闸门 1 已批准', 'ok');
+                  await loadEpisodeDetail(currentName);
+                } catch (e: any) {
+                  toast(`批准闸门 1 失败：${e.message}`, 'err');
+                } finally {
+                  setGate1Approving(false);
+                }
+              }}
+              className="rounded-lg bg-(--accent-emerald) px-4 py-1.5 text-xs font-medium text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            >
+              {gate1Approving ? '批准中…' : '确认批准分镜单'}
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
+
+      <StudioDialog
         open={newEpOpen}
+        preventClose={creatingEp}
         onClose={() => setNewEpOpen(false)}
         title="新建骑行 Vlog 期次"
         subtitle="直接引用外部只读素材目录（不复制原片、不修改源文件）"
@@ -609,29 +779,36 @@ export default function App() {
           className="space-y-3.5 w-[min(460px,84vw)]"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (creatingEp) return;
+            setCreatingEp(true);
             try {
               const { velotrace_activity: vtRaw, ...createPayload } = newEpForm;
+              const createdName = createPayload.name.trim();
               const vtRef = velotraceStatus?.import_configured ? vtRaw.trim() : '';
-              await api.createEpisode(vtRef ? { ...createPayload, telemetry_file: '' } : createPayload);
+              await api.createEpisode(
+                vtRef ? { ...createPayload, name: createdName, telemetry_file: '' } : { ...createPayload, name: createdName }
+              );
               setNewEpOpen(false);
-              toast(`已创建期次 ${newEpForm.name}`, 'ok');
+              toast(`已创建期次 ${createdName}`, 'ok');
               if (vtRaw.trim() && !vtRef) {
                 toast('VELOTRACE_URL 无效，期次未关联 VeloTrace 活动', 'info');
               }
               if (vtRef) {
                 try {
-                  const r = await api.importVelotrace(newEpForm.name, vtRef);
+                  const r = await api.importVelotrace(createdName, vtRef);
                   toast(`已关联 VeloTrace 活动：${r.summary.name}（${r.summary.gps_point_count} 个轨迹点）`, 'ok');
                 } catch (err: any) {
                   toast(`期次已创建，但 VeloTrace 导入失败：${err.message}`, 'err');
                 }
               }
               setVelotracePreview(null);
-              setNewEpForm((f) => ({ ...f, velotrace_activity: '' }));
+              setNewEpForm(DEFAULT_NEW_EP_FORM);
               await bootstrap();
-              setCurrentName(newEpForm.name);
+              setCurrentName(createdName);
             } catch (err: any) {
               toast(err.message, 'err');
+            } finally {
+              setCreatingEp(false);
             }
           }}
         >
@@ -646,17 +823,36 @@ export default function App() {
               className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
             />
           </label>
-          <label className="block space-y-1 text-xs">
+          <div className="space-y-1 text-xs">
             <span className="text-[var(--text-secondary)]">只读原片目录绝对路径 *</span>
-            <input
-              required
-              type="text"
-              value={newEpForm.raw_dir}
-              onChange={(e) => setNewEpForm({ ...newEpForm, raw_dir: e.target.value })}
-              placeholder="/Users/.../Bike Video/20261128/原片"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
-            />
-          </label>
+            <div className="flex gap-1.5">
+              <input
+                required
+                type="text"
+                aria-label="只读原片目录绝对路径"
+                value={newEpForm.raw_dir}
+                onChange={(e) => setNewEpForm({ ...newEpForm, raw_dir: e.target.value })}
+                placeholder="/Users/.../Bike Video/20261128/原片"
+                className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+              />
+              {desktopBridge?.pickDirectory && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const picked = await desktopBridge.pickDirectory({
+                      title: '选择只读原片目录',
+                      defaultPath: newEpForm.raw_dir || undefined,
+                    });
+                    if (picked) setNewEpForm((f) => ({ ...f, raw_dir: picked }));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] shrink-0 cursor-pointer"
+                >
+                  <FolderOpen className="size-3.5" />
+                  浏览…
+                </button>
+              )}
+            </div>
+          </div>
           <label className="block space-y-1 text-xs">
             <span className="text-[var(--text-secondary)]">
               可选：VeloTrace 活动 ID 或链接
@@ -683,16 +879,36 @@ export default function App() {
             )}
           </label>
           {!(newEpForm.velotrace_activity.trim() && velotraceStatus?.import_configured) && (
-            <label className="block space-y-1 text-xs">
+            <div className="space-y-1 text-xs">
               <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>
-              <input
-                type="text"
-                value={newEpForm.telemetry_file}
-                onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
-                placeholder="/Users/.../ride.fit"
-                className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
-              />
-            </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  aria-label=".fit / .gpx 码表轨迹路径"
+                  value={newEpForm.telemetry_file}
+                  onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
+                  placeholder="/Users/.../ride.fit"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+                />
+                {desktopBridge?.pickFile && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const picked = await desktopBridge.pickFile({
+                        title: '选择码表轨迹文件 (.fit / .gpx)',
+                        defaultPath: newEpForm.telemetry_file || undefined,
+                        filters: [{ name: '骑行遥测', extensions: ['fit', 'gpx'] }],
+                      });
+                      if (picked) setNewEpForm((f) => ({ ...f, telemetry_file: picked }));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] shrink-0 cursor-pointer"
+                  >
+                    <FolderOpen className="size-3.5" />
+                    浏览…
+                  </button>
+                )}
+              </div>
+            </div>
           )}
           <div className="space-y-1.5 text-xs">
             <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
@@ -741,16 +957,18 @@ export default function App() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={creatingEp}
               onClick={() => setNewEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
+              disabled={creatingEp}
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer disabled:opacity-50"
             >
-              创建期次
+              {creatingEp ? '创建中…' : '创建期次'}
             </button>
           </div>
         </form>
@@ -804,7 +1022,7 @@ export default function App() {
                     <span>默认 {m.default_duration_sec}s</span>
                     <span>· HUD: {m.hud_style}</span>
                     <span>· BGM {m.bgm_base_db}dB</span>
-                    {m.enable_route_intro && <span className="text-(--accent-rose-text)">· 4s轨迹开场</span>}
+                    {m.enable_route_intro && <span className="text-(--accent-rose-text)">· 轨迹开场</span>}
                     {m.enable_voiceover_vad && <span className="text-(--accent-emerald-text)">· 人声VAD/SRT</span>}
                     {m.enable_multicam && <span className="text-(--accent-amber-text)">· FFT多机位</span>}
                   </div>
@@ -850,7 +1068,7 @@ export default function App() {
                     toast('请全选上方文本框手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
               >
                 <ClipboardCopy className="size-3.5" />
                 再次复制

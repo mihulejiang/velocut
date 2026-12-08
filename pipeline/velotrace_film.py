@@ -218,6 +218,7 @@ def build_film_segment_cmd(
     else:
         audio_args = ["-map", "0:v:0", "-map", "1:a:0"]
         silence_input = ["-f", "lavfi", "-t", f"{dur:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
+    pix_fmt_args = [] if "-pix_fmt" in enc_args else ["-pix_fmt", "yuv420p"]
     return [
         FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(film),
@@ -226,7 +227,7 @@ def build_film_segment_cmd(
         "-frames:v", str(n_frames), "-vf", vf,
         "-video_track_timescale", str(fps * 1000),
         *enc_args,
-        "-pix_fmt", "yuv420p",
+        *pix_fmt_args,
         "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
         "-map_metadata", "-1",
         str(out_mp4),

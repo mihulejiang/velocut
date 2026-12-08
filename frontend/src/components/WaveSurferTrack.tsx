@@ -41,7 +41,7 @@ export function WaveSurferTrack({
       container: el,
       height,
       waveColor: 'rgba(148, 163, 184, 0.38)',
-      progressColor: '#fc4c02',
+      progressColor: '#ff5a1f',
       cursorColor: '#38bdf8',
       cursorWidth: 1.5,
       barWidth: 2,
@@ -102,7 +102,7 @@ export function WaveSurferTrack({
               onClick={togglePlay}
               disabled={!ready}
               aria-label={playing ? '暂停试听' : '播放试听'}
-              className="inline-flex size-7 items-center justify-center rounded-full bg-[var(--accent-orange)] text-white hover:brightness-110 disabled:opacity-40 transition cursor-pointer"
+              className="inline-flex size-7 items-center justify-center rounded-full bg-[var(--accent-orange)] text-slate-950 hover:brightness-110 disabled:opacity-40 transition cursor-pointer"
             >
               {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 translate-x-[0.5px]" />}
             </button>
@@ -124,7 +124,7 @@ export function WaveSurferTrack({
             onClick={togglePlay}
             disabled={!ready}
             aria-label={playing ? '暂停音乐' : '试听音乐'}
-            className="absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white border border-white/15 hover:bg-[var(--accent-orange)] transition cursor-pointer"
+            className="absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white border border-white/15 hover:bg-[var(--accent-orange)] hover:text-slate-950 transition cursor-pointer"
           >
             {playing ? <Pause className="size-3" /> : <Play className="size-3 translate-x-[0.5px]" />}
           </button>
@@ -140,7 +140,7 @@ export function WaveSurferTrack({
                   style={{ left: `${pct}%` }}
                   className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro tabular-nums text-white">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-semibold tabular-nums text-slate-950">
                     {Math.round(d)}s
                   </span>
                 </div>

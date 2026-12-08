@@ -202,9 +202,13 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-[var(--text-secondary)]">FreeFrame 核查</span>
-            <span className="text-(--accent-emerald-text)">
-              {ep?.media_inventory?.episode_config?.freeframe_detected ? '需预处理' : '机内直出 ✓'}
-            </span>
+            {!ep?.media_inventory ? (
+              <span className="text-[var(--text-muted)]">待体检</span>
+            ) : ep.media_inventory.episode_config?.freeframe_detected ? (
+              <span className="text-(--accent-amber-text)">需预处理</span>
+            ) : (
+              <span className="text-(--accent-emerald-text)">机内直出 ✓</span>
+            )}
           </div>
         </div>
       ),
@@ -245,9 +249,10 @@ function AgentFlowNode({ data, selected }: NodeProps) {
       accent: 'text-(--accent-violet-text) bg-(--accent-violet)/12',
       body: (() => {
         const rms: number[] = (ep?.beats_summary?.rms_1s_db || []).slice(0, 22);
-        const bars = rms.length
+        const hasRms = rms.length > 0;
+        const bars = hasRms
           ? rms.map((v) => Math.max(18, Math.min(100, ((v + 38) / 24) * 100)))
-          : [28, 42, 50, 38, 65, 80, 74, 88, 62, 76, 92, 85, 70, 82, 60, 48, 35, 25];
+          : [18, 22, 20, 24, 22, 18, 20, 24, 20, 18, 22, 20, 18, 22, 20, 18, 20, 18];
         return (
           <div className="space-y-2">
             <div className="flex items-end gap-[2px] h-7 px-1 rounded-lg bg-[var(--surface-0)]/65 py-1">
@@ -255,7 +260,14 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                 <span
                   key={i}
                   style={{ height: `${h}%` }}
-                  className={cn('flex-1 rounded-full', i > 12 ? 'bg-(--accent-orange)/80' : 'bg-(--accent-cyan)/70')}
+                  className={cn(
+                    'flex-1 rounded-full',
+                    hasRms
+                      ? i > 12
+                        ? 'bg-(--accent-orange)/80'
+                        : 'bg-(--accent-cyan)/70'
+                      : 'bg-(--text-muted)/25'
+                  )}
                 />
               ))}
             </div>
@@ -286,7 +298,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
               {ep?.video_mode === 'kom_descent'
                 ? 'KOM 原声主导 · 剖面 HUD'
                 : ep?.video_mode === 'touring_story'
-                ? '4s 轨迹开场 · 片尾账单'
+                ? `${(ep?.route_intro_sec ?? 6.5).toFixed(1)}s 轨迹开场 · 片尾账单`
                 : ep?.video_mode === 'voiceover_guide'
                 ? '口播闪避 · SRT 压制'
                 : ep?.video_mode === 'vertical_sprint'
@@ -344,12 +356,13 @@ function AgentFlowNode({ data, selected }: NodeProps) {
               <span className="text-xs text-[var(--text-muted)] truncate">{agent.summary}</span>
               <button
                 type="button"
+                disabled={!ep}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRun(agent.id);
                 }}
                 aria-label={`单独运行 ${agent.title}`}
-                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] hover:text-[var(--accent-cyan)] transition shrink-0 cursor-pointer"
+                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-xs font-medium text-[var(--text-primary)] enabled:hover:border-[var(--accent-cyan)] enabled:hover:text-[var(--accent-cyan)] disabled:opacity-40 transition shrink-0 enabled:cursor-pointer"
               >
                 <Play className="size-2.5 fill-current" />
                 运行
@@ -365,14 +378,16 @@ function AgentFlowNode({ data, selected }: NodeProps) {
 
 function GateFlowNode({ data, selected }: NodeProps) {
   const gate = data.gate as { status: string; comment?: string };
+  const hasShotlist = Boolean(data.hasShotlist);
   const onQuickApprove = data.onQuickApprove as () => void;
   const approved = gate?.status === 'approved';
+  const nodeStatus = approved ? 'completed' : hasShotlist ? 'waiting_gate' : 'idle';
 
   return (
     <div
       className="node-shell w-[220px]"
       data-selected={selected ? 'true' : 'false'}
-      data-status={approved ? 'completed' : 'waiting_gate'}
+      data-status={nodeStatus}
     >
       <Handle type="target" position={Position.Left} />
       <div className="node-inner p-3 space-y-2.5">
@@ -381,7 +396,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
             <ShieldCheck className="size-3.5" />
             闸门 1 · 人工审批
           </span>
-          <StatusPill status={gate?.status || 'pending'} />
+          <StatusPill status={gate?.status || 'not_started'} />
         </div>
         <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
           核验分镜叙事、1.0x 原速与强拍对齐后放行渲染
@@ -389,14 +404,16 @@ function GateFlowNode({ data, selected }: NodeProps) {
         {!approved ? (
           <button
             type="button"
+            disabled={!hasShotlist}
+            title={!hasShotlist ? '请先生成分镜单后再批准' : undefined}
             onClick={(e) => {
               e.stopPropagation();
               onQuickApprove();
             }}
-            className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) text-white py-1.5 text-xs font-medium transition cursor-pointer"
+            className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 enabled:hover:bg-(--accent-emerald) text-slate-950 py-1.5 text-xs font-medium disabled:opacity-40 transition enabled:cursor-pointer"
           >
             <Check className="size-3.5" />
-            批准分镜单
+            {hasShotlist ? '批准分镜单' : '待生成分镜'}
           </button>
         ) : (
           <div className="flex items-center gap-1.5 text-xs text-(--accent-emerald-text)">
@@ -514,11 +531,13 @@ function CanvasDock({
   onToggleLogs,
   logsCount,
   isRunning,
+  hasEpisode,
 }: {
   onRunStage: (mode: 'stage1' | 'stage2' | 'stage3') => void;
   onToggleLogs: () => void;
   logsCount: number;
   isRunning: boolean;
+  hasEpisode: boolean;
 }) {
   const { fitView, zoomIn, zoomOut } = useReactFlow();
   return (
@@ -552,25 +571,25 @@ function CanvasDock({
 
       <button
         type="button"
-        disabled={isRunning}
+        disabled={isRunning || !hasEpisode}
         onClick={() => onRunStage('stage1')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
       >
         阶段 1 · 体检分镜
       </button>
       <button
         type="button"
-        disabled={isRunning}
+        disabled={isRunning || !hasEpisode}
         onClick={() => onRunStage('stage2')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
       >
         阶段 2 · 预览 QA
       </button>
       <button
         type="button"
-        disabled={isRunning}
+        disabled={isRunning || !hasEpisode}
         onClick={() => onRunStage('stage3')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] disabled:opacity-40 transition cursor-pointer"
+        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
       >
         阶段 3 · 终版发布
       </button>
@@ -666,7 +685,11 @@ function WorkflowCanvasInner({
         type: 'gateNode',
         position: { x: 1020, y: 170 },
         selected: selectedNode === 'gate_1_shotlist',
-        data: { gate: episode?.gates?.gate_1_shotlist || { status: 'pending' }, onQuickApprove: onQuickApproveGate1 },
+        data: {
+          gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
+          hasShotlist: Boolean(episode?.shotlist?.shots?.length),
+          onQuickApprove: onQuickApproveGate1,
+        },
       },
       {
         id: 'render_engineer',
@@ -707,6 +730,7 @@ function WorkflowCanvasInner({
 
   const edges: Edge[] = useMemo(() => {
     const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
+    const hasShotlist = Boolean(episode?.shotlist?.shots?.length);
     return [
       {
         id: 'e-in-ins',
@@ -741,14 +765,14 @@ function WorkflowCanvasInner({
         source: 'visual_director',
         target: 'gate_1_shotlist',
         type: 'beam',
-        data: { waiting: !g1Approved, completed: g1Approved },
+        data: { waiting: hasShotlist && !g1Approved, completed: g1Approved },
       },
       {
         id: 'e-g1-ren',
         source: 'gate_1_shotlist',
         target: 'render_engineer',
         type: 'beam',
-        data: { active: agentMap.render_engineer.status === 'running', completed: agentMap.render_engineer.status === 'completed', waiting: !g1Approved },
+        data: { active: agentMap.render_engineer.status === 'running', completed: agentMap.render_engineer.status === 'completed', waiting: hasShotlist && !g1Approved },
       },
       {
         id: 'e-ren-qa',
@@ -772,6 +796,7 @@ function WorkflowCanvasInner({
         fitViewOptions={{ padding: 0.08 }}
         minZoom={0.35}
         maxZoom={1.6}
+        nodesDraggable={false}
         nodesConnectable={false}
         onNodeClick={(_, node) => onSelectNode(node.id as CanvasNodeKey)}
         onPaneClick={() => onSelectNode(null)}
@@ -799,6 +824,7 @@ function WorkflowCanvasInner({
         onToggleLogs={onToggleLogs}
         logsCount={logsCount}
         isRunning={isRunning}
+        hasEpisode={Boolean(episode)}
       />
     </div>
   );

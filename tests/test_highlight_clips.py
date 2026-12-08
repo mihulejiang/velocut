@@ -192,6 +192,36 @@ class HighlightClipsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "没有可导出的高光片段"):
             highlight_clips.export_highlight_clips(EP, {"shot_ids": ["C03"]})
 
+    def test_failed_export_cleans_up_staging_dir_atomically(self) -> None:
+        with mock.patch.object(highlight_clips, "_run_ffmpeg", side_effect=RuntimeError("ffmpeg failed")):
+            with self.assertRaises(RuntimeError):
+                highlight_clips.export_highlight_clips(EP, {"resolution": "1280x720", "force_software": True})
+        export_root = self.ep_dir / "03_export"
+        leftovers = list(export_root.iterdir()) if export_root.exists() else []
+        self.assertEqual(leftovers, [], f"失败的高光导出不应残留版本目录或暂存目录: {leftovers}")
+
+    def test_export_retries_on_enotempty_rename_collision(self) -> None:
+        import errno
+
+        real_rename = highlight_clips.os.rename
+        calls = {"n": 0}
+
+        def _flaky_rename(src: Any, dst: Any) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # 模拟并发进程在重命名前抢先创建并写入了非空 highlights-v1
+                dst_p = Path(dst)
+                dst_p.mkdir(parents=True, exist_ok=True)
+                (dst_p / "other.mp4").write_bytes(b"occupied")
+                raise OSError(errno.ENOTEMPTY, "Directory not empty")
+            real_rename(src, dst)
+
+        with mock.patch.object(highlight_clips.os, "rename", side_effect=_flaky_rename):
+            res = highlight_clips.export_highlight_clips(EP, {"resolution": "1280x720", "force_software": True})
+        self.assertEqual(Path(res["abs_dir"]).name, "highlights-v2")
+        self.assertTrue((Path(res["abs_dir"]) / "highlights.json").is_file())
+        self.assertEqual(calls["n"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

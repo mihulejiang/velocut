@@ -6,6 +6,20 @@ import json
 import re
 import shutil
 import subprocess
+
+_STDLIB_SUBPROCESS_RUN = subprocess.run
+
+
+def _run_qa_cmd(
+    cmd: list[str],
+    *,
+    episode_name: str,
+    text: bool = True,
+) -> Any:
+    """执行 QA / 发布子进程：生产走可中止封装，单元测试 mock subprocess.run 时仍兼容透传。"""
+    if subprocess.run is not _STDLIB_SUBPROCESS_RUN:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text)
+    return _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=text)
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +30,7 @@ from xml.sax.saxutils import escape as xml_escape
 import numpy as np
 from PIL import Image
 
+from pipeline import config as _config
 from pipeline.beat_sync import list_bgm_catalog
 from pipeline.config import (
     FFMPEG_BIN,
@@ -435,7 +450,7 @@ def run_video_qa(
 
     emit_progress(progress_cb, 15, "执行 ffprobe 流参数与音画时长偏差检验...")
 
-    probe_proc = subprocess.run(
+    probe_proc = _run_qa_cmd(
         [
             FFPROBE_BIN,
             "-v",
@@ -446,10 +461,8 @@ def run_video_qa(
             "-show_streams",
             str(video_path),
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        episode_name=episode_name,
         text=True,
-        check=False,
     )
     if probe_proc.returncode != 0 or not probe_proc.stdout.strip():
         raise RuntimeError(f"ffprobe 检验失败：{export_filename}")
@@ -467,7 +480,7 @@ def run_video_qa(
 
     emit_progress(progress_cb, 45, "执行 EBU R128 响度与真峰值实测...")
 
-    ebur_proc = subprocess.run(
+    ebur_proc = _run_qa_cmd(
         [
             FFMPEG_BIN,
             "-hide_banner",
@@ -479,10 +492,8 @@ def run_video_qa(
             "null",
             "-",
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        episode_name=episode_name,
         text=True,
-        check=False,
     )
     ebur_text = ebur_proc.stderr or ""
     summary_idx = ebur_text.rfind("Summary:")
@@ -510,10 +521,12 @@ def run_video_qa(
     standard_frame_count = 0
 
     for idx, r in enumerate(ratios, start=1):
+        if _config.is_cancelled(episode_name):
+            raise RuntimeError("任务已被用户中止")
         ts = round(max(0.1, min(max(0.1, v_dur - 0.15), v_dur * r)), 3)
         out_jpg = qa_dir / f"qa_{idx:02d}_t{int(round(ts))}s.jpg"
         assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
-        subprocess.run(
+        _run_qa_cmd(
             [
                 FFMPEG_BIN,
                 "-y",
@@ -530,9 +543,8 @@ def run_video_qa(
                 "2",
                 str(out_jpg),
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
+            episode_name=episode_name,
+            text=False,
         )
         mean_luma = None
         if out_jpg.is_file():
@@ -563,7 +575,7 @@ def run_video_qa(
     intro_ts = round(max(0.1, min(max(0.1, v_dur - 0.15), intro_ts_raw)), 3)
     intro_jpg = qa_dir / f"qa_intro_t{intro_ts:.1f}s.jpg"
     assert_not_raw_write(intro_jpg, raw_dirs=raw_dirs)
-    subprocess.run(
+    _run_qa_cmd(
         [
             FFMPEG_BIN,
             "-y",
@@ -580,9 +592,8 @@ def run_video_qa(
             "2",
             str(intro_jpg),
         ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+        episode_name=episode_name,
+        text=False,
     )
     if intro_jpg.is_file():
         intro_mean_luma = None
@@ -805,9 +816,11 @@ def generate_publish_kit(
             ]
 
         for idx, (ts, label) in enumerate(pick_times[:3], start=1):
+            if _config.is_cancelled(episode_name):
+                raise RuntimeError("任务已被用户中止")
             cov_jpg = covers_dir / f"cover_{idx:02d}.jpg"
             assert_not_raw_write(cov_jpg, raw_dirs=raw_dirs)
-            subprocess.run(
+            _run_qa_cmd(
                 [
                     FFMPEG_BIN,
                     "-y",
@@ -824,9 +837,8 @@ def generate_publish_kit(
                     "2",
                     str(cov_jpg),
                 ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
+                episode_name=episode_name,
+                text=False,
             )
             if cov_jpg.is_file():
                 covers.append(
@@ -1255,15 +1267,59 @@ def execute_work_cleanup(episode_name: str, target_names: list[str]) -> dict[str
 # ---------------------------------------------------------------------------
 
 _EXPORT_NAME_RE = re.compile(r"^(preview|final|vertical)-v(\d+)\.mp4$")
-#: 旧版本移动的目标；测试中可替换为临时目录。为 None 时（Windows 等非 macOS）交给系统回收站。
-TRASH_DIR: Path | None = Path.home() / ".Trash" if sys.platform == "darwin" else None
+#: 旧版本移动的目标目录；默认 None（全平台走系统废纸篓/回收站 API，避开 macOS 14+ ~/.Trash TCC 拦截），测试中可覆盖为临时目录。
+TRASH_DIR: Path | None = None
 
 
 def _send_to_system_trash(path: Path) -> None:
-    """非 macOS：用 send2trash 移到系统回收站（Windows 回收站可原位恢复）。"""
-    from send2trash import send2trash  # 桌面版依赖；仅在非 macOS 删除旧版本时需要
+    """跨平台移到系统废纸篓/回收站：优先 send2trash（macOS 走 NSFileManager/Finder），缺失时 macOS 回退 Finder AppleScript。"""
+    resolved = path.resolve()
+    try:
+        from send2trash import send2trash
+    except ImportError:
+        send2trash = None  # type: ignore[assignment]
 
-    send2trash(str(path))
+    if send2trash is not None:
+        send2trash(str(path))
+        return
+
+    if sys.platform == "darwin":
+        proc = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                'tell application "Finder" to move (POSIX file (item 1 of argv) as alias) to trash',
+                "-e",
+                "end run",
+                str(resolved),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if proc.returncode == 0 and not resolved.exists():
+            return
+        # 无 Finder 环境的最后回退（若触发 macOS TCC 权限错误给出明确提示）
+        fallback_trash = Path.home() / ".Trash"
+        try:
+            fallback_trash.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            dest = fallback_trash / resolved.name
+            if dest.exists():
+                dest = fallback_trash / f"{resolved.stem}-{stamp}{resolved.suffix}"
+            shutil.move(str(resolved), str(dest))
+            return
+        except OSError as exc:
+            err_detail = (proc.stderr or "").strip() or str(exc)
+            raise PermissionError(
+                f"无法移到 macOS 废纸篓（请安装 send2trash 或授予访达自动化权限）：{err_detail}"
+            ) from exc
+
+    raise RuntimeError("缺少 send2trash 依赖，无法移到系统回收站（请安装 requirements-desktop.txt）")
 
 
 def _export_file(ep_dir: Path, filename: Any) -> Path:

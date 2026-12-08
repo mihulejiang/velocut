@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import math
 import re
 import subprocess
@@ -27,7 +28,7 @@ from pipeline.config import (
 from pipeline.episode_store import get_episode_dir, get_episode_state
 
 
-def _decode_pcm_16k(video_path: Path) -> np.ndarray:
+def _decode_pcm_16k(video_path: Path, episode_name: str | None = None) -> np.ndarray:
     cmd = [
         FFMPEG_BIN,
         "-hide_banner",
@@ -44,7 +45,7 @@ def _decode_pcm_16k(video_path: Path) -> np.ndarray:
         "f32le",
         "pipe:1",
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    proc = _config.run_cancellable_subprocess(cmd, episode_name=episode_name, text=False)
     if proc.returncode != 0 or not proc.stdout:
         return np.array([], dtype=np.float32)
     return np.frombuffer(proc.stdout, dtype=np.float32)
@@ -55,10 +56,11 @@ def detect_speech_segments(
     frame_sec: float = 0.25,
     min_speech_sec: float = 1.2,
     merge_gap_sec: float = 0.65,
+    episode_name: str | None = None,
 ) -> dict[str, Any]:
     """零依赖语音活跃段检测（VAD）：利用 300–3400Hz 语音带通能量占比与过零率区分人声讲解 vs 低频风噪/静音。"""
     sr = 16000
-    samples = _decode_pcm_16k(video_path)
+    samples = _decode_pcm_16k(video_path, episode_name=episode_name)
     if len(samples) < sr:
         return {"has_speech": False, "speech_ratio": 0.0, "segments": [], "duration_sec": 0.0}
 
@@ -139,7 +141,11 @@ def detect_speech_segments(
     }
 
 
-def _try_transcribe_with_venv_whisper(video_path: Path, language: str = "zh") -> list[dict[str, Any]] | None:
+def _try_transcribe_with_venv_whisper(
+    video_path: Path,
+    language: str = "zh",
+    episode_name: str | None = None,
+) -> list[dict[str, Any]] | None:
     """若工作区 .venv 已安装 faster-whisper，则通过子进程调用输出带时间戳的字幕条；未安装时返回 None。"""
     venv_py = VENV_DIR / "bin" / "python"
     if not venv_py.is_file():
@@ -155,12 +161,10 @@ def _try_transcribe_with_venv_whisper(video_path: Path, language: str = "zh") ->
         "out = [{'start_sec': round(s.start, 2), 'end_sec': round(s.end, 2), 'text': s.text.strip()} for s in segs if s.text.strip()]\n"
         "print(json.dumps(out, ensure_ascii=False))\n"
     )
-    proc = subprocess.run(
+    proc = _config.run_cancellable_subprocess(
         [str(venv_py), "-c", script, str(video_path), language],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        episode_name=episode_name,
         text=True,
-        check=False,
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         return None
@@ -311,16 +315,18 @@ def analyze_episode_voiceover(
     all_cues: list[dict[str, Any]] = []
 
     for idx, c in enumerate(clips):
+        if _config.is_cancelled(episode_name):
+            raise RuntimeError("任务已被用户中止")
         cid = str(c.get("id") or idx)
         fname = str(c.get("filename", ""))
         src = Path(c.get("abs_path") or (raw_dir / fname))
         emit_progress(progress_cb, 10 + int(80 * idx / max(1, len(clips))), f"人声 VAD 分析 {idx + 1}/{len(clips)}: {fname}")
         if not src.is_file():
             continue
-        vad = detect_speech_segments(src)
+        vad = detect_speech_segments(src, episode_name=episode_name)
         cues = None
         if run_whisper and vad["has_speech"]:
-            cues = _try_transcribe_with_venv_whisper(src)
+            cues = _try_transcribe_with_venv_whisper(src, episode_name=episode_name)
             if cues is not None:
                 whisper_available = True
                 for item in cues:
@@ -474,6 +480,7 @@ def render_srt_overlay_video(
     is_cancel_fn = getattr(_config, "is_cancelled", None)
     reg_fn = getattr(_config, "register_subprocess", None)
     unreg_fn = getattr(_config, "unregister_subprocess", None)
+    drain_fn = getattr(_config, "start_pipe_drainer", None)
 
     sub_fps = 4
     n_steps = max(1, int(math.ceil(max(0.5, total_dur) * sub_fps)))
@@ -494,38 +501,59 @@ def render_srt_overlay_video(
             *codec_args,
             str(out_mov),
         ]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        drain_thread, stderr_chunks = drain_fn(proc.stderr) if callable(drain_fn) else (None, [])
         if episode_name and callable(reg_fn):
             reg_fn(episode_name, proc)
         assert proc.stdin is not None
         try:
-            for step in range(n_steps):
-                if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            try:
+                for step in range(n_steps):
+                    if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+                        try:
+                            proc.terminate()
+                        except OSError:
+                            pass
+                        raise RuntimeError("任务已被用户中止")
+                    t = step / float(sub_fps)
+                    hit_idx = -1
+                    for idx, c in enumerate(cues):
+                        if c["start_sec"] <= t < c["end_sec"]:
+                            hit_idx = idx
+                            break
                     try:
-                        proc.terminate()
+                        proc.stdin.write(cue_cache[hit_idx] if hit_idx >= 0 else blank)
+                    except OSError as exc:
+                        if isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL):
+                            break
+                        raise
+            finally:
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.close()
                     except OSError:
                         pass
-                    raise RuntimeError("任务已被用户中止")
-                t = step / float(sub_fps)
-                hit_idx = -1
-                for idx, c in enumerate(cues):
-                    if c["start_sec"] <= t < c["end_sec"]:
-                        hit_idx = idx
-                        break
-                proc.stdin.write(cue_cache[hit_idx] if hit_idx >= 0 else blank)
+                    proc.stdin = None
+            proc.wait()
+            if drain_thread is not None:
+                drain_thread.join(timeout=2.0)
         finally:
-            if proc.stdin is not None:
+            if proc.poll() is None:
                 try:
-                    proc.stdin.close()
-                except OSError:
-                    pass
-                proc.stdin = None
+                    proc.terminate()
+                    proc.wait(timeout=1.5)
+                except (OSError, subprocess.SubprocessError):
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
             if episode_name and callable(unreg_fn):
                 unreg_fn(episode_name, proc)
-        _, err_b = proc.communicate()
         if episode_name and callable(is_cancel_fn) and is_cancel_fn(episode_name):
+            out_mov.unlink(missing_ok=True)
             raise RuntimeError("任务已被用户中止")
-        return proc.returncode, err_b.decode("utf-8", errors="ignore")
+        return proc.returncode, b"".join(stderr_chunks).decode("utf-8", errors="ignore")
 
     rc, err = _pipe(["-c:v", "qtrle", "-pix_fmt", "argb"])
     if rc != 0 or not out_mov.is_file():

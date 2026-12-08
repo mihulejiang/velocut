@@ -52,6 +52,8 @@ export const DraftPlayer = forwardRef<
   const slotsRef = useRef<[SlotState | null, SlotState | null]>([null, null]);
   const srcCache = useRef<Record<string, string>>({});
   const proxyTried = useRef<Set<string>>(new Set());
+  const proxyInflightRef = useRef<Map<string, Promise<string>>>(new Map());
+  const genRef = useRef(0);
   const lastReport = useRef(0);
 
   const srcFor = useCallback(
@@ -172,6 +174,8 @@ export const DraftPlayer = forwardRef<
 
   // New draft (shotlist changed): start over at the same position.
   useEffect(() => {
+    genRef.current += 1;
+    proxyInflightRef.current.clear();
     setStatus('ok');
     proxyTried.current = new Set();
     srcCache.current = {};
@@ -237,27 +241,55 @@ export const DraftPlayer = forwardRef<
   }, [shots, total, bgmStartSec, status, loadInto, pause]);
 
   const onVideoError = async (slot: number) => {
+    const gen = genRef.current;
     const s = slotsRef.current[slot];
     const shot = s ? shots[s.shotIdx] : undefined;
     if (!shot) return;
     const file = shot.filename;
-    if (proxyTried.current.has(file)) {
-      setStatus('missing');
-      pause();
-      return;
+    const isActiveSlot = slot === activeRef.current;
+
+    let inflight = proxyInflightRef.current.get(file);
+    if (!inflight) {
+      if (proxyTried.current.has(file)) {
+        if (isActiveSlot) {
+          setStatus('missing');
+          pause();
+        }
+        return;
+      }
+      proxyTried.current.add(file);
+      inflight = api
+        .makeRawClipProxy(episodeName, file)
+        .then((r) => mediaUrl(r.rel_path))
+        .finally(() => {
+          if (genRef.current === gen) {
+            proxyInflightRef.current.delete(file);
+          }
+        });
+      proxyInflightRef.current.set(file, inflight);
     }
-    proxyTried.current.add(file);
+
     // The browser can't decode this clip (e.g. some HEVC): make an H.264 preview proxy once.
-    setStatus('proxy');
+    // Only show blocking status / pause if the currently visible active slot failed;
+    // hidden preload slots build proxies silently in the background, and if the active slot
+    // catches up to an inflight transcode it reuses the same Promise cleanly.
+    if (isActiveSlot) setStatus('proxy');
     try {
-      const r = await api.makeRawClipProxy(episodeName, file);
-      srcCache.current[file] = mediaUrl(r.rel_path);
-      setStatus('ok');
-      slotsRef.current[slot] = null;
-      loadInto(slot, shot, tRef.current - shot.tIn);
+      const proxyUrl = await inflight;
+      if (genRef.current !== gen) return;
+      srcCache.current[file] = proxyUrl;
+      const stillActive = slot === activeRef.current;
+      if (stillActive) setStatus('ok');
+      if (slotsRef.current[slot]?.shotIdx === shot.idx) {
+        slotsRef.current[slot] = null;
+        loadInto(slot, shot, stillActive ? tRef.current - shot.tIn : 0);
+      }
     } catch {
-      setStatus('missing');
-      pause();
+      if (genRef.current !== gen) return;
+      if (slot === activeRef.current) {
+        setStatus('missing');
+        pause();
+      }
     }
   };
 
@@ -285,7 +317,7 @@ export const DraftPlayer = forwardRef<
               delete v.dataset.seekTo;
             }
           }}
-          onError={() => slots[slot] && onVideoError(slot)}
+          onError={() => slotsRef.current[slot] && void onVideoError(slot)}
           style={{ transitionDuration: `${slot === active ? fadeSec : 0}s` }}
           className={`absolute inset-0 size-full object-contain transition-opacity ${slot === active ? 'opacity-100' : 'opacity-0'}`}
         />
