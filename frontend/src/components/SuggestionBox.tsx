@@ -24,6 +24,7 @@ export function SuggestionBox({
   onSeek,
   approveLabel = '批准此版',
   rejectLabel = '退回修改',
+  reviewDisabled = false,
   approveDisabled = false,
   approveDisabledTitle,
   defaultApproveComment,
@@ -39,6 +40,7 @@ export function SuggestionBox({
   onSeek?: (sec: number) => void;
   approveLabel?: string;
   rejectLabel?: string;
+  reviewDisabled?: boolean;
   approveDisabled?: boolean;
   approveDisabledTitle?: string;
   defaultApproveComment: string;
@@ -70,7 +72,7 @@ export function SuggestionBox({
   };
 
   const runGate = async (kind: 'approve' | 'reject', skipConfirm = false) => {
-    if (kind === 'approve' && approveDisabled) return;
+    if (reviewDisabled || (kind === 'approve' && approveDisabled)) return;
     if (kind === 'approve' && !skipConfirm && items.length > 0) {
       setConfirmApproveOpen(true);
       return;
@@ -250,8 +252,8 @@ export function SuggestionBox({
         <div className="grid grid-cols-[auto_1fr] gap-2">
           <button
             type="button"
-            disabled={busy || approveDisabled}
-            title={approveDisabled ? approveDisabledTitle : undefined}
+            disabled={busy || reviewDisabled || approveDisabled}
+            title={reviewDisabled || approveDisabled ? approveDisabledTitle : undefined}
             onClick={() => runGate('approve')}
             className="press inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] px-3 text-xs font-medium text-[var(--text-secondary)] enabled:hover:border-(--accent-emerald)/50 enabled:hover:text-(--accent-emerald-text) disabled:opacity-40 enabled:cursor-pointer"
           >
@@ -260,7 +262,8 @@ export function SuggestionBox({
           </button>
           <button
             type="button"
-            disabled={busy || items.length === 0}
+            disabled={busy || reviewDisabled || items.length === 0}
+            title={reviewDisabled ? approveDisabledTitle : undefined}
             onClick={() => runGate('reject')}
             className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-semibold text-slate-950 enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
           >

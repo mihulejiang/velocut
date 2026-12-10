@@ -15,7 +15,7 @@ if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
 from pipeline import config, episode_store, renderer
-from tests.test_p1_p2_features import _generate_synthetic_clip
+from tests.test_p1_p2_features import _generate_synthetic_clip, _video_stream_md5, _write_structured_wav
 
 HAS_FFMPEG = bool(shutil.which(config.FFMPEG_BIN) or Path(config.FFMPEG_BIN).is_file())
 
@@ -87,7 +87,13 @@ class RenderCacheTests(unittest.TestCase):
         first = self._render(hud_scale=1.0)["cache_stats"]
         self.assertEqual((first["timeline_hit"], first["audio_mix_hit"], first["hud_overlay_hit"]), (False, False, False))
 
+        episode_store.update_gate_status(self.ep, "gate_2_preview", "approved", version="preview-v1.mp4")
         same = self._render(hud_scale=1.0)
+        state = episode_store.get_episode_state(self.ep)
+        gate = state["gates"]["gate_2_preview"]
+        self.assertEqual((gate["version"], gate["status"]), (same["filename"], "pending_review"))
+        self.assertEqual(gate["approved_versions"], ["preview-v1.mp4"])
+        self.assertEqual(state["export_music"][same["filename"]], {})
         stats = same["cache_stats"]
         self.assertEqual((stats["timeline_hit"], stats["audio_mix_hit"], stats["hud_overlay_hit"]), (True, True, True))
         self.assertEqual(same["loudnorm_measured"], self._render(hud_scale=1.0)["loudnorm_measured"])
@@ -98,6 +104,34 @@ class RenderCacheTests(unittest.TestCase):
         )
         log = (self.episodes_dir / self.ep / "PRODUCTION_LOG.md").read_text(encoding="utf-8")
         self.assertIn("时间线复用 / 混音复用 / HUD重绘", log)
+
+    def test_shared_timeline_dry_stem_is_bound_to_its_export_for_remux(self) -> None:
+        ep_dir = self.episodes_dir / self.ep
+        bgm = ep_dir / "synthetic_music.wav"
+        _write_structured_wav(bgm, duration_sec=8)
+        shots, _ = episode_store.load_shotlist(self.ep)
+        shots["bgm"] = {"file": str(bgm), "track": "Synthetic"}
+        episode_store.save_shotlist(self.ep, shots)
+        self._render(disable_bgm=False, use_hud=False)
+        second = self._render(disable_bgm=False, use_hud=False)
+        self.assertTrue(second["cache_stats"]["timeline_hit"])
+        self.assertTrue(second["cache_stats"]["audio_mix_hit"])
+        name = second["filename"]
+        state = episode_store.get_episode_state(self.ep)
+        self.assertEqual(state["export_music"][name]["file"], bgm.name)
+        key = state["export_timeline_keys"][name]
+        work = ep_dir / "02_work"
+        self.assertFalse((work / "segments_preview_v2" / "ambient_mix.wav").is_file())
+        shared = work / "segment_cache" / f"timeline_{key}.wav"
+        self.assertTrue(shared.is_file())
+        result = renderer.remux_episode_audio(self.ep, name, disable_bgm=True)
+        self.assertEqual(result["ambient_source"], "cached_ambient_stem")
+        self.assertEqual(shared.read_bytes(), (work / "remux_preview_v3" / "ambient_mix.wav").read_bytes())
+        self.assertEqual(_video_stream_md5(ep_dir / "03_export" / name), _video_stream_md5(Path(result["abs_path"])))
+        self.assertEqual(episode_store.get_episode_state(self.ep)["export_music"][result["filename"]], {})
+        shared.unlink()
+        with self.assertRaisesRegex(ValueError, "干声"):
+            renderer.remux_episode_audio(self.ep, name, disable_bgm=True)
 
     def test_editing_a_cut_rebuilds_the_timeline_and_the_mix(self) -> None:
         self._render(hud_scale=1.0)

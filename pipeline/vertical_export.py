@@ -32,10 +32,18 @@ from pipeline.config import (
     load_color_presets,
     load_hud_config,
     load_json,
-    next_version_path,
     safe_rel_path,
 )
-from pipeline.episode_store import append_production_log, get_episode_dir, get_episode_state, load_shotlist
+from pipeline.episode_store import (
+    append_production_log,
+    get_episode_dir,
+    get_episode_state,
+    load_shotlist,
+    record_export_music,
+    record_preview_ready,
+    reserve_export_path,
+    update_episode_state,
+)
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.renderer import (
     _build_bgm_duck_volume_expr,
@@ -284,7 +292,7 @@ def render_vertical_highlight(
 
     export_dir = ep_dir / "03_export"
     export_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4 = next_version_path(export_dir, "vertical", ".mp4")
+    out_mp4 = reserve_export_path(ep_dir, "vertical", raw_dirs=raw_dirs)
     stem_tag = out_mp4.stem.replace("-", "_")
     work_dir = ep_dir / "02_work" / f"segments_{stem_tag}"
     assert_not_raw_write(work_dir, raw_dirs=raw_dirs)
@@ -697,6 +705,12 @@ def render_vertical_highlight(
         "hit_ratio_pct": round((cache_hits / max(1, len(selected_shots))) * 100.0, 1),
         "elapsed_sec": elapsed_sec,
     }
+    def record_export(latest: dict[str, Any]) -> None:
+        record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
+        if opts.get("render_mode") == "preview":
+            record_preview_ready(latest, out_mp4.name)
+
+    update_episode_state(episode_name, record_export)
     hud_log_desc = "关闭"
     if use_hud:
         if custom_hud_used and custom_hud_path is not None:

@@ -171,6 +171,7 @@ class ContractsAndSafetyTests(unittest.TestCase):
         )
         self.assertEqual(g1_res["gate_1_shotlist"]["comment"], "请把第二幕切得更紧凑")
 
+        (self.episodes_dir / ep_name / "03_export" / "preview-v1.mp4").touch()
         g2_res = episode_store.update_gate_status(
             ep_name,
             "gate_2_preview",

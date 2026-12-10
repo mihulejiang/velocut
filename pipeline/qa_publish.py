@@ -46,6 +46,8 @@ from pipeline.config import (
 from pipeline.episode_store import (
     append_production_log,
     get_episode_dir,
+    get_export_music,
+    remember_export_version,
     get_episode_state,
     load_shotlist,
     update_episode_state,
@@ -699,14 +701,16 @@ def generate_publish_kit(
 
     target_video: Path | None = None
     if export_filename:
-        cand = export_dir / export_filename
-        if cand.is_file():
-            target_video = cand
+        target_video = _export_file(ep_dir, export_filename)
     else:
-        for prefix in ("final-v", "preview-v"):
-            cands = sorted(export_dir.glob(f"{prefix}*.mp4"), key=lambda p: p.name, reverse=True)
-            if cands:
-                target_video = cands[0]
+        for kind in ("final", "preview", "vertical"):
+            versions = []
+            for candidate in export_dir.glob(f"{kind}-v*.mp4"):
+                match = re.fullmatch(rf"{kind}-v(\d+)\.mp4", candidate.name)
+                if match and candidate.is_file():
+                    versions.append((int(match.group(1)), candidate))
+            if versions:
+                target_video = max(versions)[1]
                 break
 
     shotlist, _ = load_shotlist(episode_name)
@@ -752,21 +756,35 @@ def generate_publish_kit(
         chapters.append({"time_sec": 0.0, "timestamp": "00:00", "title": "骑行正片"})
 
     # 2. 匹配 assets/bgm/catalog.json 生成强制 CC-BY 署名
-    bgm_meta = (shotlist or {}).get("bgm") or {}
-    bgm_file_name = Path(str(bgm_meta.get("file", ""))).name
-    bgm_title = str(bgm_meta.get("track") or "")
-    cat = list_bgm_catalog()
+    name = target_video.name if target_video else ""
+    bgm_meta = get_export_music(ep_dir, state, name)
+    legacy = bgm_meta is None
+    if legacy:
+        bgm_meta = (shotlist or {}).get("bgm") or {}
+    bgm_file_name = Path(str(bgm_meta.get("file") or "")).name
+    bgm_title = str(bgm_meta.get("track") or "").strip() or bgm_file_name
+    # A user file can share a basename with a completely different catalog recording.
+    declared = Path(str(bgm_meta.get("file") or ""))
+    use_catalog = bgm_meta.get("file_source") != "external" and (
+        not declared.is_absolute() or declared.resolve() == (_config.BGM_DIR / declared.name).resolve()
+    )
+    cat = list_bgm_catalog() if use_catalog else {}
     matched_track = None
     for t in cat.get("tracks", []):
         if (bgm_file_name and t.get("filename") == bgm_file_name) or (
-            bgm_title and str(t.get("title", "")).lower() == bgm_title.lower()
+            not bgm_file_name and bgm_title and str(t.get("title", "")).lower() == bgm_title.lower()
         ):
+            # A legacy basename alone cannot override conflicting credits recorded for this mix.
+            if not bgm_meta.get("file_source") and any(
+                bgm_meta.get(key) and t.get(key) and bgm_meta[key] != t[key] for key in ("artist", "license")
+            ):
+                continue
             matched_track = t
             break
 
     if matched_track:
         music_credit = {
-            "track": matched_track.get("title"),
+            "track": str(matched_track.get("title") or "").strip() or bgm_title,
             "artist": matched_track.get("artist"),
             "license": matched_track.get("license"),
             "attribution_required": "CC0" not in str(matched_track.get("license", "")),
@@ -779,8 +797,18 @@ def generate_publish_kit(
             "artist": bgm_meta.get("artist", "Unknown"),
             "license": bgm_meta.get("license", "请核实许可"),
             "attribution_required": "CC0" not in str(bgm_meta.get("license", "")),
-            "attribution_text": f"Music: '{bgm_title}' by {bgm_meta.get('artist', 'Unknown')} ({bgm_meta.get('license', '')})",
-            "source_page": "",
+            "attribution_text": bgm_meta.get("attribution") or f"Music: '{bgm_title}' by {bgm_meta.get('artist', 'Unknown')} ({bgm_meta.get('license', '')})",
+            "source_page": bgm_meta.get("source_page") or "",
+        }
+    elif bgm_meta.get("inherited_audio"):
+        music_credit = {
+            "track": "原混音配乐待核实", "artist": "", "license": "", "attribution_required": False,
+            "attribution_text": "请核对源版本中的配乐与署名。", "source_page": "",
+        }
+    elif not legacy:
+        music_credit = {
+            "track": "未添加 BGM", "artist": "", "license": "", "attribution_required": False,
+            "attribution_text": "本版未添加背景音乐。", "source_page": "",
         }
     else:
         music_credit = {
@@ -791,6 +819,11 @@ def generate_publish_kit(
             "attribution_text": "（本期未记录 BGM 曲目）",
             "source_page": "",
         }
+
+    if bgm_meta.get("inherited_audio"):
+        music_credit["note"] = "源版本的混合音轨已保留，该音轨中可能已有配乐，署名前请复核。"
+    elif legacy:
+        music_credit["note"] = "此版本没有独立配乐记录，以上信息来自当前分镜，请对照成片核实。"
 
     # 3. 抽取 3 张高光封面图至 03_export/covers/
     covers: list[dict[str, Any]] = []
@@ -884,8 +917,10 @@ def generate_publish_kit(
         [
             "",
             "## 四、BGM 版权与公开署名（CC-BY 合规必贴）",
+            *([music_credit["note"]] if "note" in music_credit else []),
             f"- **曲目**：{music_credit.get('track')} — {music_credit.get('artist')}",
-            f"- **许可协议**：`{music_credit.get('license')}`（{'必须公开署名' if music_credit.get('attribution_required') else '免署名'}）",
+            *([f"- **许可协议**：`{music_credit['license']}`（{'必须公开署名' if music_credit['attribution_required'] else '免署名'}）"]
+              if music_credit.get("license") else []),
             "",
             "```text",
             str(music_credit.get("attribution_text") or ""),
@@ -1371,7 +1406,11 @@ def plan_export_cleanup(episode_name: str) -> dict[str, Any]:
     ep_dir = get_episode_dir(episode_name)
     state = get_episode_state(episode_name)
     selected = (state.get("selected_final") or {}).get("filename")
-    gate2_version = ((state.get("gates") or {}).get("gate_2_preview") or {}).get("version")
+    gate = (state.get("gates") or {}).get("gate_2_preview") or {}
+    gate2_version = gate.get("version")
+    approved_versions = set(gate.get("approved_versions") or [])
+    if gate.get("status") == "approved" and gate2_version:
+        approved_versions.add(gate2_version)
     sel_match = _EXPORT_NAME_RE.match(selected or "")
     sel_kind, sel_ver = (sel_match.group(1), int(sel_match.group(2))) if sel_match else (None, None)
 
@@ -1388,8 +1427,10 @@ def plan_export_cleanup(episode_name: str) -> dict[str, Any]:
         removable = False
         if fp.name == selected:
             protected, reason = True, "已选定终版"
-        elif fp.name == gate2_version:
+        elif fp.name in approved_versions:
             protected, reason = True, "闸门 2 已审批的预览（终版依据）"
+        elif fp.name == gate2_version:
+            protected, reason = True, "当前待审预览"
         elif not selected:
             reason = "尚未选定终版，暂不建议清理"
         elif kind == sel_kind and ver < (sel_ver or 0):
@@ -1438,7 +1479,10 @@ def trash_exports(episode_name: str, filenames: list[Any]) -> dict[str, Any]:
         trash_dir.mkdir(parents=True, exist_ok=True)
     moved: list[dict[str, Any]] = []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
     for t in targets:
+        remember_export_version(ep_dir, t.name, raw_dirs=raw_dirs)
         size_mb = round(t.stat().st_size / (1024 * 1024), 2)
         if trash_dir is None:
             _send_to_system_trash(t)

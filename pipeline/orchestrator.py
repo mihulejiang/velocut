@@ -629,6 +629,7 @@ class MultiAgentOrchestrator:
                         "layout": mode_meta.get("vertical_layout", "cinema_blur"),
                         "target_duration_sec": mode_meta.get("default_duration_sec", 25.0),
                         **options,
+                        "render_mode": render_mode,
                     }
                     res = vertical_export.render_vertical_highlight(
                         episode_name,
@@ -670,6 +671,9 @@ class MultiAgentOrchestrator:
                     export_filename = exports[-1]["filename"]
                 qa_res = qa_publish.run_video_qa(episode_name, export_filename, progress_cb=cb)
                 artifacts.append(qa_res.get("qa_report_rel_path", ""))
+                if not qa_res["passed"]:
+                    warnings = "；".join(qa_res.get("warnings") or [])
+                    raise RuntimeError(f"{export_filename} 自动 QA 未通过：{warnings or '请查看质检报告'}")
                 pub_res = None
                 fcpxml_res = None
                 if options.get("generate_publish_kit", False) or export_filename.startswith("final-"):

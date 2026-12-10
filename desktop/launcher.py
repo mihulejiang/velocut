@@ -6,7 +6,7 @@
 服务线程意外退出时返回 1，以免外壳把崩溃当作交给已运行实例。
 
 源码运行：``python3 desktop/launcher.py [--shell]``（数据默认放到用户数据目录，见下）。
-安装包由自带的 Python 运行本文件（``python -I desktop/launcher.py --shell``）。
+安装包由自带的 Python 运行本文件（``python -I -B desktop/launcher.py --shell``）。
 
 数据目录优先级：环境变量 ``VELOCUT_DATA_DIR`` → ``<应用数据>/VeloCut/launcher.json`` 中的 ``data_dir``
 → ``<应用数据>/VeloCut``（macOS ``~/Library/Application Support``，Windows ``%LOCALAPPDATA%``）。

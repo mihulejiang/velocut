@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
 import { api } from '../../api';
+import { currentReviewPreview } from '../../review';
 import { cn, StatusPill, StudioDialog } from '../ui';
 import { SuggestionBox } from '../SuggestionBox';
 
@@ -56,12 +57,15 @@ export function QaPublishPanel({
 
   const exports = episode.exports || [];
   const latestExport = exports[exports.length - 1];
+  const preview = currentReviewPreview(episode);
+  const qaTarget = preview ?? latestExport;
+  const qa = qaTarget?.qa_report;
 
   return (
     <>
       <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3">
         <div>
-          <div className="text-xs font-medium">{latestExport?.filename || '暂无导出'}</div>
+          <div className="text-xs font-medium">{qaTarget?.filename || '暂无导出'}</div>
           <div className="text-xs text-[var(--text-secondary)]">
             共 {exports.length} 个历史版本（严格递增永不覆盖）
           </div>
@@ -75,37 +79,37 @@ export function QaPublishPanel({
         </button>
       </div>
 
-      {/* Latest QA & Visual Anomaly Summary */}
-      {latestExport?.qa_report && (
+      {/* Version-specific QA & Visual Anomaly Summary */}
+      {qa && (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-              {latestExport.qa_report.passed === false ? (
+              {qa.passed === false ? (
                 <AlertTriangle className="size-3.5 text-(--accent-rose-text)" />
               ) : (
                 <CheckCircle2 className="size-3.5 text-(--accent-emerald-text)" />
               )}
-              技术与视觉异常 QA 质检
+              QA 质检 · {qaTarget?.filename}
             </span>
             <StatusPill
-              status={latestExport.qa_report.passed === false ? 'failed' : 'completed'}
-              label={latestExport.qa_report.passed === false ? '未通过' : '全部达标'}
+              status={qa.passed === false ? 'failed' : 'completed'}
+              label={qa.passed === false ? '未通过' : '全部达标'}
             />
           </div>
           <div className="flex flex-wrap gap-2 tabular-nums text-micro text-[var(--text-secondary)]">
-            {latestExport.qa_report.loudness?.integrated_lufs != null && (
-              <span>响度 {latestExport.qa_report.loudness.integrated_lufs} LUFS</span>
+            {qa.loudness?.integrated_lufs != null && (
+              <span>响度 {qa.loudness.integrated_lufs} LUFS</span>
             )}
-            {latestExport.qa_report.loudness?.true_peak_dbfs != null && (
-              <span>· 峰值 {latestExport.qa_report.loudness.true_peak_dbfs} dBFS</span>
+            {qa.loudness?.true_peak_dbfs != null && (
+              <span>· 峰值 {qa.loudness.true_peak_dbfs} dBFS</span>
             )}
-            {latestExport.qa_report.av_diff_sec != null && (
-              <span>· 音画差 {latestExport.qa_report.av_diff_sec}s</span>
+            {qa.av_diff_sec != null && (
+              <span>· 音画差 {qa.av_diff_sec}s</span>
             )}
           </div>
-          {Array.isArray(latestExport.qa_report.visual_anomalies) && latestExport.qa_report.visual_anomalies.length > 0 ? (
+          {Array.isArray(qa.visual_anomalies) && qa.visual_anomalies.length > 0 ? (
             <div className="space-y-1 pt-1 border-t border-[var(--border-subtle)]">
-              {latestExport.qa_report.visual_anomalies.map((an, idx) => (
+              {qa.visual_anomalies.map((an, idx) => (
                 <div
                   key={`${an.frame}-${idx}`}
                   className={cn(
@@ -130,20 +134,24 @@ export function QaPublishPanel({
         </div>
       )}
 
+      {qaTarget && !qa && (
+        <div className="text-xs text-[var(--text-secondary)]">{qaTarget.filename} 尚无 QA 报告</div>
+      )}
+
       {/* Gate 2: same edit-suggestion list as the timeline page */}
       <SuggestionBox
         episodeName={episode.name}
         gateLabel="闸门 2"
         gate={episode.gates?.gate_2_preview}
-        approveLabel="批准预览"
-        approveDisabled={exports.length === 0}
+        approveLabel={preview ? `批准 ${preview.filename}` : '批准预览'}
+        reviewDisabled={!preview}
         approveDisabledTitle="需先渲染生成预览版，才能通过闸门 2"
         defaultApproveComment="预览验收通过"
         onApprove={async (comment) => {
           try {
             await api.updateGate(episode.name, 'gate_2_preview', {
               status: 'approved',
-              version: latestExport?.filename || '',
+              version: preview?.filename || '',
               comment,
             });
             onToast('闸门 2 已通过，已解锁 2K 终版渲染', 'ok');
@@ -157,7 +165,7 @@ export function QaPublishPanel({
           try {
             await api.updateGate(episode.name, 'gate_2_preview', {
               status: 'revision_requested',
-              version: latestExport?.filename || '',
+              version: preview?.filename || '',
               comment,
             });
             onToast('已提交剪辑建议并退回修改', 'info');
@@ -192,7 +200,7 @@ export function QaPublishPanel({
           className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs font-medium hover:border-[var(--accent-cyan)] cursor-pointer"
         >
           <Sparkles className="size-3.5 text-[var(--accent-cyan)]" />
-          生成 / 刷新发布包
+          {latestExport ? `生成 / 刷新 ${latestExport.filename} 发布包` : '生成 / 刷新发布包'}
         </button>
         {episode.publish_kit?.music_credit?.attribution_text && (
           <div className="rounded-lg bg-[var(--surface-0)] p-2.5 text-xs font-mono text-[var(--text-secondary)]">

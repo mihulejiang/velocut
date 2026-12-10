@@ -856,6 +856,16 @@ class P1P2FeaturesTests(unittest.TestCase):
         bgm_wav = self.bgm_dir / "remux_track.wav"
         _write_structured_wav(bgm_wav, duration_sec=10.0)
 
+        config.save_json(self.bgm_catalog_path, {"tracks": [{
+            "filename": bgm_wav.name, "title": "换曲目标", "artist": "作者 B", "license": "CC BY 4.0",
+            "attribution": "换曲目标 by 作者 B (CC BY 4.0)",
+        }]})
+        episode_store.update_gate_status(ep_name, "gate_2_preview", "approved", version=src_mp4.name)
+        episode_store.save_shotlist(ep_name, {"shots": [], "bgm": {"file": "old.wav", "track": "旧曲"}})
+        dry = self.episodes_dir / ep_name / "02_work" / "segments_preview_v1" / "ambient_mix.wav"
+        dry.parent.mkdir()
+        _write_structured_wav(dry, duration_sec=3.0)
+
         with _LocalTestServer() as srv:
             status, payload = srv.request(
                 "POST",
@@ -880,6 +890,174 @@ class P1P2FeaturesTests(unittest.TestCase):
             self.assertEqual(st2, 201, p2)
             self.assertEqual(p2["remux"]["filename"], "preview-v3.mp4")
             self.assertTrue(p2["remux"]["disable_bgm"])
+
+        gate = episode_store.get_episode_state(ep_name)["gates"]["gate_2_preview"]
+        self.assertEqual((gate["version"], gate["status"]), ("preview-v3.mp4", "pending_review"))
+        self.assertEqual(gate["approved_versions"], ["preview-v1.mp4"])
+        kit = qa_publish.generate_publish_kit(ep_name, "preview-v2.mp4")
+        self.assertEqual(kit["music_credit"]["track"], "换曲目标")
+        self.assertEqual(kit["music_credit"]["attribution_text"], "换曲目标 by 作者 B (CC BY 4.0)")
+        kit = qa_publish.generate_publish_kit(ep_name, "preview-v3.mp4")
+        self.assertEqual(kit["music_credit"]["track"], "未添加 BGM")
+
+        # Earlier installations only kept the last remux in state and every remux in the production log.
+        state = episode_store.get_episode_state(ep_name)
+        state.pop("export_music")
+        episode_store.save_episode_state(ep_name, state)
+        self.assertEqual(qa_publish.generate_publish_kit(ep_name, "preview-v2.mp4")["music_credit"]["track"], "换曲目标")
+        self.assertEqual(qa_publish.generate_publish_kit(ep_name, "preview-v3.mp4")["music_credit"]["track"], "未添加 BGM")
+
+    def test_vertical_preview_remux_returns_to_review(self) -> None:
+        ep = "vertical_review"
+        episode_store.create_episode(ep, str(self.raw_dir), video_mode="vertical_sprint")
+        ep_dir = self.episodes_dir / ep
+        original = ep_dir / "03_export" / "vertical-v1.mp4"
+        _generate_synthetic_clip(original, duration_sec=2, width=180, height=320)
+        dry = ep_dir / "02_work" / "segments_vertical_v1" / "ambient_v.wav"
+        dry.parent.mkdir()
+        _write_structured_wav(dry, duration_sec=2)
+        episode_store.update_episode_state(ep, lambda state: episode_store.record_preview_ready(state, original.name))
+        episode_store.update_gate_status(ep, "preview", "approved", version=original.name)
+        with _LocalTestServer() as srv:
+            status, data = srv.request("POST", f"/api/episodes/{ep}/audio/remux",
+                                       {"source_export": original.name, "disable_bgm": True})
+        self.assertEqual(status, 201, data)
+        new_name = data["remux"]["filename"]
+        self.assertEqual(new_name, "vertical-v2.mp4")
+        self.assertEqual(_video_stream_md5(original), _video_stream_md5(original.with_name(new_name)))
+        gate = episode_store.get_episode_state(ep)["gates"]["gate_2_preview"]
+        self.assertEqual((gate["version"], gate["status"]), (new_name, "pending_review"))
+        self.assertEqual(gate["approved_versions"], [original.name])
+        self.assertTrue(next(item for item in qa_publish.plan_export_cleanup(ep)["items"]
+                             if item["filename"] == original.name)["protected"])
+        with self.assertRaisesRegex(ValueError, "当前待审预览"):
+            episode_store.update_gate_status(ep, "preview", "approved", version=original.name)
+        episode_store.update_gate_status(ep, "preview", "approved", version=new_name)
+
+    def test_unknown_mixed_audio_cannot_be_reused_as_a_dry_stem(self) -> None:
+        ep = "unknown_mix"
+        episode_store.create_episode(ep, str(self.raw_dir))
+        ep_dir = self.episodes_dir / ep
+        src = ep_dir / "03_export" / "preview-v1.mp4"
+        _generate_synthetic_clip(src, duration_sec=2, freq_hz=1620)
+        prior_stem = ep_dir / "02_work" / "remux_preview_v1" / "source_audio.wav"
+        prior_stem.parent.mkdir()
+        _write_structured_wav(prior_stem, duration_sec=2)
+        track = self.bgm_dir / "replacement.wav"
+        _write_structured_wav(track, duration_sec=2)
+        with _LocalTestServer() as srv:
+            path = f"/api/episodes/{ep}/audio/remux"
+            for provenance in (None, "source_export_audio"):
+                if provenance:
+                    episode_store.update_episode_state(ep, lambda s: s.update(last_audio_remux={
+                        "export_filename": src.name, "bgm_filename": None, "ambient_source": provenance,
+                    }))
+                for options in ({"disable_bgm": True}, {"bgm_filename": track.name}):
+                    with self.subTest(provenance=provenance, options=options):
+                        status, data = srv.request("POST", path, {"source_export": src.name, **options})
+                        self.assertEqual(status, 400, data)
+                        self.assertIn("干声", data["error"])
+            self.assertEqual(list(src.parent.glob("*.mp4")), [src])
+            self.assertFalse((prior_stem.parent.parent / "remux_preview_v2").exists())
+            self.assertEqual(qa_publish.generate_publish_kit(ep, src.name)["music_credit"]["track"], "原混音配乐待核实")
+
+            # A native render whose record confirms no BGM can safely supply its encoded audio.
+            prior_stem.unlink()
+            episode_store.update_episode_state(ep, lambda state: episode_store.record_export_music(state, src.name, None, {}))
+            status, data = srv.request("POST", path, {"source_export": src.name, "bgm_filename": track.name})
+            self.assertEqual(status, 201, data)
+            self.assertEqual(data["remux"]["ambient_source"], "verified_source_export_audio")
+            # Old source_export_audio markers remain uncertain; new receipts attest the extracted audio.
+            episode_store.update_episode_state(ep, lambda state: state.pop("export_music"))
+            saved = episode_store.get_episode_state(ep)
+            self.assertNotIn("inherited_audio", episode_store.get_export_music(ep_dir, saved, data["remux"]["filename"]))
+            status, clean = srv.request("POST", path, {"source_export": data["remux"]["filename"], "disable_bgm": True})
+            self.assertEqual(status, 201, clean)
+            self.assertEqual(clean["remux"]["ambient_source"], "cached_ambient_stem")
+
+    def test_external_music_with_blank_title_credits_its_filename(self) -> None:
+        ep = "external_track"
+        episode_store.create_episode(ep, str(self.raw_dir))
+        ep_dir = self.episodes_dir / ep
+        src = ep_dir / "03_export" / "preview-v1.mp4"
+        _generate_synthetic_clip(src, duration_sec=2)
+        episode_store.update_episode_state(ep, lambda state: episode_store.record_export_music(state, src.name, None, {}))
+        track = self.sandbox / "outside-catalog.wav"
+        _write_structured_wav(track, duration_sec=2)
+        bgm = {"file": str(track), "track": "  ", "artist": "合成测试作者", "license": "CC BY 4.0"}
+        episode_store.save_shotlist(ep, {"shots": [], "bgm": bgm})
+        # The external recording shares a basename with a different catalog recording.
+        (self.bgm_dir / track.name).write_bytes(b"not a valid audio stream")
+        config.save_json(self.bgm_catalog_path, {"tracks": [{"filename": track.name, "title": "另一首歌", "artist": "另一作者", "license": "CC0"}]})
+        result = renderer.remux_episode_audio(ep, src.name, bgm_filename=str(track))
+        name = result["filename"]
+        music = episode_store.get_episode_state(ep)["export_music"][name]
+        self.assertEqual(music["track"], track.name)
+        for title in (track.name, "", None):
+            with self.subTest(title=title):
+                episode_store.update_episode_state(ep, lambda state: state["export_music"][name].update(track=title))
+                credit = qa_publish.generate_publish_kit(ep, name)["music_credit"]
+                self.assertEqual((credit["track"], credit["artist"], credit["license"]),
+                                 (track.name, bgm["artist"], bgm["license"]))
+                self.assertTrue(credit["attribution_required"])
+                self.assertIn(track.name, credit["attribution_text"])
+                self.assertIn(bgm["artist"], credit["attribution_text"])
+
+    def test_music_only_versions_can_change_music_again_via_api(self) -> None:
+        ep = "music_only"
+        episode_store.create_episode(ep, str(self.raw_dir))
+        ep_dir = self.episodes_dir / ep
+        export = ep_dir / "03_export"
+        raw = self.sandbox / "raw.mp4"
+        _generate_synthetic_clip(raw, duration_sec=2)
+        silent = export / "preview-v1.mp4"
+        subprocess.run([config.FFMPEG_BIN, "-loglevel", "error", "-i", str(raw), "-an", "-c:v", "copy", str(silent)], check=True)
+        for name, tone in (("first.wav", 330), ("second.wav", 980)):
+            subprocess.run([config.FFMPEG_BIN, "-loglevel", "error", "-f", "lavfi", "-i",
+                            f"sine=frequency={tone}:duration=2", str(self.bgm_dir / name)], check=True)
+        with _LocalTestServer() as srv:
+            endpoint = f"/api/episodes/{ep}/audio/remux"
+            first, second = "preview-v2.mp4", "preview-v3.mp4"
+            status, data = srv.request("POST", endpoint, {"source_export": silent.name, "bgm_filename": "first.wav"})
+            self.assertEqual(status, 201, data)
+            self.assertEqual(data["remux"]["ambient_source"], "none")
+            # Exercise the older on-disk log as the only provenance, as well as a new receipt.
+            def remove_receipts(state):
+                state.pop("export_ambient_sources")
+                state.pop("last_audio_remux")
+            episode_store.update_episode_state(ep, remove_receipts)
+            status, data = srv.request("POST", endpoint, {"source_export": first, "bgm_filename": "second.wav"})
+            self.assertEqual(status, 201, data)
+            self.assertEqual((data["remux"]["filename"], data["remux"]["ambient_source"]), (second, "none"))
+            pcm = subprocess.check_output([config.FFMPEG_BIN, "-loglevel", "error", "-i", str(export / second),
+                                          "-ss", "0.4", "-t", "0.5", "-ar", "8000", "-ac", "1", "-f", "f32le", "-"])
+            samples = np.frombuffer(pcm, dtype="<f4")
+            spectrum = np.abs(np.fft.rfft(samples))
+            frequencies = np.fft.rfftfreq(len(samples), d=1 / 8000)
+            self.assertAlmostEqual(float(frequencies[spectrum.argmax()]), 980, delta=3)
+            self.assertLess(float(spectrum[np.abs(frequencies - 330) <= 3].max()), float(spectrum.max()) / 100)
+            status, data = srv.request("POST", endpoint, {"source_export": second, "bgm_filename": "first.wav"})
+            self.assertEqual(status, 201, data)
+            self.assertEqual(_video_stream_md5(export / data["remux"]["filename"]), _video_stream_md5(silent))
+
+    def test_reused_legacy_filename_cannot_take_the_wrong_producers_dry_stem(self) -> None:
+        ep = "reused"
+        episode_store.create_episode(ep, str(self.raw_dir))
+        ep_dir = self.episodes_dir / ep
+        src = ep_dir / "03_export" / "final-v2.mp4"
+        _generate_synthetic_clip(src, duration_sec=2)
+        stem = ep_dir / "02_work" / "remux_final_v2" / "ambient_mix.wav"
+        stem.parent.mkdir()
+        _write_structured_wav(stem, duration_sec=2)
+        stale = ep_dir / "02_work" / "segments_final_v2" / "ambient_mix.wav"
+        stale.parent.mkdir()
+        _write_structured_wav(stale, duration_sec=4)
+        episode_store.append_production_log(ep, f"音频无损重封装 `{src.name}`",
+            "- **新音轨配置**：`music.wav`\n- **环境音来源**：`cached_ambient_stem`")
+        result = renderer.remux_episode_audio(ep, src.name, disable_bgm=True)
+        copied = ep_dir / "02_work" / "remux_final_v3" / "ambient_mix.wav"
+        self.assertEqual(result["filename"], "final-v3.mp4")
+        self.assertEqual(copied.read_bytes(), stem.read_bytes())
 
     def test_clip_curation_scores_and_http_endpoint(self) -> None:
         """P1-5：POST /media/curation-scores 综合遥测速度、风噪与接触表地平线/曝光给出高光与略过分级。"""
