@@ -32,7 +32,6 @@ from pipeline.config import (
     load_color_presets,
     load_hud_config,
     load_json,
-    next_version_path,
     now_iso,
     safe_rel_path,
     save_json,
@@ -41,7 +40,12 @@ from pipeline.episode_store import (
     append_production_log,
     get_episode_dir,
     get_episode_state,
+    get_export_music,
+    get_export_ambient_source,
     load_shotlist,
+    reserve_export_path,
+    record_export_music,
+    record_preview_ready,
     update_episode_state,
 )
 from pipeline.hud_renderer import _resolve_athlete_profile, render_hud_overlay_video
@@ -711,7 +715,7 @@ def render_episode(
     # 版本递增输出路径（严禁覆盖历史成片）
     export_dir = ep_dir / "03_export"
     export_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4 = next_version_path(export_dir, mode, ".mp4")
+    out_mp4 = reserve_export_path(ep_dir, mode, raw_dirs=raw_dirs)
     stem_tag = out_mp4.stem.replace("-", "_")
     seg_dir = ep_dir / "02_work" / f"segments_{stem_tag}"
     assert_not_raw_write(seg_dir, raw_dirs=raw_dirs)
@@ -1861,13 +1865,11 @@ def render_episode(
     # 渲染耗时较长，只把本次结果写进最新状态，不用开头的快照整体回写，以免冲掉期间的其它修改。
     def _record_render(latest: dict[str, Any]) -> None:
         latest["last_render_cache_stats"] = {**cache_stats, "export_filename": out_mp4.name, "mode": mode}
+        record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
+        if use_cache:
+            latest.setdefault("export_timeline_keys", {})[out_mp4.name] = timeline_key
         if mode == "preview":
-            gates = latest.setdefault("gates", {})
-            g2 = gates.setdefault("gate_2_preview", {"status": "not_started", "updated_at": None, "comment": "", "version": ""})
-            g2["version"] = out_mp4.name
-            if g2.get("status") != "approved":
-                g2["status"] = "pending_review"
-                g2["updated_at"] = now_iso()
+            record_preview_ready(latest, out_mp4.name)
         else:
             latest["final_status"] = "pending_user_acceptance"
             latest["latest_final"] = out_mp4.name
@@ -2049,35 +2051,48 @@ def remux_episode_audio(
     else:
         mode_prefix = "vertical"
 
-    export_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4 = next_version_path(export_dir, mode_prefix, ".mp4")
-    assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+    emit_progress(progress_cb, 25, "准备环境音轨与音频预设...")
+    work_root = ep_dir / "02_work"
+    src_stem_us = src_mp4.stem.replace("-", "_")
+    origin = get_export_ambient_source(ep_dir, state, src_name)
+    source_music = get_export_music(ep_dir, state, src_name)
+    candidates = []
+    prior_remux_dir = work_root / f"remux_{src_stem_us}"
+    # A legacy basename reused by two producers cannot establish which native stem
+    # matches the surviving MP4 when both its receipt and production log are gone.
+    if origin == "native" or (origin is None and not prior_remux_dir.is_dir()):
+        timeline_key = (state.get("export_timeline_keys") or {}).get(src_name)
+        if isinstance(timeline_key, str) and re.fullmatch(r"[0-9a-f]{16}", timeline_key):
+            candidates.append(work_root / "segment_cache" / f"timeline_{timeline_key}.wav")
+        candidates.extend([
+            work_root / f"segments_{src_stem_us}" / "ambient_mix.wav",
+            work_root / f"segments_{src_mp4.stem}" / "ambient_mix.wav",
+            work_root / f"segments_{src_stem_us}" / "ambient_v.wav",
+        ])
+    elif origin in ("cached_ambient_stem", "verified_source_export_audio"):
+        stem = "ambient_mix.wav" if origin == "cached_ambient_stem" else "source_audio.wav"
+        candidates.append(prior_remux_dir / stem)
+    cached_ambient = next((path for path in candidates if _cache_usable(path)), None)
+    # When the source was music-only there is nothing to extract from its encoded audio.
+    can_extract = has_src_audio and source_music == {} and origin != "none"
+    if cached_ambient is None and has_src_audio and not can_extract and origin != "none":
+        raise ValueError("缺少可确认的环境音干声。请从原始分镜重新渲染，再换曲或导出纯原声。")
+    if cached_ambient is None and not can_extract and disable_bgm:
+        raise ValueError("无法生成纯原声重封装：源版本没有可用的环境音干声")
 
-    out_stem_tag = out_mp4.stem.replace("-", "_")
-    work_dir = ep_dir / "02_work" / f"remux_{out_stem_tag}"
+    out_mp4 = reserve_export_path(ep_dir, mode_prefix, raw_dirs=raw_dirs)
+    assert_not_raw_write(out_mp4, raw_dirs=raw_dirs)
+    work_dir = work_root / f"remux_{out_mp4.stem.replace('-', '_')}"
     assert_not_raw_write(work_dir, raw_dirs=raw_dirs)
     work_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1. 查找或提取环境音干声（优先复用 02_work/segments_<stem>/ambient_mix.wav）
-    emit_progress(progress_cb, 25, "准备环境音轨与音频预设...")
-    src_stem_us = src_mp4.stem.replace("-", "_")
-    ambient_candidates = [
-        ep_dir / "02_work" / f"segments_{src_stem_us}" / "ambient_mix.wav",
-        ep_dir / "02_work" / f"segments_{src_mp4.stem}" / "ambient_mix.wav",
-        ep_dir / "02_work" / f"remux_{src_stem_us}" / "ambient_mix.wav",
-    ]
-    cached_ambient = next((p for p in ambient_candidates if p.is_file() and p.stat().st_size > 1024), None)
-
     ambient_wav: Path | None = None
-    ambient_source = "source_export_audio"
     if cached_ambient is not None:
         ambient_source = "cached_ambient_stem"
-        copied_amb = work_dir / "ambient_mix.wav"
-        assert_not_raw_write(copied_amb, raw_dirs=raw_dirs)
-        shutil.copy2(cached_ambient, copied_amb)
-        ambient_wav = copied_amb
-    elif has_src_audio:
-        ambient_source = "source_export_audio"
+        ambient_wav = work_dir / "ambient_mix.wav"
+        assert_not_raw_write(ambient_wav, raw_dirs=raw_dirs)
+        shutil.copy2(cached_ambient, ambient_wav)
+    elif can_extract:
+        ambient_source = "verified_source_export_audio"
         extracted_wav = work_dir / "source_audio.wav"
         assert_not_raw_write(extracted_wav, raw_dirs=raw_dirs)
         _run_ffmpeg(
@@ -2106,11 +2121,6 @@ def remux_episode_audio(
         ambient_source = "none"
         ambient_wav = None
 
-    if disable_bgm and ambient_wav is None:
-        raise ValueError(
-            "无法生成纯原声重封装：未找到缓存的环境音干声（ambient_mix.wav），且源导出文件不含可用音轨"
-        )
-
     # 2. 解析音频配置、分镜单 BGM 元数据与目标曲目
     shotlist, _ = load_shotlist(episode_name)
     shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
@@ -2131,7 +2141,12 @@ def remux_episode_audio(
         if bgm_filename is not None and str(bgm_filename).strip():
             req_bgm = str(bgm_filename).strip()
             cand_in_dir = BGM_DIR / Path(req_bgm).name
-            if cand_in_dir.is_file():
+            requested_path = Path(req_bgm)
+            if requested_path.is_absolute() or requested_path.parent != Path("."):
+                if not requested_path.is_file():
+                    raise FileNotFoundError(f"指定的 BGM 文件不存在：{req_bgm}")
+                bgm_file_path = requested_path
+            elif cand_in_dir.is_file():
                 bgm_file_path = cand_in_dir
             elif Path(req_bgm).is_file():
                 bgm_file_path = Path(req_bgm)
@@ -2174,7 +2189,7 @@ def remux_episode_audio(
         fade_out_s = min(float(audio_master.get("bgm_fade_out_sec", 3.5)), max(0.5, duration_sec * 0.25))
         vol_expr = (
             _build_bgm_duck_volume_expr(shots, audio_groups, effective_bgm_db)
-            if (ambient_source == "cached_ambient_stem" and shots)
+            if ambient_wav is not None and shots
             else f"{10.0 ** (effective_bgm_db / 20.0):.6f}"
         )
 
@@ -2189,15 +2204,9 @@ def remux_episode_audio(
         )
 
         if ambient_wav is not None:
-            # 无独立干声时，将源成片旧混音压低 -16dB 避免与新 BGM 冲突
-            amb_filter = (
-                "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
-                if ambient_source == "cached_ambient_stem"
-                else "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-16.0dB"
-            )
             fc = (
                 f"[1:a]{bgm_chain};"
-                f"[0:a]{amb_filter}[amb];"
+                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[amb];"
                 f"[amb][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
                 f"atrim=0:{duration_sec:.4f}[mix]"
             )
@@ -2318,16 +2327,15 @@ def remux_episode_audio(
             "elapsed_sec": elapsed_sec,
             "updated_at": now_iso(),
         }
-        if mode_prefix == "preview":
-            gates = latest.setdefault("gates", {})
-            g2 = gates.setdefault(
-                "gate_2_preview",
-                {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
-            )
-            g2["version"] = out_mp4.name
-            if g2.get("status") != "approved":
-                g2["status"] = "pending_review"
-                g2["updated_at"] = now_iso()
+        record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta, ambient_source=ambient_source)
+        gate = (latest.get("gates") or {}).get("gate_2_preview") or {}
+        is_vertical_preview = mode_prefix == "vertical" and (
+            src_name == gate.get("version")
+            or src_name in gate.get("vertical_preview_versions", [])
+            or src_name in gate.get("approved_versions", [])
+        )
+        if mode_prefix == "preview" or is_vertical_preview:
+            record_preview_ready(latest, out_mp4.name)
         elif mode_prefix == "final":
             latest["final_status"] = "pending_user_acceptance"
             latest["latest_final"] = out_mp4.name

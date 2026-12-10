@@ -1,3 +1,4 @@
+import { currentReviewPreview } from '../review';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Film, Maximize2, Minimize2, Music2, Pause, Play, SkipBack, SkipForward, Star, X } from 'lucide-react';
 import type { EpisodeDetail, ExportRecord } from '../types';
@@ -218,7 +219,8 @@ export function TimelineStudio({
   }, [total]);
 
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / (total || 1)) * 100))}%`;
-  const gateVersion = activeExport?.filename || exports[exports.length - 1]?.filename || '';
+  const gateVersion = activeExport?.filename || '';
+  const reviewVersion = currentReviewPreview(episode)?.filename;
   const isPortrait = useMemo(() => {
     if (!isDraft) {
       if (videoDims && videoDims.w > 0 && videoDims.h > 0) return videoDims.h > videoDims.w;
@@ -466,8 +468,8 @@ export function TimelineStudio({
               }}
               onSeek={seek}
               approveLabel="通过"
-              approveDisabled={exports.length === 0}
-              approveDisabledTitle="需先渲染生成预览版，才能通过闸门 2"
+              reviewDisabled={isDraft || !reviewVersion || gateVersion !== reviewVersion}
+              approveDisabledTitle="请切换到当前待审的预览成片"
               defaultApproveComment="预览验收通过"
               onApprove={(comment) => onApproveGate2(gateVersion, comment)}
               onReject={(comment) => onRejectGate2(gateVersion, comment)}

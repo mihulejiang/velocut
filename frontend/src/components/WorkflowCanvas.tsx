@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { AgentRecord, CanvasNodeKey, EpisodeDetail } from '../types';
 import { fmtTime, mediaUrl } from '../api';
+import { currentReviewPreview } from '../review';
 import { cn, StatusPill } from './ui';
 
 /* ==========================================================================
@@ -432,7 +433,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
   const ep = data.episode as EpisodeDetail | null;
   const onOpenTimeline = data.onOpenTimeline as () => void;
   const exports = ep?.exports || [];
-  const latest = exports[exports.length - 1];
+  const latest = currentReviewPreview(ep) ?? exports[exports.length - 1];
   const thumb = latest?.qa_frames?.[0]?.rel_path || latest?.qa_report?.qa_frames?.[0]?.rel_path || '';
   const lufs = latest?.qa_report?.loudness?.integrated_lufs;
   const vMeta = latest?.qa_report?.video;

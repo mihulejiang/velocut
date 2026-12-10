@@ -249,6 +249,7 @@ def package_mac(app_dir: Path, app_version: str) -> Path:
             stderr=subprocess.DEVNULL,
         )
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc 签名：arm64 可执行文件必须带签名
+    run("codesign", "--verify", "--deep", "--strict", bundle)
     dmg = OUT / f"VeloCut-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloCut", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)
     return dmg

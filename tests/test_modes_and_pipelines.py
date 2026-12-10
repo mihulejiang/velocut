@@ -556,6 +556,31 @@ class ModesAndPipelinesTests(unittest.TestCase):
         rep_ok = _run_case(-1.25)
         self.assertTrue(rep_ok["passed"])
 
+    def test_vertical_qa_failure_is_the_workflow_result(self) -> None:
+        name = "vertical_qa"
+        episode_store.create_episode(name, str(self.raw_dir))
+        orch = orchestrator.MultiAgentOrchestrator()
+        export = {"filename": "vertical-v1.mp4", "layout": "cinema_blur", "size_mb": 2, "elapsed_sec": 1}
+        for passed in (False, True):
+            report = {"passed": passed, "warnings": [] if passed else ["黑帧"]}
+            with mock.patch.object(vertical_export, "render_vertical_highlight", return_value=export), mock.patch.object(
+                qa_publish, "run_video_qa", return_value=report
+            ):
+                orch._run_worker(name, "run-qa", "vertical", None, {})
+            result = config.load_json(self.episodes_dir / name / "01_analysis" / "workflow_runs.json")[-1]
+            self.assertEqual(result["status"], "completed" if passed else "failed")
+            self.assertEqual("已通过自动 QA" in result["summary"], passed)
+            if not passed:
+                self.assertIn("黑帧", result["summary"])
+
+    def test_single_vertical_render_passes_the_effective_preview_mode(self) -> None:
+        ep = "single_vertical"
+        episode_store.create_episode(ep, str(self.raw_dir), video_mode="vertical_sprint")
+        episode_store.update_gate_status(ep, "shotlist", "approved")
+        with mock.patch.object(vertical_export, "render_vertical_highlight", return_value={}) as render:
+            orchestrator.MultiAgentOrchestrator()._execute_single_agent(ep, "single", "render_engineer", {})
+        self.assertEqual(render.call_args.kwargs["options"]["render_mode"], "preview")
+
     def test_orchestrator_blocks_vertical_final_without_gate2_and_supports_cancel(self) -> None:
         ep_name = "2026-11-26_orch_gate_cancel"
         episode_store.create_episode(ep_name, str(self.raw_dir), video_mode="vertical_sprint")

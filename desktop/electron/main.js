@@ -163,7 +163,7 @@ function startBackend() {
   const startFailed = `VeloCut could not start.\n\nSee velocut.log in the log folder (default: ${defaultLogs}).`
   let earlyStderr = ''
   return new Promise((resolve) => {
-    backend = spawn(python, ['-I', launcher, '--shell'], {
+    backend = spawn(python, ['-I', '-B', launcher, '--shell'], {
       cwd: path.dirname(launcher),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

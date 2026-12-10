@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from pipeline import config
 from pipeline.config import (
     EPISODES_DIR,
     assert_not_raw_write,
@@ -193,6 +194,25 @@ def _list_export_files(ep_dir: Path) -> list[dict[str, Any]]:
     return exports
 
 
+def _logged_preview_reviews(text: str) -> dict[str, str]:
+    """Read only decisions tied to a named preview, including original hand-written production notes."""
+    reviews = {}
+    for section in re.split(r"^## ", text, flags=re.M):
+        header, _, body = section.partition("\n")
+        decision = re.match(r"强制闸门 2（预览验收） — (approved|revision_requested|changes_requested|rejected)（", header)
+        if decision:
+            match = re.search(r"^- \*\*关联版本\*\*：`((?:preview|vertical)-v\d+\.mp4)`$", body, re.M)
+            if match:
+                reviews[match.group(1)] = decision.group(1)
+            continue
+        # In the original log each preview is a bullet, followed by its own indented review.
+        for bullet in re.split(r"^- ", body, flags=re.M):
+            version = re.match(r"\*\*预览版 v(\d+)\b", bullet)
+            if version and re.search(r"^\s+- \*\*用户验收结论\*\*：\*\*已通过\*\*", bullet, re.M):
+                reviews[f"preview-v{version.group(1)}.mp4"] = "approved"
+    return reviews
+
+
 def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
     """当 episode_state.json 不存在时（如首期 2026-11-21_骑行Vlog），纯只读在内存中推导完整状态。"""
     episode_name = ep_dir.name
@@ -240,14 +260,14 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
     elif shotlist is not None:
         gate1_status = "pending_review"
 
-    # 推导闸门 2（预览验收）状态
-    gate2_status = "not_started"
-    gate2_comment = ""
-    if re.search(r"闸门\s*2[^\n]*已通过", log_text) or bool(finals):
-        gate2_status = "approved"
-        gate2_comment = "从既有 PRODUCTION_LOG.md 推导：预览版已通过验收"
-    elif previews:
-        gate2_status = "pending_review"
+    reviews = _logged_preview_reviews(log_text)
+    if not latest_preview:
+        # A recorded vertical review establishes this workflow. Later versions need their own review.
+        verticals = [e["filename"] for e in exports if e["kind"] == "vertical"]
+        if any(name in reviews for name in verticals):
+            latest_preview = verticals[-1]
+    gate2_status = reviews.get(latest_preview, "pending_review" if latest_preview else "not_started")
+    gate2_comment = f"制作记录中的预览验收决定：{latest_preview}" if latest_preview in reviews else ""
 
     # 推导终版状态
     final_status = "not_started"
@@ -289,6 +309,8 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
             },
             "gate_2_preview": {
                 "status": gate2_status,
+                "approved_versions": [name for name, status in reviews.items() if status == "approved"],
+                "vertical_preview_versions": [name for name in reviews if name.startswith("vertical-")],
                 "updated_at": updated_at if gate2_status != "not_started" else None,
                 "comment": gate2_comment,
                 "version": latest_preview,
@@ -296,6 +318,51 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
         },
         "workflow_runs": [],
     }
+
+
+_RETURNED_REVIEW = {"changes_requested", "revision_requested", "rejected"}
+_PREVIEW_NAME = re.compile(r"(preview|vertical)-v(\d+)\.mp4")
+
+
+def _latest_review_file(ep_dir: Path, kind: str) -> str:
+    candidates = []
+    for path in (ep_dir / "03_export").glob(f"{kind}-v*.mp4"):
+        match = _PREVIEW_NAME.fullmatch(path.name)
+        if match and path.is_file():
+            candidates.append((int(match.group(2)), path.name))
+    return max(candidates)[1] if candidates else ""
+
+
+def _restore_preview_approvals(ep_dir: Path, gate: dict[str, Any], video_mode: str) -> None:
+    """Recover the reviewed file, never a final or a missing export carried by an old UI."""
+    version = gate.get("version") or ""
+    usable = bool(_PREVIEW_NAME.fullmatch(version) and (ep_dir / "03_export" / version).is_file())
+    history = gate.get("approved_versions")
+    if gate.get("review_history_version") == 2 and isinstance(history, list) and (
+        usable or (not version and gate.get("status") == "not_started")
+    ):
+        return
+    log_path = ep_dir / "PRODUCTION_LOG.md"
+    reviews = _logged_preview_reviews(log_path.read_text(encoding="utf-8", errors="replace")) if log_path.is_file() else {}
+    approved = [name for name in history or [] if _PREVIEW_NAME.fullmatch(name) and reviews.get(name) not in _RETURNED_REVIEW]
+    approved.extend(name for name, status in reviews.items() if status == "approved")
+    verticals = [name for name in reviews if name.startswith("vertical-")]
+    if verticals:
+        gate["vertical_preview_versions"] = list(dict.fromkeys([*gate.get("vertical_preview_versions", []), *verticals]))
+    if not usable:
+        kind = "vertical" if video_mode == "vertical_sprint" else "preview"
+        version = _latest_review_file(ep_dir, kind)
+        status = reviews.get(version, "pending_review" if version else "not_started")
+        gate.update(version=version, status=status, comment="", updated_at=None)
+    elif gate.get("status") == "approved":
+        if reviews and reviews.get(version) != "approved":
+            gate.update(status=reviews.get(version, "pending_review"), comment="", updated_at=None)
+        else:
+            approved.append(version)
+    if gate.get("status") in _RETURNED_REVIEW:
+        approved = [name for name in approved if name != version]
+    gate["approved_versions"] = list(dict.fromkeys(approved))
+    gate["review_history_version"] = 2
 
 
 def get_episode_state(episode_name: str) -> dict[str, Any]:
@@ -335,6 +402,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
                 "gate_2_preview",
                 {"status": "not_started", "updated_at": None, "comment": "", "version": ""},
             )
+            _restore_preview_approvals(ep_dir, gates["gate_2_preview"], data["video_mode"])
             data.setdefault("workflow_runs", [])
             return data
 
@@ -412,6 +480,8 @@ def create_episode(
         "gates": {
             "gate_1_shotlist": {"status": "not_started", "updated_at": None, "comment": ""},
             "gate_2_preview": {
+                "approved_versions": [],
+                "review_history_version": 2,
                 "status": "not_started",
                 "updated_at": None,
                 "comment": "",
@@ -867,6 +937,136 @@ def append_production_log(episode_name: str, heading: str, body_md: str) -> Path
     return log_path
 
 
+def remember_export_version(
+    ep_dir: Path, filename: str, *, raw_dirs: list[Path] | None = None, exclusive: bool = False,
+) -> None:
+    """Keep the allocated number after the MP4 and its disposable stems are cleaned up."""
+    if not re.fullmatch(r"(?:preview|final|vertical)-v\d+\.mp4", filename):
+        return
+    receipt = ep_dir / "01_analysis" / "export_versions" / filename
+    assert_not_raw_write(receipt, raw_dirs=raw_dirs)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.touch(exist_ok=not exclusive)
+
+
+def reserve_export_path(ep_dir: Path, kind: str, *, raw_dirs: list[Path] | None = None) -> Path:
+    """Allocate one immutable export identity across native renders, remuxes and concurrent jobs."""
+    if kind not in {"preview", "final", "vertical"}:
+        raise ValueError(f"未知导出类型：{kind}")
+    exports = ep_dir / "03_export"
+    receipts = ep_dir / "01_analysis" / "export_versions"
+    work = ep_dir / "02_work"
+    names = [p.name for folder in (exports, receipts) for p in folder.glob(f"{kind}-v*.mp4")]
+    state = load_json(ep_dir / "episode_state.json", default={}) or {}
+    for key in ("export_music", "export_timeline_keys", "export_ambient_sources"):
+        names.extend(state.get(key) or {})
+    gate = (state.get("gates") or {}).get("gate_2_preview") or {}
+    names.extend(gate.get("approved_versions") or [])
+    names.extend(gate.get("vertical_preview_versions") or [])
+    names.extend([gate.get("version"), state.get("latest_final"), (state.get("selected_final") or {}).get("filename")])
+    versions = [int(m[1]) for name in names if name and (m := re.fullmatch(rf"{kind}-v(\d+)\.mp4", name))]
+    # Before receipts existed these directories and cleanup logs were the durable version evidence.
+    for directory in work.glob(f"*{kind}*"):
+        m = re.fullmatch(rf"(?:segments|remux|qa)_{kind}[-_]v(\d+)", directory.name)
+        if m:
+            versions.append(int(m[1]))
+    log = ep_dir / "PRODUCTION_LOG.md"
+    if log.is_file():
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("- **已移到废纸篓**："):
+                versions.extend(int(v) for v in re.findall(rf"`{kind}-v(\d+)\.mp4`", line))
+    version = max(versions, default=0) + 1
+    while True:
+        filename = f"{kind}-v{version}.mp4"
+        try:
+            remember_export_version(ep_dir, filename, raw_dirs=raw_dirs, exclusive=True)
+        except FileExistsError:
+            version += 1
+        else:
+            return exports / filename
+
+
+def record_preview_ready(state: dict[str, Any], filename: str) -> None:
+    """Keep past approvals attached to their files and submit the new preview for review."""
+    gate = state.setdefault("gates", {}).setdefault("gate_2_preview", {})
+    approved = gate.setdefault("approved_versions", [])
+    previous = gate.get("version")
+    if gate.get("status") == "approved" and previous and previous not in approved:
+        approved.append(previous)
+    if filename.startswith("vertical-"):
+        verticals = gate.setdefault("vertical_preview_versions", [])
+        for name in (previous, filename):
+            if name and name.startswith("vertical-") and name not in verticals:
+                verticals.append(name)
+    gate.update(version=filename, status="pending_review", updated_at=now_iso(), comment="")
+
+
+def _legacy_remux_receipt(ep_dir: Path, state: dict[str, Any], filename: str) -> dict[str, Any] | None:
+    """Find the most recent producer of this filename in installations without per-export receipts."""
+    if not filename:
+        return None
+    log = ep_dir / "PRODUCTION_LOG.md"
+    if log.is_file():
+        for section in reversed(re.split(r"^## ", log.read_text(encoding="utf-8", errors="replace"), flags=re.M)):
+            header, _, body = section.partition("\n")
+            if f"`{filename}`" not in header:
+                continue
+            if header.startswith(("Phase 4：渲染输出 ", "Phase 5：渲染输出 ", "竖屏 9:16 高光派生 ")):
+                return None
+            if header.startswith(f"音频无损重封装 `{filename}`（"):
+                mix = re.search(r"^- \*\*新音轨配置\*\*：`([^`\n]+)`", body, re.M)
+                origin = re.search(r"\*\*环境音来源\*\*：`([^`]+)`", body)
+                track = mix[1] if mix else None
+                if track in ("纯原声（关闭 BGM）", "未配置 BGM（沿用环境音）"):
+                    track = None
+                return {"ambient_source": origin[1] if origin else "unknown", "bgm_filename": track}
+    last = state.get("last_audio_remux") or {}
+    return last if last.get("export_filename") == filename else None
+
+
+def get_export_ambient_source(ep_dir: Path, state: dict[str, Any], filename: str) -> str | None:
+    """Return the producer's dry-audio decision, including an explicitly music-only mix."""
+    origin = (state.get("export_ambient_sources") or {}).get(filename)
+    if origin is not None:
+        return origin
+    remux = _legacy_remux_receipt(ep_dir, state, filename)
+    return (remux.get("ambient_source") or "unknown") if remux else None
+
+
+def get_export_music(ep_dir: Path, state: dict[str, Any], filename: str) -> dict[str, Any] | None:
+    """An empty record means no added track; None means the export has no known mix record."""
+    music = state.get("export_music") or {}
+    if filename in music:
+        return music[filename]
+    last = _legacy_remux_receipt(ep_dir, state, filename)
+    if last is None:
+        return None
+    track = last.get("bgm_filename")
+    result = {"file": track, "track": track} if track else {}
+    if last.get("ambient_source") not in ("cached_ambient_stem", "verified_source_export_audio", "none"):
+        result["inherited_audio"] = True
+    return result
+
+
+def record_export_music(
+    state: dict[str, Any], filename: str, track_path: Path | None, shotlist_bgm: dict[str, Any],
+    *, ambient_source: str = "native",
+) -> None:
+    """Record music identity and dry audio independently of later edits and deleted stems."""
+    music: dict[str, Any] = {}
+    if track_path is not None:
+        actual = track_path.resolve()
+        catalog_path = (config.BGM_DIR / track_path.name).resolve()
+        declared = Path(str(shotlist_bgm.get("file") or ""))
+        if declared.resolve() == actual or (declared == Path(track_path.name) and actual == catalog_path):
+            music.update(shotlist_bgm)
+        music["file_source"] = "catalog" if actual == catalog_path else "external"
+        music["file"] = track_path.name
+        music["track"] = str(music.get("track") or "").strip() or track_path.name
+    state.setdefault("export_music", {})[filename] = music
+    state.setdefault("export_ambient_sources", {})[filename] = ambient_source
+
+
 def update_gate_status(
     episode_name: str,
     gate_name: str,
@@ -909,11 +1109,34 @@ def update_gate_status(
             )
         else:
             entry = gates.setdefault(norm_gate, {})
+            if norm_gate == "gate_2_preview" and (status == "approved" or status in _RETURNED_REVIEW):
+                ep_dir = get_episode_dir(episode_name)
+                if not _PREVIEW_NAME.fullmatch(version) or not (ep_dir / "03_export" / version).is_file():
+                    raise ValueError("请选取已渲染的预览文件进行审批或退回")
+                current = entry.get("version") or _latest_review_file(ep_dir, "preview")
+                if not current or current != version:
+                    raise ValueError(f"当前待审预览为 {current or '无'}，请刷新并审看对应版本")
+            if norm_gate == "gate_2_preview" and version and re.fullmatch(
+                r"(preview|vertical)-v[0-9]+\.mp4", entry.get("version") or ""
+            ) and version != entry["version"]:
+                raise ValueError(f"当前待审预览为 {entry['version']}，请刷新并审看对应版本")
             entry["status"] = status
             entry["updated_at"] = ts
             entry["comment"] = comment
-            if norm_gate == "gate_2_preview" and version:
-                entry["version"] = version
+            if norm_gate == "gate_2_preview":
+                if version:
+                    entry["version"] = version
+                reviewed = entry.get("version")
+                if reviewed and (status == "approved" or status in _RETURNED_REVIEW):
+                    approved = entry.setdefault("approved_versions", [])
+                    if status == "approved" and reviewed not in approved:
+                        approved.append(reviewed)
+                    elif status in _RETURNED_REVIEW and reviewed in approved:
+                        approved.remove(reviewed)
+                    if reviewed.startswith("vertical-"):
+                        verticals = entry.setdefault("vertical_preview_versions", [])
+                        if reviewed not in verticals:
+                            verticals.append(reviewed)
             label = "强制闸门 1（分镜单审批）" if norm_gate == "gate_1_shotlist" else "强制闸门 2（预览验收）"
             heading = f"{label} — {status}"
             body_lines = [
@@ -926,7 +1149,8 @@ def update_gate_status(
             body = "\n".join(body_lines)
 
         saved = save_episode_state(episode_name, state)
-    append_production_log(episode_name, heading, body)
+        # Keep the decision log in the same order as state writes, including concurrent reviews.
+        append_production_log(episode_name, heading, body)
     res_gates = copy.deepcopy(saved.get("gates", {}))
     res_gates["final_status"] = saved.get("final_status", "not_started")
     return res_gates
