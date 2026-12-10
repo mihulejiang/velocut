@@ -1595,13 +1595,23 @@ def render_episode(
         elif (BGM_DIR / cand.name).is_file():
             bgm_file_path = BGM_DIR / cand.name
 
+    eff_bgm_start_sec = (
+        max(0.0, float(opts["bgm_start_sec"]))
+        if opts.get("bgm_start_sec") not in (None, "")
+        else (
+            max(0.0, float(state["bgm_start_sec"]))
+            if state.get("bgm_start_sec") is not None
+            else max(0.0, float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0))
+        )
+    )
+
     audio_key = _cache_key(
         "audio_mix_v1",
         {
             # 环境音完全由时间线输入决定，用时间线指纹标识（避免临时文件与缓存文件路径不同导致失配）
             "ambient": timeline_key,
             "bgm": _path_sig(bgm_file_path),
-            "bgm_meta": {k: bgm_meta.get(k) for k in ("bgm_start_sec",)},
+            "bgm_meta": {"bgm_start_sec": round(eff_bgm_start_sec, 3)},
             "total_dur": round(float(total_dur), 4),
             "bgm_auto_level": bool(opts.get("bgm_auto_level", True)),
             "bgm_base_db": opts.get("bgm_base_db"),
@@ -1632,7 +1642,7 @@ def render_episode(
         bgm_pre_gain_db = 0.0
         bgm_auto_level = bool(opts.get("bgm_auto_level", True))
         if bgm_file_path and bgm_file_path.is_file():
-            bgm_start = float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
+            bgm_start = eff_bgm_start_sec
             bgm_base_db = float(
                 opts["bgm_base_db"]
                 if opts.get("bgm_base_db") is not None
@@ -2166,13 +2176,21 @@ def remux_episode_audio(
     resolved_bgm_filename: str | None = None
     bgm_measured_lufs: float | None = None
     bgm_pre_gain_db = 0.0
+    eff_bgm_start_used = 0.0
 
     if not disable_bgm and bgm_file_path is not None and bgm_file_path.is_file():
         resolved_bgm_filename = bgm_file_path.name
         eff_bgm_start = max(
             0.0,
-            float(bgm_start_sec) if bgm_start_sec is not None else float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0),
+            float(bgm_start_sec)
+            if bgm_start_sec is not None
+            else (
+                float(state["bgm_start_sec"])
+                if state.get("bgm_start_sec") is not None
+                else float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
+            ),
         )
+        eff_bgm_start_used = round(eff_bgm_start, 3)
         eff_bgm_base_db = float(
             bgm_base_db
             if bgm_base_db is not None
@@ -2322,6 +2340,7 @@ def remux_episode_audio(
             "export_filename": out_mp4.name,
             "source_export": src_name,
             "bgm_filename": resolved_bgm_filename,
+            "bgm_start_sec": eff_bgm_start_used,
             "disable_bgm": bool(disable_bgm),
             "ambient_source": ambient_source,
             "elapsed_sec": elapsed_sec,
@@ -2369,6 +2388,7 @@ def remux_episode_audio(
         "source_export": src_name,
         "video_stream_copied": True,
         "bgm_filename": resolved_bgm_filename,
+        "bgm_start_sec": eff_bgm_start_used,
         "disable_bgm": bool(disable_bgm),
         "bgm_measured_lufs": bgm_measured_lufs,
         "bgm_pre_gain_db": bgm_pre_gain_db,

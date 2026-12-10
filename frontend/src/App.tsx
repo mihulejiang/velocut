@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Layers,
   Loader2,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -98,6 +99,10 @@ export default function App() {
   const [newEpOpen, setNewEpOpen] = useState(false);
   const [creatingEp, setCreatingEp] = useState(false);
   const [newEpForm, setNewEpForm] = useState(DEFAULT_NEW_EP_FORM);
+  const [renameEpOpen, setRenameEpOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleteEpOpen, setDeleteEpOpen] = useState(false);
+  const [epActionBusy, setEpActionBusy] = useState(false);
   const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
   const [lightbox, setLightbox] = useState<{
     items: Array<{ url: string; title: string; caption?: string }>;
@@ -238,6 +243,7 @@ export default function App() {
     es.addEventListener('episode_updated', (ev) => {
       try {
         const data = JSON.parse(ev.data);
+        if (data.action === 'episode_deleted' || data.action === 'episode_renamed') return;
         const cur = currentNameRef.current;
         if (data.episode && data.episode === cur) {
           if (data.status && data.status !== 'running') setActiveProgress(null);
@@ -334,6 +340,34 @@ export default function App() {
             <Plus className="size-3.5 text-[var(--accent-orange)]" />
             新建
           </button>
+
+          {currentName && (
+            <>
+              <button
+                type="button"
+                disabled={isRunning}
+                aria-label="重命名当前期次"
+                title={isRunning ? '任务运行中，暂不可重命名' : '重命名当前期次'}
+                onClick={() => {
+                  setRenameValue(currentName);
+                  setRenameEpOpen(true);
+                }}
+                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-[var(--accent-cyan)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
+              >
+                <Pencil className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                aria-label="删除当前期次"
+                title={isRunning ? '任务运行中，暂不可删除' : '删除期次（移至系统废纸篓，绝不删除原始素材）'}
+                onClick={() => setDeleteEpOpen(true)}
+                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-(--accent-rose)/60 enabled:hover:text-(--accent-rose-text) disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </>
+          )}
 
           {episode && (
             <button
@@ -586,6 +620,7 @@ export default function App() {
                 setPresets(pre);
               }}
               onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
+              onRunStage={(stage, opts) => triggerRun(stage, undefined, opts)}
               onOpenLightbox={(items, index) => setLightbox({ items, index })}
               onOpenTimeline={() => setViewMode('timeline')}
               onToast={toast}
@@ -972,6 +1007,128 @@ export default function App() {
             </button>
           </div>
         </form>
+      </StudioDialog>
+
+      {/* Rename Episode Dialog */}
+      <StudioDialog
+        open={renameEpOpen}
+        preventClose={epActionBusy}
+        onClose={() => setRenameEpOpen(false)}
+        title="重命名期次"
+        subtitle="仅重命名 episodes/ 下的期次目录并同步内部元数据，绝不触碰外部原片目录"
+      >
+        <form
+          className="space-y-4 w-[min(420px,82vw)]"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!currentName || epActionBusy) return;
+            const nextName = renameValue.trim();
+            if (!nextName || nextName === currentName) {
+              setRenameEpOpen(false);
+              return;
+            }
+            setEpActionBusy(true);
+            try {
+              const res = await api.renameEpisode(currentName, nextName);
+              setRenameEpOpen(false);
+              toast(`已重命名期次：${res.new_name}`, 'ok');
+              const eps = await api.listEpisodes();
+              setEpisodes(eps.episodes || []);
+              setCurrentName(res.new_name);
+            } catch (err: any) {
+              toast(`重命名失败：${err.message}`, 'err');
+            } finally {
+              setEpActionBusy(false);
+            }
+          }}
+        >
+          <label className="block space-y-1 text-xs">
+            <span className="text-[var(--text-secondary)]">新期次名称 *</span>
+            <input
+              required
+              type="text"
+              data-dialog-autofocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder="2026-12-10_新期次名"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={epActionBusy}
+              onClick={() => setRenameEpOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={epActionBusy || !renameValue.trim() || renameValue.trim() === currentName}
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer disabled:opacity-50"
+            >
+              {epActionBusy ? '重命名中…' : '确认重命名'}
+            </button>
+          </div>
+        </form>
+      </StudioDialog>
+
+      {/* Delete Episode Confirm Dialog */}
+      <StudioDialog
+        open={deleteEpOpen}
+        preventClose={epActionBusy}
+        onClose={() => setDeleteEpOpen(false)}
+        title="确认删除期次（移至系统废纸篓）"
+        subtitle="仅将本期目录移入系统废纸篓/回收站（清空前可恢复），绝不删除外部原片目录中的用户原片"
+      >
+        <div className="space-y-4 w-[min(440px,82vw)]">
+          <div className="rounded-xl border border-(--accent-rose)/35 bg-(--accent-rose)/[0.08] p-3 text-xs space-y-1.5">
+            <div className="font-medium text-(--accent-rose-text)">将移至系统废纸篓的目录：</div>
+            <div className="font-mono text-[var(--text-primary)] break-all">episodes/{currentName}</div>
+            {episode?.raw_dir && (
+              <div className="pt-1 text-micro text-[var(--text-secondary)]">
+                受保护外部原片目录（绝不触碰）：<span className="font-mono">{episode.raw_dir}</span>
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              data-dialog-autofocus
+              disabled={epActionBusy}
+              onClick={() => setDeleteEpOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={epActionBusy}
+              onClick={async () => {
+                if (!currentName) return;
+                setEpActionBusy(true);
+                try {
+                  await api.deleteEpisode(currentName);
+                  setDeleteEpOpen(false);
+                  setSelectedNode(null);
+                  toast(`已将期次 ${currentName} 移至系统废纸篓`, 'ok');
+                  const eps = await api.listEpisodes();
+                  const nextList = eps.episodes || [];
+                  setEpisodes(nextList);
+                  setCurrentName(nextList[0]?.name || '');
+                } catch (err: any) {
+                  toast(`删除失败：${err.message}`, 'err');
+                } finally {
+                  setEpActionBusy(false);
+                }
+              }}
+              className="rounded-lg bg-(--accent-rose) px-4 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
+            >
+              {epActionBusy ? '移入废纸篓中…' : '确认移至废纸篓'}
+            </button>
+          </div>
+        </div>
       </StudioDialog>
 
       {/* 6-Mode Switcher Dialog */}

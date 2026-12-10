@@ -108,6 +108,7 @@ export function InspectorDrawer({
   onRefreshBgm,
   onRefreshPresets,
   onRunAgent,
+  onRunStage,
   onOpenLightbox,
   onOpenTimeline,
   onToast,
@@ -121,6 +122,7 @@ export function InspectorDrawer({
   onRefreshBgm: () => Promise<void>;
   onRefreshPresets: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
+  onRunStage?: (mode: 'stage1' | 'stage2' | 'stage3', options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onOpenTimeline: () => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
@@ -201,6 +203,7 @@ export function InspectorDrawer({
             onHudOpacityChange={setHudOpacity}
             onRefresh={onRefresh}
             onRunAgent={onRunAgent}
+            onRunStage={onRunStage}
             onOpenLightbox={onOpenLightbox}
             onToast={onToast}
           />
@@ -212,6 +215,7 @@ export function InspectorDrawer({
             bgmTracks={bgmTracks}
             colorPresets={presets?.color?.presets || {}}
             onRefresh={onRefresh}
+            onRunStage={onRunStage}
             onToast={onToast}
           />
         )}
@@ -251,6 +255,7 @@ export function InspectorDrawer({
             episode={episode}
             onRefresh={onRefresh}
             onOpenTimeline={onOpenTimeline}
+            onOpenLightbox={onOpenLightbox}
             onToast={onToast}
           />
         )}

@@ -24,6 +24,7 @@ from pipeline.config import (
     BGM_DIR,
     FFMPEG_BIN,
     assert_not_raw_write,
+    detect_camera_label,
     detect_environment,
     h264_hw_args,
     preferred_h264_hw_encoder,
@@ -258,7 +259,22 @@ def render_vertical_highlight(
 
     # 确定 9:16 HUD 开关与硬红线同步核验（调色后叠加）
     use_hud = bool(opts.get("use_hud") if opts.get("use_hud") is not None else state.get("use_hud", False))
-    hud_style = str(opts.get("hud_style") or "vertical_pill")
+    hud_style = str(opts.get("hud_style") or state.get("hud_style") or "vertical_pill")
+    hud_scale = (
+        float(opts["hud_scale"])
+        if opts.get("hud_scale") is not None and opts.get("hud_scale") != ""
+        else (float(state["hud_scale"]) if state.get("hud_scale") is not None else None)
+    )
+    hud_opacity = (
+        float(opts["hud_opacity"])
+        if opts.get("hud_opacity") is not None and opts.get("hud_opacity") != ""
+        else (float(state["hud_opacity"]) if state.get("hud_opacity") is not None else None)
+    )
+    disable_bgm = bool(
+        opts["disable_bgm"]
+        if opts.get("disable_bgm") is not None
+        else state.get("disable_bgm", False)
+    )
     custom_hud_path = _resolve_custom_hud_path(opts.get("custom_hud_mov") or state.get("custom_hud_mov"), ep_dir)
     custom_hud_used = bool(use_hud and custom_hud_path is not None)
     hud_offset_sec: float | None = None
@@ -526,11 +542,11 @@ def render_vertical_highlight(
         episode_name=episode_name,
     )
 
-    # Step 3: BGM 自动定位 Drop 前 2 拍切入，开场即高燃 + 两遍 loudnorm
+    # Step 3: BGM 自动定位 Drop 前 2 拍切入（或尊重显式 bgm_start_sec），关闭 BGM 时仅保留原声 + 两遍 loudnorm
     _check_cancelled(episode_name)
     bgm_meta = shotlist.get("bgm") or {}
     bgm_file_path: Path | None = None
-    if bgm_meta.get("file"):
+    if not disable_bgm and bgm_meta.get("file"):
         cand = Path(str(bgm_meta["file"]))
         if cand.is_file():
             bgm_file_path = cand
@@ -539,17 +555,25 @@ def render_vertical_highlight(
 
     bgm_start_used = 0.0
     mix_raw_wav = work_dir / "mix_v_raw.wav"
-    if bgm_file_path and bgm_file_path.is_file():
-        sections = beats.get("sections") or _derive_bgm_sections(
-            beats.get("rms_1s_db") or [],
-            beats.get("drop_points") or [],
-            float(beats.get("phase_sec", 0.0) or 0.0),
-            grid,
-            float(beats.get("duration_sec", 120.0) or 120.0),
+    if not disable_bgm and bgm_file_path and bgm_file_path.is_file():
+        explicit_bgm_start = (
+            opts.get("bgm_start_sec")
+            if opts.get("bgm_start_sec") not in (None, "")
+            else state.get("bgm_start_sec")
         )
-        p_drop = float(sections.get("primary_drop_sec", 13.6))
-        # 从 Drop 前 2 个强拍切入，开场 1.6s 铺垫即刻爆发
-        bgm_start_used = max(0.0, round(p_drop - 2.0 * grid, 3))
+        if explicit_bgm_start is not None and str(explicit_bgm_start).strip() != "":
+            bgm_start_used = max(0.0, round(float(explicit_bgm_start), 3))
+        else:
+            sections = beats.get("sections") or _derive_bgm_sections(
+                beats.get("rms_1s_db") or [],
+                beats.get("drop_points") or [],
+                float(beats.get("phase_sec", 0.0) or 0.0),
+                grid,
+                float(beats.get("duration_sec", 120.0) or 120.0),
+            )
+            p_drop = float(sections.get("primary_drop_sec", 13.6))
+            # 从 Drop 前 2 个强拍切入，开场 1.6s 铺垫即刻爆发
+            bgm_start_used = max(0.0, round(p_drop - 2.0 * grid, 3))
         bgm_base_db = float(audio_master.get("bgm_base_db", -2.2))
         # 保留实况原声时与横屏一致：实况段的配乐按 FILM_BGM_DUCK_DB 闪避；否则保持原来的恒定音量
         duck_windows = (
@@ -619,6 +643,8 @@ def render_vertical_highlight(
                 out_mov=hud_mov,
                 hud_config=load_hud_config(),
                 hud_style=hud_style,
+                hud_scale=hud_scale,
+                hud_opacity=hud_opacity,
             )
 
     # Step 4: cinema_blur 叠极简顶部/底部文字包装 + 可选 1080x1920 透明 HUD 叠层并最终封装
@@ -628,8 +654,14 @@ def render_vertical_highlight(
     if layout == "cinema_blur" and not headline:
         headline = episode_name.replace("_", " ")
     if layout == "cinema_blur" and not subline:
-        subline = f"INSTA360 GO ULTRA · {fps}FPS HDR · 1.0x 原速"
-    footer_text = f"BGM: {bgm_meta.get('track', 'VeloCut Ride')} · {bgm_meta.get('license', 'CC')}" if bgm_meta.get("track") else "VELOCUT · CYCLING HIGHLIGHT"
+        camera_label = detect_camera_label(media_inv)
+        cam_prefix = camera_label.upper() if camera_label else "CYCLING HIGHLIGHT"
+        subline = f"{cam_prefix} · {fps}FPS HDR · 1.0x 原速"
+    footer_text = (
+        f"BGM: {bgm_meta.get('track', 'VeloCut Ride')} · {bgm_meta.get('license', 'CC')}"
+        if (not disable_bgm and bgm_meta.get("track"))
+        else "VELOCUT · CYCLING HIGHLIGHT"
+    )
 
     overlay_png: Path | None = None
     if layout == "cinema_blur" and (headline or footer_text):
@@ -705,12 +737,35 @@ def render_vertical_highlight(
         "hit_ratio_pct": round((cache_hits / max(1, len(selected_shots))) * 100.0, 1),
         "elapsed_sec": elapsed_sec,
     }
-    def record_export(latest: dict[str, Any]) -> None:
-        record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
-        if opts.get("render_mode") == "preview":
-            record_preview_ready(latest, out_mp4.name)
+    # 与 renderer.py 保持一致：始终记录成片配乐来源，并在 vertical_sprint 主流程预览/终版中按 PR #2 机制更新闸门 2 / 终版状态
+    render_mode = str(opts.get("render_mode") or "").strip().lower()
+    skip_gate_update = bool(opts.get("skip_gate_update", False))
+    is_main_vertical_preview = not skip_gate_update and (
+        render_mode == "preview"
+        or (state.get("video_mode") == "vertical_sprint" and render_mode not in ("final", "vertical"))
+    )
+    is_main_vertical_final = not skip_gate_update and render_mode == "final"
 
-    update_episode_state(episode_name, record_export)
+    def _record_export(latest: dict[str, Any]) -> None:
+        record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
+        if is_main_vertical_preview:
+            latest["last_render_cache_stats"] = {
+                **cache_stats,
+                "export_filename": out_mp4.name,
+                "mode": "preview",
+            }
+            latest["preview_file"] = out_mp4.name
+            record_preview_ready(latest, out_mp4.name)
+        elif is_main_vertical_final:
+            latest["last_render_cache_stats"] = {
+                **cache_stats,
+                "export_filename": out_mp4.name,
+                "mode": "final",
+            }
+            latest["final_status"] = "pending_user_acceptance"
+            latest["latest_final"] = out_mp4.name
+
+    update_episode_state(episode_name, _record_export)
     hud_log_desc = "关闭"
     if use_hud:
         if custom_hud_used and custom_hud_path is not None:
@@ -724,6 +779,12 @@ def render_vertical_highlight(
         if film_seg is not None
         else ""
     )
+
+    bgm_log_desc = (
+        "纯破风无 BGM 模式（仅保留原声并已两遍 EBU R128 归一）"
+        if disable_bgm
+        else f"从 `{bgm_start_used:.2f}s` 起播，已两遍 EBU R128 归一"
+    )
     append_production_log(
         episode_name,
         f"竖屏 9:16 高光派生 `{out_mp4.name}`",
@@ -734,7 +795,7 @@ def render_vertical_highlight(
             f"- **HUD 叠层**：`{hud_log_desc}`\n"
             f"{film_log_line}"
             f"- **精选镜头**：`{', '.join(str(x) for x in shot_id_list)}`（总时长 `{total_dur:.2f}s`）\n"
-            f"- **BGM 燃点切入**：从 `{bgm_start_used:.2f}s` 起播（Drop 前 2 拍切入），已两遍 EBU R128 归一\n"
+            f"- **音频策略**：{bgm_log_desc}\n"
             f"- **当前验收状态**：`待用户审看竖屏成片`"
         ),
     )
@@ -758,9 +819,12 @@ def render_vertical_highlight(
         "size_mb": size_mb,
         "elapsed_sec": elapsed_sec,
         "selected_shots": shot_id_list,
+        "disable_bgm": disable_bgm,
         "bgm_start_sec": bgm_start_used,
         "use_hud": use_hud,
         "hud_style": hud_style if use_hud else None,
+        "hud_scale": hud_scale,
+        "hud_opacity": hud_opacity,
         "hud_offset_sec": hud_offset_sec,
         "custom_hud_mov": safe_rel_path(custom_hud_path) if (custom_hud_used and custom_hud_path is not None) else None,
         "cache_stats": cache_stats,

@@ -1,4 +1,4 @@
-import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, VelotraceActivitySummary, VelotraceLink, VelotraceStatus, VideoModeMeta } from './types';
+import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, SubtitlesResponse, VelotraceActivitySummary, VelotraceLink, VelotraceStatus, VideoModeMeta } from './types';
 
 export function mediaUrl(relPath: string): string {
   if (!relPath) return '';
@@ -44,6 +44,27 @@ export const api = {
 
   getEpisode: (name: string) => apiRequest<EpisodeDetail>(`/api/episodes/${encodeURIComponent(name)}`),
 
+  renameEpisode: (name: string, new_name: string) =>
+    apiRequest<{ ok: boolean; old_name: string; new_name: string; state?: any }>(
+      `/api/episodes/${encodeURIComponent(name)}/rename`,
+      { method: 'POST', body: JSON.stringify({ new_name }) }
+    ),
+
+  deleteEpisode: (name: string) =>
+    apiRequest<{ ok: boolean; deleted: string; moved_to_trash: boolean; trash_name?: string }>(
+      `/api/episodes/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    ),
+
+  getSubtitles: (name: string) =>
+    apiRequest<SubtitlesResponse>(`/api/episodes/${encodeURIComponent(name)}/subtitles`),
+
+  saveSubtitles: (name: string, content: string) =>
+    apiRequest<{ ok: boolean; exists: boolean; source: string; rel_path: string; cue_count: number; bytes: number }>(
+      `/api/episodes/${encodeURIComponent(name)}/subtitles`,
+      { method: 'PUT', body: JSON.stringify({ content }) }
+    ),
+
   setEpisodeMode: (name: string, video_mode: string, apply_recommended_hud = false) =>
     apiRequest<{ ok: boolean; video_mode: string; video_mode_meta: VideoModeMeta; use_hud: boolean }>(
       `/api/episodes/${encodeURIComponent(name)}/mode`,
@@ -53,6 +74,7 @@ export const api = {
   updateEpisodeSettings: (
     name: string,
     payload: {
+      raw_dir?: string;
       use_hud?: boolean;
       hud_style?: string;
       hud_scale?: number;
@@ -62,6 +84,8 @@ export const api = {
       summary_position?: 'after_intro' | 'outro' | 'none';
       outro_fade_sec?: number;
       disable_bgm?: boolean;
+      bgm_start_sec?: number | null;
+      freeframe_policy?: 'continue_flat' | 'skip_freeframe' | null;
       burn_subtitles?: boolean;
       title_card?: { enabled: boolean; title?: string; subtitle?: string };
       telemetry_file?: string;
@@ -214,6 +238,11 @@ export const api = {
     apiRequest<{ ok: boolean }>(`/api/presets/${kind}`, { method: 'PUT', body: JSON.stringify(payload) }),
 
   getBgmCatalog: () => apiRequest<{ tracks: BgmTrack[]; total_tracks: number }>('/api/bgm'),
+  deleteBgm: (filename: string) =>
+    apiRequest<{ ok: boolean; deleted: string; title?: string; catalog: { tracks: BgmTrack[]; total_tracks: number } }>(
+      `/api/bgm/${encodeURIComponent(filename)}`,
+      { method: 'DELETE' }
+    ),
   analyzeBgm: (payload: { filename: string; episode_name?: string; target_duration_sec?: number }) =>
     apiRequest<{ ok: boolean; beats: any }>('/api/bgm/analyze', { method: 'POST', body: JSON.stringify(payload) }),
   uploadBgm: async (

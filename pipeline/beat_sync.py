@@ -27,6 +27,13 @@ ALLOWED_BGM_EXTENSIONS: frozenset[str] = frozenset({".mp3", ".wav", ".m4a", ".fl
 MAX_BGM_UPLOAD_BYTES: int = 40 * 1024 * 1024  # 40 MB
 
 
+def is_custom_bgm_track(track: dict[str, Any] | None) -> bool:
+    """判断曲目是否为用户上传的自定义 BGM（严格区分于内置合规曲库）。"""
+    if not isinstance(track, dict):
+        return False
+    return bool(track.get("is_local_upload") or track.get("scene_id") == "user_local")
+
+
 def list_bgm_catalog() -> dict[str, Any]:
     """读取 assets/bgm/catalog.json，附带本地文件存在状态与推荐场景标签。"""
     raw = load_json(CATALOG_PATH, default={"schema_version": 1, "tracks": []})
@@ -42,6 +49,7 @@ def list_bgm_catalog() -> dict[str, Any]:
         rec["exists"] = fp.is_file()
         rec["abs_path"] = str(fp)
         rec["rel_path"] = safe_rel_path(fp)
+        rec["is_custom"] = is_custom_bgm_track(rec)
 
         tags: list[str] = []
         lic = str(rec.get("license", ""))
@@ -293,8 +301,51 @@ def import_local_bgm_file(
     return {
         **entry,
         "exists": True,
+        "is_custom": True,
         "abs_path": str(target.resolve()),
         "rel_path": safe_rel_path(target),
+    }
+
+
+def delete_custom_bgm_file(filename: str) -> dict[str, Any]:
+    """删除用户上传的自定义 BGM；严格禁止删除内置合规曲目。"""
+    raw_name = str(filename or "").strip()
+    if (
+        not raw_name
+        or "\x00" in raw_name
+        or "/" in raw_name
+        or "\\" in raw_name
+        or ".." in raw_name
+        or raw_name.startswith(".")
+    ):
+        raise ValueError(f"非法 BGM 文件名：{filename!r}")
+
+    bgm_root = BGM_DIR.resolve()
+    target = (bgm_root / raw_name).resolve()
+    if target.parent != bgm_root:
+        raise ValueError(f"非法 BGM 路径越界：{filename!r}")
+
+    cat = load_json(CATALOG_PATH, default={"schema_version": 1, "tracks": []})
+    if not isinstance(cat, dict):
+        cat = {"schema_version": 1, "tracks": []}
+    tracks = [t for t in cat.get("tracks", []) if isinstance(t, dict)]
+    matched = next((t for t in tracks if t.get("filename") == raw_name), None)
+    if matched is None:
+        raise FileNotFoundError(f"曲库中未找到曲目：{raw_name}")
+    if not is_custom_bgm_track(matched):
+        raise PermissionError(f"禁止删除内置合规 BGM 曲目：{raw_name}（仅允许删除用户上传的自定义音频）")
+
+    if target.is_file():
+        target.unlink()
+
+    remaining = [t for t in tracks if t.get("filename") != raw_name]
+    cat["tracks"] = remaining
+    cat["total_tracks"] = len(remaining)
+    cat["new_tracks_added"] = sum(1 for t in remaining if not t.get("is_preexisting"))
+    save_json(CATALOG_PATH, cat)
+    return {
+        "deleted": raw_name,
+        "title": matched.get("title") or raw_name,
     }
 
 

@@ -42,6 +42,7 @@ VALID_GATE_STATUSES: set[str] = {
 _LOG_LOCK = threading.Lock()
 #: 可重入：update_episode_state 持锁期间内部再调用 save_episode_state。
 _STATE_LOCK = threading.RLock()
+_UNSET: Any = object()
 
 
 def get_episode_dir(episode_name: str) -> Path:
@@ -296,6 +297,8 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
         "telemetry_file": telemetry_file,
         "use_hud": use_hud,
         "custom_hud_mov": None,
+        "freeframe_policy": None,
+        "bgm_start_sec": None,
         "style_note": style_note,
         "created_at": created_at,
         "final_status": final_status,
@@ -388,6 +391,8 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("summary_position", "outro")
             data.setdefault("outro_fade_sec", 2.0)
             data.setdefault("disable_bgm", False)
+            data.setdefault("bgm_start_sec", None)
+            data.setdefault("freeframe_policy", None)
             data.setdefault("burn_subtitles", None)
             data.setdefault("title_card", None)
             data.setdefault("custom_hud_mov", None)
@@ -474,6 +479,8 @@ def create_episode(
         "telemetry_file": resolved_tel,
         "use_hud": eff_hud,
         "custom_hud_mov": None,
+        "freeframe_policy": None,
+        "bgm_start_sec": None,
         "style_note": style_note.strip() or mode_meta.get("description") or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR + 零假 ND）",
         "created_at": created_ts,
         "final_status": "not_started",
@@ -542,6 +549,7 @@ def set_episode_mode(episode_name: str, video_mode: str, apply_recommended_hud: 
 def update_episode_settings(
     episode_name: str,
     *,
+    raw_dir: str | None = None,
     use_hud: bool | None = None,
     telemetry_file: str | None = None,
     style_note: str | None = None,
@@ -554,18 +562,41 @@ def update_episode_settings(
     summary_position: str | None = None,
     outro_fade_sec: float | None = None,
     disable_bgm: bool | None = None,
+    bgm_start_sec: Any = _UNSET,
+    freeframe_policy: Any = _UNSET,
     burn_subtitles: bool | None = None,
     title_card: dict[str, Any] | None = None,
     intro_source: str | None = None,
     film_position: str | None = None,
     film_keep_audio: bool | None = None,
 ) -> dict[str, Any]:
-    """更新期次运行设置（HUD 开关/皮肤/缩放/透明度、遥测文件、开场/收尾、VeloTrace 实况位置与原声、无 BGM 开关）并落盘。"""
+    """更新期次运行设置（原片目录/风格口径/FreeFrame 策略/BGM 起播点/HUD/开场与收尾/VeloTrace 实况/无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
         state = get_episode_state(episode_name)
         prev_hud = bool(state.get("use_hud", False))
         prev_mov = state.get("custom_hud_mov") or None
         log_changes: list[str] = []
+
+        if raw_dir is not None:
+            cleaned_raw = str(raw_dir).strip()
+            if not cleaned_raw or "\x00" in cleaned_raw:
+                raise ValueError("raw_dir 不能为空或包含非法字符")
+            new_raw_path = Path(cleaned_raw).expanduser().resolve()
+            if not new_raw_path.is_dir():
+                raise ValueError(f"原片目录不存在或不是目录：{cleaned_raw}")
+            ep_dir_resolved = get_episode_dir(episode_name).resolve()
+            if new_raw_path == ep_dir_resolved or (
+                ep_dir_resolved in new_raw_path.parents
+                and "00_raw" not in new_raw_path.relative_to(ep_dir_resolved).parts
+            ):
+                raise ValueError(f"原片目录不能指向期次自身目录或分析/导出目录：{cleaned_raw}")
+            if new_raw_path in ep_dir_resolved.parents:
+                raise ValueError(f"原片目录不能是期次目录的父级目录：{cleaned_raw}")
+            prev_raw = str(state.get("raw_dir") or "")
+            new_raw_str = str(new_raw_path)
+            if new_raw_str != prev_raw:
+                log_changes.append(f"- **原始素材目录（只读）**：`{prev_raw or '无'}` -> `{new_raw_str}`")
+            state["raw_dir"] = new_raw_str
 
         if use_hud is not None:
             new_hud = bool(use_hud)
@@ -623,6 +654,38 @@ def update_episode_settings(
                 log_changes.append(f"- **纯破风无 BGM 模式**：`{bool(state.get('disable_bgm', False))}` -> `{val_no_bgm}`")
             state["disable_bgm"] = val_no_bgm
 
+        if bgm_start_sec is not _UNSET:
+            if bgm_start_sec is None or str(bgm_start_sec).strip() == "":
+                if state.get("bgm_start_sec") is not None:
+                    log_changes.append(f"- **BGM 起播点**：`{state.get('bgm_start_sec')}s` -> `自动`")
+                state["bgm_start_sec"] = None
+            else:
+                val_bgm_start = round(max(0.0, float(bgm_start_sec)), 3)
+                if val_bgm_start != state.get("bgm_start_sec"):
+                    log_changes.append(f"- **BGM 起播点**：`{state.get('bgm_start_sec')}` -> `{val_bgm_start}s`")
+                state["bgm_start_sec"] = val_bgm_start
+
+        if freeframe_policy is not _UNSET:
+            cleaned_ff = str(freeframe_policy).strip().lower() if freeframe_policy is not None else ""
+            if cleaned_ff == "":
+                new_ff: str | None = None
+            elif cleaned_ff in ("continue_flat", "skip_freeframe"):
+                new_ff = cleaned_ff
+            else:
+                raise ValueError(
+                    f"不支持的 FreeFrame 处理策略：{freeframe_policy!r}（可选 continue_flat / skip_freeframe / null）"
+                )
+            if new_ff != state.get("freeframe_policy"):
+                ff_label = {
+                    None: "默认暂停提醒",
+                    "continue_flat": "按标准平面继续编排",
+                    "skip_freeframe": "跳过疑似 FreeFrame 片段",
+                }
+                log_changes.append(
+                    f"- **FreeFrame 策略**：`{ff_label.get(state.get('freeframe_policy'), '默认')}` -> `{ff_label[new_ff]}`"
+                )
+            state["freeframe_policy"] = new_ff
+
         if burn_subtitles is not None:
             val_sub = bool(burn_subtitles)
             if val_sub != state.get("burn_subtitles"):
@@ -672,7 +735,10 @@ def update_episode_settings(
             state["film_keep_audio"] = film_keep_audio
 
         if style_note is not None:
-            state["style_note"] = str(style_note).strip()
+            new_style = str(style_note).strip()
+            if new_style != str(state.get("style_note") or ""):
+                log_changes.append(f"- **风格口径**：{new_style or '（已清空）'}")
+            state["style_note"] = new_style
 
         if custom_hud_mov is not None:
             new_mov = str(custom_hud_mov).strip() or None
@@ -690,6 +756,74 @@ def update_episode_settings(
             "\n".join(log_changes),
         )
     return saved
+
+
+def rename_episode(old_name: str, new_name: str) -> dict[str, Any]:
+    """原子重命名期次目录并同步 episode_state.json 内部名称（绝不触碰外部 raw_dir）。"""
+    old_clean = str(old_name or "").strip()
+    new_clean = str(new_name or "").strip()
+    if not new_clean or new_clean.startswith("."):
+        raise ValueError(f"非法新期次名称：{new_name!r}")
+    old_dir = get_episode_dir(old_clean)
+    new_dir = get_episode_dir(new_clean)
+    if not old_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{old_clean}")
+    if new_clean == old_clean:
+        raise ValueError("新期次名称与当前名称相同")
+    if new_dir.exists() and new_dir.resolve() != old_dir.resolve():
+        raise FileExistsError(f"目标期次已存在：{new_clean}")
+
+    with _STATE_LOCK:
+        state = get_episode_state(old_clean)
+        old_raw = str(state.get("raw_dir") or "").strip()
+        # 仅当 raw_dir 指向旧期次内部默认目录时跟随改写；外部原片目录保持原样绝对不动
+        if old_raw:
+            try:
+                rel_raw = Path(old_raw).resolve().relative_to(old_dir.resolve())
+                state["raw_dir"] = str((new_dir / rel_raw).resolve())
+            except ValueError:
+                pass
+        old_dir.rename(new_dir)
+        state["name"] = new_clean
+        saved = save_episode_state(new_clean, state)
+
+        # 若存在活跃分镜单，同步其中的 episode_name 字段
+        active_sl = new_dir / "01_analysis" / "shotlist_active.json"
+        if active_sl.is_file():
+            sl_data = load_json(active_sl, default=None)
+            if isinstance(sl_data, dict) and sl_data.get("episode_name") == old_clean:
+                sl_data["episode_name"] = new_clean
+                raw_dirs = [Path(saved["raw_dir"])] if saved.get("raw_dir") else None
+                save_json(active_sl, sl_data, raw_dirs=raw_dirs)
+
+    append_production_log(
+        new_clean,
+        "重命名期次",
+        f"- **原期次名**：`{old_clean}`\n- **新期次名**：`{new_clean}`",
+    )
+    return {"old_name": old_clean, "new_name": new_clean, "state": saved}
+
+
+def delete_episode(episode_name: str) -> dict[str, Any]:
+    """将期次目录 episodes/<ep> 移至系统废纸篓（可恢复）；严格红线：绝不触碰外部 raw_dir。"""
+    from pipeline import qa_publish
+
+    ep_clean = str(episode_name or "").strip()
+    ep_dir = get_episode_dir(ep_clean)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{ep_clean}")
+    episodes_root = EPISODES_DIR.resolve()
+    ep_resolved = ep_dir.resolve()
+    if ep_resolved.parent != episodes_root or ep_resolved == episodes_root:
+        raise PermissionError(f"安全拦截：期次目录越界，拒绝移入废纸篓：{ep_clean!r}")
+
+    with _STATE_LOCK:
+        trash_name = qa_publish.move_path_to_trash(ep_resolved)
+    return {
+        "deleted": ep_clean,
+        "moved_to_trash": True,
+        "trash_name": trash_name,
+    }
 
 
 def list_episodes() -> list[dict[str, Any]]:
@@ -1274,6 +1408,13 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
             fcpxml_files.append({"name": fcp.name, "rel_path": safe_rel_path(fcp)})
 
     publish_kit = load_json(export_dir / "publish_kit.json", default=None)
+    if isinstance(publish_kit, dict):
+        kit_md_file = export_dir / "publish_kit.md"
+        if kit_md_file.is_file():
+            try:
+                publish_kit["markdown_content"] = kit_md_file.read_text(encoding="utf-8")
+            except OSError:
+                pass
 
     highlight_exports: list[dict[str, Any]] = []
     if export_dir.is_dir():
@@ -1367,6 +1508,8 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "summary_position": str(state.get("summary_position") or "outro"),
         "outro_fade_sec": float(state.get("outro_fade_sec", 2.0) or 2.0),
         "disable_bgm": bool(state.get("disable_bgm", False)),
+        "bgm_start_sec": state.get("bgm_start_sec"),
+        "freeframe_policy": state.get("freeframe_policy") or None,
         "burn_subtitles": state.get("burn_subtitles"),
         "title_card": state.get("title_card") or None,
         "custom_hud_mov": state.get("custom_hud_mov") or None,

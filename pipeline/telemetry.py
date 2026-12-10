@@ -26,6 +26,7 @@ from pipeline.config import (
     now_iso,
     safe_rel_path,
     save_json,
+    venv_site_packages_dirs,
 )
 from pipeline.episode_store import (
     append_production_log,
@@ -97,20 +98,18 @@ def _try_import_fitparse() -> Any | None:
         return fitparse
     except ImportError:
         pass
-    # 可选探测项目独立 .venv
-    lib_dir = VENV_DIR / "lib"
-    if lib_dir.is_dir():
-        for sp in lib_dir.glob("python*/site-packages"):
-            if (sp / "fitparse").is_dir():
-                sp_str = str(sp)
-                if sp_str not in sys.path:
-                    sys.path.append(sp_str)
-                try:
-                    import fitparse  # type: ignore
+    # 可选探测项目独立 .venv（跨平台兼容 Windows Lib/site-packages 与 Unix lib/python*/site-packages）
+    for sp in venv_site_packages_dirs(VENV_DIR):
+        if (sp / "fitparse").is_dir():
+            sp_str = str(sp)
+            if sp_str not in sys.path:
+                sys.path.append(sp_str)
+            try:
+                import fitparse  # type: ignore
 
-                    return fitparse
-                except ImportError:
-                    return None
+                return fitparse
+            except ImportError:
+                return None
     return None
 
 

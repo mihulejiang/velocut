@@ -147,7 +147,7 @@ def _try_transcribe_with_venv_whisper(
     episode_name: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """若工作区 .venv 已安装 faster-whisper，则通过子进程调用输出带时间戳的字幕条；未安装时返回 None。"""
-    venv_py = VENV_DIR / "bin" / "python"
+    venv_py = _config.venv_python_path(VENV_DIR)
     if not venv_py.is_file():
         return None
     script = (

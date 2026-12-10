@@ -749,10 +749,12 @@ def auto_draft_shotlist(
     bgm_filename: str | None = None,
     video_mode: str | None = None,
     overwrite_active: bool = True,
+    freeframe_policy: str | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
 ) -> dict[str, Any]:
     """根据素材体检、动态/风噪指标、可选遥测/口播/多机位分析及视频模式，自动编排全 1.0x 原速候选分镜单。"""
     from pipeline.config import get_video_mode
+    from pipeline.telemetry import _parse_iso_epoch
 
     ep_dir = get_episode_dir(episode_name)
     analysis_dir = ep_dir / "01_analysis"
@@ -771,12 +773,43 @@ def auto_draft_shotlist(
     eff_target_dur = float(target_duration_sec or mode_meta.get("default_duration_sec") or 90.0)
     win_min, win_max = mode_meta.get("shot_duration_range", [4.0, 7.2])
     raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+    eff_ff_policy = (
+        str(freeframe_policy).strip().lower()
+        if freeframe_policy is not None and str(freeframe_policy).strip()
+        else (str(state.get("freeframe_policy") or "").strip().lower() or None)
+    )
 
     emit_progress(progress_cb, 25, f"按「{mode_meta['name']}」模式筛选高光候选镜头...")
 
     valid_clips = [c for c in media_inv["clips"] if not c.get("is_360_insv") and float(c.get("duration_sec", 0)) >= 2.5]
+    skipped_freeframe_clips: list[str] = []
+    if eff_ff_policy == "skip_freeframe":
+        skipped_freeframe_clips = [str(c["filename"]) for c in valid_clips if c.get("freeframe_suspected")]
+        valid_clips = [c for c in valid_clips if not c.get("freeframe_suspected")]
     if not valid_clips:
+        if skipped_freeframe_clips:
+            raise ValueError(
+                "跳过疑似 FreeFrame 片段后没有可用平面视频素材，请切换为「按标准平面继续编排」或先预处理原片"
+            )
         raise ValueError("没有可用于编排分镜的有效平面视频素材")
+
+    # 长途骑游模式：优先按素材真实拍摄时间 creation_time 排序，无有效时间戳时回退文件名字典序
+    touring_ordering: str | None = None
+    if eff_mode == "touring_story":
+        parsed_epochs = [_parse_iso_epoch(c.get("creation_time")) for c in valid_clips]
+        if any(ep is not None for ep in parsed_epochs):
+            valid_clips = sorted(
+                valid_clips,
+                key=lambda c: (
+                    0 if _parse_iso_epoch(c.get("creation_time")) is not None else 1,
+                    _parse_iso_epoch(c.get("creation_time")) or 0.0,
+                    str(c.get("filename") or ""),
+                ),
+            )
+            touring_ordering = "creation_time"
+        else:
+            valid_clips = sorted(valid_clips, key=lambda c: str(c.get("filename") or ""))
+            touring_ordering = "filename_fallback"
 
     # 读取自动粗筛结果：剔除建议跳过的废片（剩余不足 3 段时保留），高光素材排序加权
     curation = load_json(analysis_dir / "clip_curation.json", default=None)
@@ -858,6 +891,7 @@ def auto_draft_shotlist(
         motion_intervals = (act_info.get("visual_motion") or {}).get("intervals", [])
         audio_windows = (act_info.get("audio") or {}).get("windows", [])
         angle = clip_angle_map.get(clip["filename"], "cam_a")
+        clip_epoch = _parse_iso_epoch(clip.get("creation_time"))
 
         # 口播攻略模式：优先直接采用检出的人声活跃段（避开停顿）
         vo_segs = (vo_per_clip.get(cid) or {}).get("segments", [])
@@ -878,6 +912,7 @@ def auto_draft_shotlist(
                             "is_voiceover": True,
                             "angle": angle,
                             "creation_time": clip.get("creation_time"),
+                            "shot_epoch": (clip_epoch + st_v) if clip_epoch is not None else None,
                         }
                     )
             continue
@@ -931,6 +966,7 @@ def auto_draft_shotlist(
                     "is_voiceover": False,
                     "angle": angle,
                     "creation_time": clip.get("creation_time"),
+                    "shot_epoch": (clip_epoch + t) if clip_epoch is not None else None,
                 }
             )
             t += step
@@ -953,6 +989,11 @@ def auto_draft_shotlist(
                     "is_voiceover": False,
                     "angle": clip_angle_map.get(clip["filename"], "cam_a"),
                     "creation_time": clip.get("creation_time"),
+                    "shot_epoch": (
+                        (_parse_iso_epoch(clip.get("creation_time")) + st)
+                        if _parse_iso_epoch(clip.get("creation_time")) is not None
+                        else None
+                    ),
                 }
             )
 
@@ -1035,7 +1076,26 @@ def auto_draft_shotlist(
         n_cands = len(candidates)
         avg_slot = max(2.8, (float(win_min) + float(win_max)) * 0.45)
         desired_shots = max(3, min(18, int(round(eff_target_dur / avg_slot))))
-        buckets = np.array_split(np.arange(n_cands), min(4, n_cands))
+        cand_epochs = [c["shot_epoch"] for c in candidates if c.get("shot_epoch") is not None]
+        use_time_buckets = (
+            eff_mode == "touring_story"
+            and len(cand_epochs) >= 2
+            and (max(cand_epochs) - min(cand_epochs)) >= 1.0
+        )
+        if use_time_buckets:
+            t_min_c, t_max_c = min(cand_epochs), max(cand_epochs)
+            span_c = t_max_c - t_min_c
+            q_buckets: list[list[int]] = [[], [], [], []]
+            for ci, c in enumerate(candidates):
+                ep_val = c.get("shot_epoch")
+                if ep_val is not None:
+                    q_idx = min(3, max(0, int(((ep_val - t_min_c) / span_c) * 4.0)))
+                else:
+                    q_idx = min(3, int(ci * 4 / max(1, n_cands)))
+                q_buckets[q_idx].append(ci)
+            buckets = [np.array(b, dtype=int) for b in q_buckets if b]
+        else:
+            buckets = list(np.array_split(np.arange(n_cands), min(4, n_cands)))
         selected = []
         per_bucket = max(1, math.ceil(desired_shots / float(len(buckets))))
         for b_idx, idxs in enumerate(buckets):
@@ -1076,8 +1136,20 @@ def auto_draft_shotlist(
     total_picks = len(final_picks)
     act4_started = False
 
+    pick_epochs = [p["shot_epoch"] for p in final_picks if p.get("shot_epoch") is not None]
+    use_time_acts = (
+        eff_mode == "touring_story"
+        and len(pick_epochs) >= 2
+        and (max(pick_epochs) - min(pick_epochs)) >= 1.0
+    )
+    t_min_act = min(pick_epochs) if use_time_acts else 0.0
+    t_span_act = (max(pick_epochs) - t_min_act) if use_time_acts else 0.0
+
     for idx, p in enumerate(final_picks):
-        act_idx = min(3, int(idx * 4 / max(1, total_picks)))
+        if use_time_acts and p.get("shot_epoch") is not None:
+            act_idx = min(3, max(0, int(((float(p["shot_epoch"]) - t_min_act) / t_span_act) * 4.0)))
+        else:
+            act_idx = min(3, int(idx * 4 / max(1, total_picks)))
         act_name = act_names[act_idx]
         trans_in = "beat_cut"
         if idx == 0:
@@ -1160,6 +1232,12 @@ def auto_draft_shotlist(
         draft = align_shotlist_to_beats(draft, {"strong_beat_interval_sec": grid}, lock_climax_to_drop=False)
 
     draft["curation_report"] = curation_report
+    if eff_ff_policy:
+        draft["freeframe_policy"] = eff_ff_policy
+        draft["skipped_freeframe_clips"] = skipped_freeframe_clips
+    if touring_ordering is not None:
+        draft["touring_timeline_ordering"] = touring_ordering
+        draft["touring_act_division"] = "creation_time_span" if use_time_acts else "equal_quarters_fallback"
 
     draft_json_path = analysis_dir / "shotlist_draft.json"
     draft_md_path = analysis_dir / "shotlist_draft.md"

@@ -1,8 +1,9 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
+import { AlertTriangle, Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
 import type { EpisodeDetail, HudThemeMeta, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
+import { SubtitleEditor } from './SubtitleEditor';
 
 export function MediaTelemetryPanel({
   episode,
@@ -15,6 +16,7 @@ export function MediaTelemetryPanel({
   onHudOpacityChange,
   onRefresh,
   onRunAgent,
+  onRunStage,
   onOpenLightbox,
   onToast,
 }: {
@@ -28,11 +30,18 @@ export function MediaTelemetryPanel({
   onHudOpacityChange: (opacity: number) => void;
   onRefresh: () => Promise<void>;
   onRunAgent: (agentId: string, options?: Record<string, any>) => void;
+  onRunStage?: (mode: 'stage1' | 'stage2' | 'stage3', options?: Record<string, any>) => void;
   onOpenLightbox: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const hudScaleId = useId();
   const hudOpacityId = useId();
+  const rawDirInputId = useId();
+  const styleNoteInputId = useId();
+  const [rawDirDraft, setRawDirDraft] = useState('');
+  const [styleNoteDraft, setStyleNoteDraft] = useState('');
+  const [epMetaBusy, setEpMetaBusy] = useState(false);
+  const [ffBusy, setFfBusy] = useState(false);
   const [telePath, setTelePath] = useState('');
   const [vtStatus, setVtStatus] = useState<VelotraceStatus | null>(null);
   const [vtRef, setVtRef] = useState('');
@@ -65,6 +74,11 @@ export function MediaTelemetryPanel({
   useEffect(() => {
     setTelePath(episode.telemetry_file || '');
   }, [episode.name, episode.telemetry_file]);
+
+  useEffect(() => {
+    setRawDirDraft(episode.raw_dir || '');
+    setStyleNoteDraft(episode.style_note || '');
+  }, [episode.name, episode.raw_dir, episode.style_note]);
 
   useEffect(() => {
     api.getVelotraceStatus().then(setVtStatus).catch(() => setVtStatus(null));
@@ -120,6 +134,50 @@ export function MediaTelemetryPanel({
   const curation = episode.clip_curation;
   const curationMap = curation?.per_clip_map;
   const syncAssist = episode.hud_sync_assist;
+  const epCfg = episode.media_inventory?.episode_config;
+  const freeframeDetected = Boolean(epCfg?.freeframe_detected);
+  const freeframeClips: string[] = Array.isArray(epCfg?.freeframe_clips) ? epCfg.freeframe_clips : [];
+
+  const handleApplyFreeframePolicy = async (policy: 'continue_flat' | 'skip_freeframe') => {
+    setFfBusy(true);
+    try {
+      await api.updateEpisodeSettings(episode.name, { freeframe_policy: policy });
+      onToast(
+        policy === 'continue_flat'
+          ? '已设为「按标准平面继续编排」，正在继续生成分镜单…'
+          : '已设为「跳过疑似 FreeFrame 片段」，正在继续生成分镜单…',
+        'ok'
+      );
+      await onRefresh();
+      if (onRunStage) {
+        onRunStage('stage1', { freeframe_policy: policy, resume_after_freeframe: true });
+      } else {
+        onRunAgent('visual_director', { freeframe_policy: policy });
+      }
+    } catch (e: any) {
+      onToast(`保存 FreeFrame 策略失败：${e.message}`, 'err');
+    } finally {
+      setFfBusy(false);
+    }
+  };
+
+  const handleSaveEpisodeMeta = async () => {
+    setEpMetaBusy(true);
+    try {
+      const payload: { raw_dir?: string; style_note?: string } = { style_note: styleNoteDraft.trim() };
+      const trimmedRaw = rawDirDraft.trim();
+      if (trimmedRaw && trimmedRaw !== (episode.raw_dir || '').trim()) {
+        payload.raw_dir = trimmedRaw;
+      }
+      await api.updateEpisodeSettings(episode.name, payload);
+      onToast(payload.raw_dir ? '已更新只读原片目录与风格备注（建议重新体检）' : '已保存风格备注', 'ok');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(`保存失败：${e.message}`, 'err');
+    } finally {
+      setEpMetaBusy(false);
+    }
+  };
 
   const handleToggleHud = async (next: boolean) => {
     setHudSettingBusy(true);
@@ -150,22 +208,128 @@ export function MediaTelemetryPanel({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3">
-        <div className="min-w-0">
-          <div className="text-micro text-[var(--text-muted)]">只读原片源路径</div>
-          <div className="mt-0.5 font-mono text-xs text-[var(--text-primary)] truncate" title={episode.raw_dir}>
-            {episode.raw_dir || '未设置'}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-primary)]">只读原片目录 & 风格备注</span>
+          <button
+            type="button"
+            onClick={() => onRunAgent('media_inspector')}
+            className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1 text-xs font-medium text-slate-950 shrink-0 cursor-pointer"
+          >
+            <Play className="size-3 fill-current" />
+            重新体检
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor={rawDirInputId} className="block text-micro text-[var(--text-muted)]">
+            只读原片源路径（绝不改动或删除目录内原片）
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              id={rawDirInputId}
+              name="raw_dir"
+              type="text"
+              value={rawDirDraft}
+              onChange={(e) => setRawDirDraft(e.target.value)}
+              placeholder="/Users/.../原片目录"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-micro text-[var(--text-primary)]"
+            />
+            {desktopBridge?.pickDirectory && (
+              <button
+                type="button"
+                disabled={epMetaBusy}
+                onClick={async () => {
+                  const picked = await desktopBridge.pickDirectory({
+                    title: '重绑只读原片目录',
+                    defaultPath: rawDirDraft || undefined,
+                  });
+                  if (picked) setRawDirDraft(picked);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                <FolderOpen className="size-3" />
+                浏览…
+              </button>
+            )}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onRunAgent('media_inspector')}
-          className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1.5 text-xs font-medium text-slate-950 shrink-0 cursor-pointer"
-        >
-          <Play className="size-3 fill-current" />
-          重新体检
-        </button>
+
+        <div className="space-y-1">
+          <label htmlFor={styleNoteInputId} className="block text-micro text-[var(--text-muted)]">
+            本期风格口径（style_note）
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              id={styleNoteInputId}
+              name="style_note"
+              type="text"
+              value={styleNoteDraft}
+              onChange={(e) => setStyleNoteDraft(e.target.value)}
+              placeholder="SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR）"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            />
+            <button
+              type="button"
+              disabled={epMetaBusy}
+              onClick={handleSaveEpisodeMeta}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] disabled:opacity-50 shrink-0 cursor-pointer"
+            >
+              <Save className="size-3" />
+              保存
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* GoPro 8:7 / 4:3 / FreeFrame Policy Unblock Banner */}
+      {freeframeDetected && (
+        <div className="rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 p-3 space-y-2.5 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="size-4 text-(--accent-amber-text) shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-medium text-(--accent-amber-text)">
+                  检测到疑似 FreeFrame / 8:7 / 4:3 画幅素材（{freeframeClips.length} 段）
+                </div>
+                <div className="mt-0.5 text-micro text-[var(--text-secondary)]">
+                  若原片为 GoPro 8:7/4:3 或已确认可直接按平面裁切，请选择处理策略继续编排：
+                </div>
+              </div>
+            </div>
+            {episode.freeframe_policy && (
+              <StatusPill
+                status="completed"
+                label={episode.freeframe_policy === 'continue_flat' ? '按平面继续' : '跳过 FreeFrame'}
+              />
+            )}
+          </div>
+          {freeframeClips.length > 0 && (
+            <div className="font-mono text-micro text-[var(--text-muted)] truncate" title={freeframeClips.join(', ')}>
+              涉及片段：{freeframeClips.slice(0, 4).join('、')}
+              {freeframeClips.length > 4 ? ` 等 ${freeframeClips.length} 段` : ''}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={ffBusy}
+              onClick={() => handleApplyFreeframePolicy('continue_flat')}
+              className="rounded-lg bg-(--accent-amber) px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            >
+              按标准平面继续编排
+            </button>
+            <button
+              type="button"
+              disabled={ffBusy}
+              onClick={() => handleApplyFreeframePolicy('skip_freeframe')}
+              className="rounded-lg border border-(--accent-amber)/50 bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/15 disabled:opacity-50 cursor-pointer"
+            >
+              跳过疑似 FreeFrame 片段继续
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Contact Sheets Gallery */}
       <div>
@@ -1014,6 +1178,7 @@ export function MediaTelemetryPanel({
               零依赖 300–3400Hz 语音频带能量判定，自动过滤低频风噪与静音停顿。
             </div>
           )}
+          <SubtitleEditor episode={episode} onRefresh={onRefresh} onToast={onToast} />
         </div>
 
         {/* Multicam FFT Sync */}

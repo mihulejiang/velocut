@@ -641,16 +641,79 @@ def _check_python_pkg(module_name: str, venv_site_dirs: list[Path]) -> dict[str,
     return {"installed": False, "source": None}
 
 
-def _find_venv_site_dirs() -> list[Path]:
-    lib_dir = VENV_DIR / "lib"
+def venv_bin_dir(venv_dir: Path | None = None, *, is_windows: bool | None = None) -> Path:
+    """返回跨平台 .venv 可执行文件目录：Windows 为 Scripts/，Unix 为 bin/。"""
+    base = Path(venv_dir) if venv_dir is not None else VENV_DIR
+    win = (os.name == "nt") if is_windows is None else bool(is_windows)
+    return base / ("Scripts" if win else "bin")
+
+
+def venv_python_path(venv_dir: Path | None = None, *, is_windows: bool | None = None) -> Path:
+    """返回跨平台 .venv Python 解释器路径：Windows 为 Scripts/python.exe，Unix 为 bin/python。"""
+    win = (os.name == "nt") if is_windows is None else bool(is_windows)
+    return venv_bin_dir(venv_dir, is_windows=win) / ("python.exe" if win else "python")
+
+
+def venv_site_packages_dirs(venv_dir: Path | None = None, *, is_windows: bool | None = None) -> list[Path]:
+    """返回跨平台 .venv site-packages 目录列表：Windows 检查 Lib/site-packages，Unix 检查 lib/python*/site-packages。"""
+    base = Path(venv_dir) if venv_dir is not None else VENV_DIR
+    win = (os.name == "nt") if is_windows is None else bool(is_windows)
+    if win:
+        sp = base / "Lib" / "site-packages"
+        return [sp] if sp.is_dir() else []
+    lib_dir = base / "lib"
     if not lib_dir.is_dir():
         return []
-    return [p for p in lib_dir.glob("python*/site-packages") if p.is_dir()]
+    return [p for p in sorted(lib_dir.glob("python*/site-packages")) if p.is_dir()]
+
+
+def detect_camera_label(media_inventory: dict[str, Any] | None) -> str | None:
+    """从 media_inventory.json 的 clips 元数据 tags 中提取真实相机型号名称；无可用元数据时返回 None。"""
+    if not isinstance(media_inventory, dict):
+        return None
+    clips = media_inventory.get("clips")
+    if not isinstance(clips, list):
+        return None
+    for clip in clips:
+        if not isinstance(clip, dict):
+            continue
+        tags = clip.get("tags")
+        if not isinstance(tags, dict) or not tags:
+            continue
+        lower_tags = {str(k).lower(): str(v).strip() for k, v in tags.items() if v is not None and str(v).strip()}
+        model = (
+            lower_tags.get("com.apple.quicktime.model")
+            or lower_tags.get("model")
+            or lower_tags.get("com.android.model")
+            or lower_tags.get("camera_model_name")
+        )
+        make = (
+            lower_tags.get("com.apple.quicktime.make")
+            or lower_tags.get("make")
+            or lower_tags.get("com.android.manufacturer")
+        )
+        if model:
+            if make and make.lower() not in model.lower():
+                return f"{make} {model}".strip()
+            return model
+        for key in ("encoder", "comment", "firmware"):
+            val = lower_tags.get(key, "")
+            if not val:
+                continue
+            vl = val.lower()
+            if any(brand in vl for brand in ("gopro", "insta360", "dji", "osmo", "sony", "garmin", "ace pro", "hero")):
+                if not vl.startswith("lavf"):
+                    return val[:48].strip()
+    return None
+
+
+def _find_venv_site_dirs() -> list[Path]:
+    return venv_site_packages_dirs()
 
 
 def detect_environment() -> dict[str, Any]:
     """检测本机运行环境、编解码能力、.venv 及可选工具状态。"""
-    venv_python = VENV_DIR / "bin" / "python"
+    venv_python = venv_python_path()
     venv_exists = venv_python.is_file()
     venv_site_dirs = _find_venv_site_dirs()
 
@@ -672,7 +735,12 @@ def detect_environment() -> dict[str, Any]:
 
     # 可选依赖检测
     fitparse_info = _check_python_pkg("fitparse", venv_site_dirs)
-    gopro_cli = VENV_DIR / "bin" / "gopro-dashboard.py"
+    bin_dir = venv_bin_dir()
+    gopro_cli = bin_dir / "gopro-dashboard.py"
+    if not gopro_cli.is_file() and os.name == "nt":
+        alt_cli = bin_dir / "gopro-dashboard.exe"
+        if alt_cli.is_file():
+            gopro_cli = alt_cli
     gopro_pkg = _check_python_pkg("gopro_overlay", venv_site_dirs)
     gopro_installed = gopro_pkg["installed"] or gopro_cli.is_file() or bool(
         shutil.which("gopro-dashboard.py")

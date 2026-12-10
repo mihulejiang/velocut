@@ -1,8 +1,25 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, Smartphone, Zap } from 'lucide-react';
+import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, SlidersHorizontal, Smartphone, Volume2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
+import { SubtitleEditor } from './SubtitleEditor';
+
+function rgbaToHex(rgba: unknown, fallback = '#ff5a1f'): string {
+  if (!Array.isArray(rgba) || rgba.length < 3) return fallback;
+  const toHex = (n: unknown) => Math.max(0, Math.min(255, Math.round(Number(n) || 0))).toString(16).padStart(2, '0');
+  return `#${toHex(rgba[0])}${toHex(rgba[1])}${toHex(rgba[2])}`;
+}
+
+function hexToRgba(hex: string, alpha = 245): [number, number, number, number] {
+  const cleaned = hex.replace('#', '');
+  if (cleaned.length !== 6) return [255, 90, 31, alpha];
+  const r = parseInt(cleaned.slice(0, 2), 16);
+  const g = parseInt(cleaned.slice(2, 4), 16);
+  const b = parseInt(cleaned.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return [255, 90, 31, alpha];
+  return [r, g, b, alpha];
+}
 
 export function RenderExportPanel({
   episode,
@@ -45,6 +62,9 @@ export function RenderExportPanel({
 
   const [activeGradeKey, setActiveGradeKey] = useState('safa_hdr_daylight');
   const [gradeDraft, setGradeDraft] = useState<Record<string, any> | null>(null);
+  const [hudPresetDraft, setHudPresetDraft] = useState<Record<string, any> | null>(null);
+  const [audioPresetDraft, setAudioPresetDraft] = useState<Record<string, any> | null>(null);
+  const [activeAudioGroup, setActiveAudioGroup] = useState('wind');
   const [useCache, setUseCache] = useState(true);
   const [customHudMov, setCustomHudMov] = useState('');
   const [hudSettingBusy, setHudSettingBusy] = useState(false);
@@ -95,15 +115,18 @@ export function RenderExportPanel({
   const [vertLayout, setVertLayout] = useState<'cinema_blur' | 'crop_fill'>('cinema_blur');
   const [vertDur, setVertDur] = useState(25);
   const [vertHeadline, setVertHeadline] = useState('');
+  const [vertSubline, setVertSubline] = useState('');
   const [vertUseHud, setVertUseHud] = useState(Boolean(episode.use_hud));
   const [remuxSource, setRemuxSource] = useState('');
   const [remuxBgm, setRemuxBgm] = useState('');
+  const [remuxBgmStart, setRemuxBgmStart] = useState('');
   const [remuxDisableBgm, setRemuxDisableBgm] = useState(false);
   const [remuxBusy, setRemuxBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const prevEpisodeRef = useRef(episode.name);
   const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
   const gate1Approved = episode.gates?.gate_1_shotlist?.status === 'approved';
+  const isVerticalMode = episode.video_mode === 'vertical_sprint';
 
   useEffect(() => {
     const mm = episode.video_mode_meta;
@@ -154,6 +177,20 @@ export function RenderExportPanel({
   }, [episode.name, episode.use_hud]);
 
   useEffect(() => {
+    if (episode.video_mode_meta?.vertical_layout === 'crop_fill' || episode.video_mode_meta?.vertical_layout === 'cinema_blur') {
+      setVertLayout(episode.video_mode_meta.vertical_layout);
+    }
+    if (episode.video_mode === 'vertical_sprint' && episode.video_mode_meta?.default_duration_sec) {
+      setVertDur(episode.video_mode_meta.default_duration_sec);
+    }
+  }, [episode.name, episode.video_mode, episode.video_mode_meta?.vertical_layout, episode.video_mode_meta?.default_duration_sec]);
+
+  useEffect(() => {
+    const startVal = episode.bgm_start_sec ?? episode.shotlist?.bgm?.bgm_start_sec;
+    setRemuxBgmStart(startVal !== null && startVal !== undefined ? String(startVal) : '');
+  }, [episode.name, episode.bgm_start_sec, episode.shotlist?.bgm?.bgm_start_sec]);
+
+  useEffect(() => {
     const exps = episode.exports || [];
     if (exps.length > 0) {
       const latest = exps[exps.length - 1];
@@ -178,11 +215,22 @@ export function RenderExportPanel({
 
   useEffect(() => {
     const map = presets?.color?.presets;
-    if (!map) return;
-    const cur = activeGradeKeyRef.current;
-    const nextKey = cur && cur in map ? cur : presets.color.default_preset || 'safa_hdr_daylight';
-    setActiveGradeKey(nextKey);
-    setGradeDraft(structuredClone(map[nextKey] || null));
+    if (map) {
+      const cur = activeGradeKeyRef.current;
+      const nextKey = cur && cur in map ? cur : presets.color.default_preset || 'safa_hdr_daylight';
+      setActiveGradeKey(nextKey);
+      setGradeDraft(structuredClone(map[nextKey] || null));
+    }
+    if (presets?.hud) {
+      setHudPresetDraft(structuredClone(presets.hud));
+    }
+    if (presets?.audio) {
+      setAudioPresetDraft(structuredClone(presets.audio));
+      const gKeys = Object.keys(presets.audio.groups || {});
+      if (gKeys.length > 0 && !(activeAudioGroup in (presets.audio.groups || {}))) {
+        setActiveAudioGroup(gKeys[0]);
+      }
+    }
   }, [presets]);
 
   const handleToggleHud = async (next: boolean) => {
@@ -246,15 +294,26 @@ export function RenderExportPanel({
     hud_opacity: hudOpacity,
     custom_hud_mov: episode.custom_hud_mov || undefined,
     disable_bgm: disableBgm,
+    bgm_start_sec: episode.bgm_start_sec ?? undefined,
     bgm_auto_level: true,
     enable_route_intro: enableRouteIntro,
     route_intro_sec: routeIntroSec,
+    route_intro_title: titleMain.trim() || episode.name,
+    route_intro_subtitle: titleSub.trim() || undefined,
     enable_summary_outro: summaryPosition !== 'none',
     summary_position: summaryPosition,
     outro_fade_sec: outroFadeSec,
     use_basemap: true,
     burn_subtitles: burnSubtitles,
     title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
+    ...(isVerticalMode
+      ? {
+          layout: vertLayout,
+          target_duration_sec: vertDur,
+          headline: vertHeadline.trim() || undefined,
+          subline: vertSubline.trim() || undefined,
+        }
+      : {}),
   });
 
   return (
@@ -352,6 +411,405 @@ export function RenderExportPanel({
             );
           })}
         </div>
+      )}
+
+      {/* Collapsible HUD Global Preset Editor (PUT /api/presets/hud) */}
+      {hudPresetDraft && (
+        <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs">
+          <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <SlidersHorizontal className="size-3.5 text-(--accent-cyan-text)" />
+              <span>HUD 全局预设（FTP / 心率 / 体重 / 平滑 / 单位 / 字段 / 强调色）</span>
+            </span>
+            <span className="text-micro text-[var(--text-muted)]">展开编辑</span>
+          </summary>
+          <div className="mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">默认 FTP (W)</span>
+                <input
+                  type="number"
+                  min={50}
+                  max={600}
+                  value={hudPresetDraft.ftp_w ?? 260}
+                  onChange={(e) => setHudPresetDraft({ ...hudPresetDraft, ftp_w: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">最大心率 (bpm)</span>
+                <input
+                  type="number"
+                  min={100}
+                  max={230}
+                  value={hudPresetDraft.max_hr_bpm ?? 190}
+                  onChange={(e) => setHudPresetDraft({ ...hudPresetDraft, max_hr_bpm: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">骑手体重 (kg)</span>
+                <input
+                  type="number"
+                  min={30}
+                  max={180}
+                  step={0.5}
+                  value={hudPresetDraft.rider_weight_kg ?? 68}
+                  onChange={(e) => setHudPresetDraft({ ...hudPresetDraft, rider_weight_kg: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">平滑窗口 (秒)</span>
+                <input
+                  type="number"
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  value={hudPresetDraft.sync_policy?.default_smooth_window_sec ?? 3.0}
+                  onChange={(e) =>
+                    setHudPresetDraft({
+                      ...hudPresetDraft,
+                      sync_policy: {
+                        ...(hudPresetDraft.sync_policy || {}),
+                        default_smooth_window_sec: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
+              <div className="flex items-center gap-2">
+                <span className="text-micro text-[var(--text-muted)]">单位制</span>
+                <div role="radiogroup" aria-label="HUD 单位制" className="inline-flex rounded-md border border-[var(--border-subtle)] p-0.5">
+                  {[
+                    ['metric', '公制 km/h·m'],
+                    ['imperial', '英制 mph·ft'],
+                  ].map(([uKey, uLabel]) => {
+                    const isMetric = (hudPresetDraft.units?.speed || 'km/h') !== 'mph';
+                    const active = (uKey === 'metric') === isMetric;
+                    return (
+                      <button
+                        key={uKey}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() =>
+                          setHudPresetDraft({
+                            ...hudPresetDraft,
+                            units:
+                              uKey === 'metric'
+                                ? { ...(hudPresetDraft.units || {}), speed: 'km/h', altitude: 'm', distance: 'km' }
+                                : { ...(hudPresetDraft.units || {}), speed: 'mph', altitude: 'ft', distance: 'mi' },
+                          })
+                        }
+                        className={cn(
+                          'rounded px-2 py-0.5 text-micro cursor-pointer transition',
+                          active ? 'bg-(--accent-cyan)/20 text-(--accent-cyan-text) font-medium' : 'text-[var(--text-secondary)]'
+                        )}
+                      >
+                        {uLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+                <span>强调色</span>
+                <input
+                  type="color"
+                  value={rgbaToHex(hudPresetDraft.layout?.accent_color)}
+                  onChange={(e) => {
+                    const alpha = Number(hudPresetDraft.layout?.accent_color?.[3] ?? 245);
+                    const nextRgba = hexToRgba(e.target.value, alpha);
+                    setHudPresetDraft({
+                      ...hudPresetDraft,
+                      layout: {
+                        ...(hudPresetDraft.layout || {}),
+                        accent_color: nextRgba,
+                        track_done_color: [nextRgba[0], nextRgba[1], nextRgba[2], 235],
+                      },
+                    });
+                  }}
+                  className="h-6 w-8 rounded border border-[var(--border-default)] bg-transparent cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
+              <div className="text-micro text-[var(--text-muted)]">显示字段开关</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {(
+                  [
+                    ['speed', '速度'],
+                    ['grade', '坡度'],
+                    ['elevation', '海拔'],
+                    ['distance', '里程'],
+                    ['route_map', '轨迹图'],
+                  ] as const
+                ).map(([fk, fl]) => (
+                  <label key={fk} className="inline-flex items-center gap-1 text-micro text-[var(--text-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(hudPresetDraft.fields?.[fk] ?? true)}
+                      onChange={(e) =>
+                        setHudPresetDraft({
+                          ...hudPresetDraft,
+                          fields: { ...(hudPresetDraft.fields || {}), [fk]: e.target.checked },
+                        })
+                      }
+                    />
+                    <span>{fl}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 pt-1">
+                {(
+                  [
+                    ['heart_rate', '心率'],
+                    ['power', '功率'],
+                    ['cadence', '踏频'],
+                  ] as const
+                ).map(([fk, fl]) => {
+                  const curVal = hudPresetDraft.fields?.[fk];
+                  const strVal = curVal === true ? 'true' : curVal === false ? 'false' : 'auto';
+                  return (
+                    <label key={fk} className="space-y-0.5 text-micro">
+                      <span className="text-[var(--text-muted)]">{fl}</span>
+                      <select
+                        value={strVal}
+                        onChange={(e) => {
+                          const v = e.target.value === 'true' ? true : e.target.value === 'false' ? false : 'auto';
+                          setHudPresetDraft({
+                            ...hudPresetDraft,
+                            fields: { ...(hudPresetDraft.fields || {}), [fk]: v },
+                          });
+                        }}
+                        className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 text-micro"
+                      >
+                        <option value="auto">自动</option>
+                        <option value="true">开启</option>
+                        <option value="false">关闭</option>
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await api.savePreset('hud', hudPresetDraft);
+                    await onRefreshPresets();
+                    onToast('已保存 HUD 全局预设', 'ok');
+                  } catch (e: any) {
+                    onToast(`保存 HUD 预设失败：${e.message}`, 'err');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1 text-xs font-medium text-slate-950 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="size-3" />
+                保存 HUD 预设
+              </button>
+            </div>
+          </div>
+        </details>
+      )}
+
+      {/* Collapsible Audio Mix Preset Editor (PUT /api/presets/audio) */}
+      {audioPresetDraft && (
+        <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs">
+          <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <Volume2 className="size-3.5 text-(--accent-amber-text)" />
+              <span>音频混音预设（目标 LUFS / 分组增益 / 高通 / BGM 闪避）</span>
+            </span>
+            <span className="text-micro text-[var(--text-muted)]">展开编辑</span>
+          </summary>
+          <div className="mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">目标 LUFS</span>
+                <input
+                  type="number"
+                  min={-24}
+                  max={-8}
+                  step={0.5}
+                  value={audioPresetDraft.master?.target_lufs ?? -14.0}
+                  onChange={(e) =>
+                    setAudioPresetDraft({
+                      ...audioPresetDraft,
+                      master: { ...(audioPresetDraft.master || {}), target_lufs: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">真峰值 dBTP</span>
+                <input
+                  type="number"
+                  min={-3}
+                  max={-0.5}
+                  step={0.1}
+                  value={audioPresetDraft.master?.target_tp ?? -1.2}
+                  onChange={(e) =>
+                    setAudioPresetDraft({
+                      ...audioPresetDraft,
+                      master: { ...(audioPresetDraft.master || {}), target_tp: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">BGM 基准 dB</span>
+                <input
+                  type="number"
+                  min={-20}
+                  max={3}
+                  step={0.5}
+                  value={audioPresetDraft.master?.bgm_base_db ?? -2.5}
+                  onChange={(e) =>
+                    setAudioPresetDraft({
+                      ...audioPresetDraft,
+                      master: { ...(audioPresetDraft.master || {}), bgm_base_db: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                />
+              </label>
+            </div>
+
+            {audioPresetDraft.groups && Object.keys(audioPresetDraft.groups).length > 0 && (
+              <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
+                <div className="flex flex-wrap gap-1">
+                  {Object.entries(audioPresetDraft.groups).map(([gk, gVal]: [string, any]) => (
+                    <button
+                      key={gk}
+                      type="button"
+                      onClick={() => setActiveAudioGroup(gk)}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-micro cursor-pointer transition',
+                        activeAudioGroup === gk
+                          ? 'border-(--accent-amber) bg-(--accent-amber)/15 text-(--accent-amber-text) font-medium'
+                          : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      )}
+                    >
+                      {String(gVal?.label || gk).split('（')[0]}
+                    </button>
+                  ))}
+                </div>
+                {audioPresetDraft.groups[activeAudioGroup] && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="space-y-0.5">
+                      <span className="text-micro text-[var(--text-muted)]">原声增益 dB</span>
+                      <input
+                        type="number"
+                        min={-30}
+                        max={6}
+                        step={0.5}
+                        value={audioPresetDraft.groups[activeAudioGroup].ambient_gain_db ?? -12}
+                        onChange={(e) =>
+                          setAudioPresetDraft({
+                            ...audioPresetDraft,
+                            groups: {
+                              ...audioPresetDraft.groups,
+                              [activeAudioGroup]: {
+                                ...audioPresetDraft.groups[activeAudioGroup],
+                                ambient_gain_db: Number(e.target.value),
+                              },
+                            },
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 tabular-nums text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-micro text-[var(--text-muted)]">高通 Hz</span>
+                      <input
+                        type="number"
+                        min={40}
+                        max={600}
+                        step={10}
+                        value={audioPresetDraft.groups[activeAudioGroup].highpass_hz ?? 200}
+                        onChange={(e) =>
+                          setAudioPresetDraft({
+                            ...audioPresetDraft,
+                            groups: {
+                              ...audioPresetDraft.groups,
+                              [activeAudioGroup]: {
+                                ...audioPresetDraft.groups[activeAudioGroup],
+                                highpass_hz: Number(e.target.value),
+                              },
+                            },
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 tabular-nums text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-micro text-[var(--text-muted)]">BGM 闪避 dB</span>
+                      <input
+                        type="number"
+                        min={-24}
+                        max={0}
+                        step={0.5}
+                        value={audioPresetDraft.groups[activeAudioGroup].bgm_duck_db ?? 0}
+                        onChange={(e) =>
+                          setAudioPresetDraft({
+                            ...audioPresetDraft,
+                            groups: {
+                              ...audioPresetDraft.groups,
+                              [activeAudioGroup]: {
+                                ...audioPresetDraft.groups[activeAudioGroup],
+                                bgm_duck_db: Number(e.target.value),
+                              },
+                            },
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 tabular-nums text-xs"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await api.savePreset('audio', audioPresetDraft);
+                    await onRefreshPresets();
+                    onToast('已保存音频混音预设', 'ok');
+                  } catch (e: any) {
+                    onToast(`保存音频预设失败：${e.message}`, 'err');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-amber)/90 hover:bg-(--accent-amber) px-3 py-1 text-xs font-medium text-slate-950 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="size-3" />
+                保存音频预设
+              </button>
+            </div>
+          </div>
+        </details>
       )}
 
       {/* Dedicated HUD Master Switch & External Transparent HUD Overlay (.mov/.webm) */}
@@ -793,6 +1251,7 @@ export function RenderExportPanel({
           </span>
           <input type="checkbox" checked={burnSubtitles} onChange={(e) => setBurnSubtitles(e.target.checked)} />
         </label>
+        <SubtitleEditor episode={episode} onRefresh={onRefresh} onToast={onToast} compact />
 
         {(enableRouteIntro || summaryPosition !== 'none' || episode.video_mode === 'touring_story') && (
           <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
@@ -889,7 +1348,7 @@ export function RenderExportPanel({
           }}
           className="rounded-xl bg-[var(--accent-orange)] py-2.5 text-xs font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
         >
-          渲染 720p 预览版 (vN)
+          {isVerticalMode ? '渲染 9:16 竖屏预览 (vertical-vN)' : '渲染 720p 预览版 (vN)'}
         </button>
         <button
           type="button"
@@ -899,7 +1358,7 @@ export function RenderExportPanel({
           }}
           className="rounded-xl border border-(--accent-emerald)/40 bg-(--accent-emerald)/15 py-2.5 text-xs font-medium text-(--accent-emerald-text) hover:bg-(--accent-emerald)/25 cursor-pointer"
         >
-          渲染 2K 终版 (final-vN)
+          {isVerticalMode ? '渲染 9:16 竖屏终版 (vertical-vN)' : '渲染 2K 终版 (final-vN)'}
         </button>
       </div>
 
@@ -942,24 +1401,42 @@ export function RenderExportPanel({
               ))}
             </select>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={remuxDisableBgm}
-                onChange={(e) => setRemuxDisableBgm(e.target.checked)}
-              />
-              <span>输出纯破风无 BGM 版</span>
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={remuxDisableBgm}
+                  onChange={(e) => setRemuxDisableBgm(e.target.checked)}
+                />
+                <span>纯破风无 BGM</span>
+              </label>
+              {!remuxDisableBgm && (
+                <label className="inline-flex items-center gap-1 text-micro text-[var(--text-muted)]">
+                  <span>起播(s)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={remuxBgmStart}
+                    onChange={(e) => setRemuxBgmStart(e.target.value)}
+                    placeholder="自动"
+                    className="w-16 rounded-md border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-micro text-[var(--text-primary)]"
+                  />
+                </label>
+              )}
+            </div>
             <button
               type="button"
               disabled={remuxBusy || !remuxSource}
               onClick={async () => {
                 setRemuxBusy(true);
                 try {
+                  const parsedStart = remuxBgmStart.trim() !== '' ? Math.max(0, Number(remuxBgmStart)) : undefined;
                   const r = await api.remuxAudio(episode.name, {
                     source_export: remuxSource,
                     bgm_filename: remuxDisableBgm ? undefined : remuxBgm || undefined,
+                    bgm_start_sec: Number.isFinite(parsedStart) ? parsedStart : undefined,
                     disable_bgm: remuxDisableBgm,
                     bgm_auto_level: true,
                   });
@@ -1036,10 +1513,17 @@ export function RenderExportPanel({
             type="text"
             value={vertHeadline}
             onChange={(e) => setVertHeadline(e.target.value)}
-            placeholder="可选顶部标题（默认期次名）"
+            placeholder="可选顶部主标题（默认期次名）"
             className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-xs"
           />
         </div>
+        <input
+          type="text"
+          value={vertSubline}
+          onChange={(e) => setVertSubline(e.target.value)}
+          placeholder="可选副标题（留空使用实测相机或通用骑行高光文案）"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-xs"
+        />
         <label className="flex items-center justify-between gap-2 rounded-lg border border-(--accent-violet)/25 bg-[var(--surface-0)]/60 px-2.5 py-1.5 text-xs cursor-pointer select-none">
           <span className="font-medium text-(--accent-violet-text)">
             9:16 叠悬浮胶囊 HUD <span className="font-mono text-micro text-(--accent-violet-text)/75">(vertical_pill)</span>
@@ -1066,7 +1550,8 @@ export function RenderExportPanel({
               const res = await api.exportVertical(episode.name, {
                 layout: vertLayout,
                 target_duration_sec: vertDur,
-                headline: vertHeadline || undefined,
+                headline: vertHeadline.trim() || undefined,
+                subline: vertSubline.trim() || undefined,
                 color_preset: activeGradeKey,
                 use_hud: vertUseHud,
                 hud_style: vertUseHud ? 'vertical_pill' : undefined,
