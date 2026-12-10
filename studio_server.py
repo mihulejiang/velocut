@@ -312,6 +312,7 @@ def _validate_bgm_filename(bgm_val: Any) -> Optional[str]:
 
 
 MAX_JSON_BODY_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_SRT_BYTES = 2 * 1024 * 1024  # 2 MB
 
 
 def _open_in_file_manager(target: Path) -> None:
@@ -743,6 +744,42 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     prompt_text = _build_ai_handoff_prompt(ep_name)
                     self._send_json({"ok": True, "episode": ep_name, "prompt": prompt_text})
                     return
+                if sub == "/subtitles":
+                    ep_dir = episode_store.get_episode_dir(ep_name)
+                    if not ep_dir.is_dir():
+                        raise FileNotFoundError(f"期次目录不存在：{ep_name}")
+                    analysis_dir = ep_dir / "01_analysis"
+                    chosen_srt: Optional[Path] = None
+                    for cand_name in ("subtitles.srt", "subtitles_timeline.srt", "subtitles_draft.srt"):
+                        cand = analysis_dir / cand_name
+                        if cand.is_file():
+                            chosen_srt = cand
+                            break
+                    if chosen_srt is not None:
+                        content = chosen_srt.read_text(encoding="utf-8-sig", errors="replace")
+                        cues = voiceover.parse_srt_file(chosen_srt)
+                        self._send_json(
+                            {
+                                "ok": True,
+                                "exists": True,
+                                "source": chosen_srt.name,
+                                "rel_path": config.safe_rel_path(chosen_srt),
+                                "content": content,
+                                "cue_count": len(cues),
+                            }
+                        )
+                    else:
+                        self._send_json(
+                            {
+                                "ok": True,
+                                "exists": False,
+                                "source": None,
+                                "rel_path": None,
+                                "content": "",
+                                "cue_count": 0,
+                            }
+                        )
+                    return
 
             self._send_json({"error": f"Unknown GET endpoint: {path}"}, HTTPStatus.NOT_FOUND)
         except PermissionError as exc:
@@ -875,6 +912,21 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if m_ep:
                 ep_name = urllib.parse.unquote(m_ep.group(1))
                 sub = m_ep.group(2)
+
+                if sub == "/rename":
+                    new_name = str(body.get("new_name") or body.get("name") or "").strip()
+                    if not new_name:
+                        raise ValueError("缺少新期次名称（new_name）")
+                    if ORCHESTRATOR.is_episode_running(ep_name):
+                        raise RuntimeError(f"期次 {ep_name} 有在途任务运行中，请先中止或等待完成后再重命名")
+                    res = episode_store.rename_episode(ep_name, new_name)
+                    ORCHESTRATOR.rename_episode_state(ep_name, res["new_name"])
+                    ORCHESTRATOR.bus.publish(
+                        "episode_updated",
+                        {"episode": res["new_name"], "old_episode": ep_name, "action": "episode_renamed"},
+                    )
+                    self._send_json({"ok": True, **res})
+                    return
 
                 if sub == "/raw-clip/proxy":
                     proxy = raw_preview.ensure_preview_proxy(ep_name, body.get("file"))
@@ -1292,10 +1344,54 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **res})
                 return
 
+            m_srt = re.match(r"^/api/episodes/([^/]+)/subtitles$", path)
+            if m_srt:
+                ep_name = urllib.parse.unquote(m_srt.group(1))
+                ep_dir = episode_store.get_episode_dir(ep_name)
+                if not ep_dir.is_dir():
+                    raise FileNotFoundError(f"期次目录不存在：{ep_name}")
+                content = body.get("content")
+                if not isinstance(content, str):
+                    raise ValueError("subtitles content 必须为 UTF-8 字符串")
+                normalized = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+                encoded = normalized.encode("utf-8")
+                if len(encoded) > MAX_SRT_BYTES:
+                    raise ValueError(f"SRT 字幕体积超过上限（最大 {MAX_SRT_BYTES // (1024 * 1024)} MB）")
+                ep_state = episode_store.get_episode_state(ep_name)
+                raw_dirs = [Path(ep_state["raw_dir"])] if ep_state.get("raw_dir") else None
+                srt_path = ep_dir / "01_analysis" / "subtitles.srt"
+                config.assert_not_raw_write(srt_path, raw_dirs=raw_dirs)
+                srt_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_srt = srt_path.with_name(f".subtitles.{os.getpid()}.{threading.get_ident()}.tmp")
+                try:
+                    tmp_srt.write_bytes(encoded)
+                    os.replace(tmp_srt, srt_path)
+                except Exception:
+                    try:
+                        tmp_srt.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+                cues = voiceover.parse_srt_file(srt_path)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "subtitles_saved"})
+                self._send_json(
+                    {
+                        "ok": True,
+                        "exists": True,
+                        "source": srt_path.name,
+                        "rel_path": config.safe_rel_path(srt_path),
+                        "cue_count": len(cues),
+                        "bytes": len(encoded),
+                    }
+                )
+                return
+
             m_settings = re.match(r"^/api/episodes/([^/]+)/settings$", path)
             if m_settings:
                 ep_name = urllib.parse.unquote(m_settings.group(1))
                 kwargs: Dict[str, Any] = {}
+                if "raw_dir" in body and body["raw_dir"] is not None:
+                    kwargs["raw_dir"] = str(body["raw_dir"])
                 if "use_hud" in body and body["use_hud"] is not None:
                     kwargs["use_hud"] = bool(body["use_hud"])
                 if "hud_style" in body:
@@ -1315,6 +1411,15 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     kwargs["outro_fade_sec"] = float(body["outro_fade_sec"])
                 if "disable_bgm" in body and body["disable_bgm"] is not None:
                     kwargs["disable_bgm"] = bool(body["disable_bgm"])
+                if "bgm_start_sec" in body:
+                    raw_bs = body["bgm_start_sec"]
+                    if raw_bs is None or str(raw_bs).strip() == "":
+                        kwargs["bgm_start_sec"] = None
+                    else:
+                        kwargs["bgm_start_sec"] = float(raw_bs)
+                if "freeframe_policy" in body:
+                    raw_ff = body["freeframe_policy"]
+                    kwargs["freeframe_policy"] = "" if raw_ff is None else str(raw_ff).strip()
                 if "burn_subtitles" in body and body["burn_subtitles"] is not None:
                     kwargs["burn_subtitles"] = bool(body["burn_subtitles"])
                 if "title_card" in body and body["title_card"] is not None:
@@ -1353,6 +1458,50 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except Exception as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def do_DELETE(self) -> None:
+        if not self._is_allowed_origin(check_origin=True):
+            self._send_json({"error": "Forbidden origin or host"}, HTTPStatus.FORBIDDEN)
+            return
+
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        try:
+            m_bgm = re.match(r"^/api/bgm/([^/]+)$", path)
+            if m_bgm:
+                raw_fn = urllib.parse.unquote(m_bgm.group(1))
+                safe_fn = _validate_bgm_filename(raw_fn)
+                if not safe_fn:
+                    raise ValueError("缺少 BGM 文件名")
+                res = beat_sync.delete_custom_bgm_file(safe_fn)
+                self._send_json({"ok": True, **res, "catalog": beat_sync.list_bgm_catalog()})
+                return
+
+            m_ep = re.match(r"^/api/episodes/([^/]+)/?$", path)
+            if m_ep:
+                ep_name = urllib.parse.unquote(m_ep.group(1))
+                if ORCHESTRATOR.is_episode_running(ep_name):
+                    raise RuntimeError(f"期次 {ep_name} 有在途任务运行中，请先中止或等待完成后再删除")
+                res = episode_store.delete_episode(ep_name)
+                ORCHESTRATOR.clear_episode_state(ep_name)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "episode_deleted"})
+                self._send_json({"ok": True, **res})
+                return
+
+            self._send_json({"error": f"Unknown DELETE endpoint: {path}"}, HTTPStatus.NOT_FOUND)
+        except PermissionError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+        except FileExistsError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
+        except FileNotFoundError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except RuntimeError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.CONFLICT)
         except Exception as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 

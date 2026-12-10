@@ -263,6 +263,8 @@ export interface BgmTrack {
   bitrate_kbps: number;
   estimated_bpm: number;
   exists?: boolean;
+  is_local_upload?: boolean;
+  is_custom?: boolean;
 }
 
 export interface VelotraceAthlete {
@@ -341,6 +343,8 @@ export interface EpisodeDetail {
   summary_position?: 'after_intro' | 'outro' | 'none' | string;
   outro_fade_sec?: number;
   disable_bgm?: boolean;
+  bgm_start_sec?: number | null;
+  freeframe_policy?: 'continue_flat' | 'skip_freeframe' | null;
   burn_subtitles?: boolean | null;
   title_card?: { enabled: boolean; title?: string; subtitle?: string } | null;
   custom_hud_mov?: string | null;
@@ -442,4 +446,13 @@ export interface PresetsBundle {
     default_mode: string;
     modes: VideoModeMeta[];
   };
+}
+
+export interface SubtitlesResponse {
+  ok: boolean;
+  exists: boolean;
+  source: string | null;
+  rel_path: string | null;
+  content: string;
+  cue_count: number;
 }

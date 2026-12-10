@@ -33,9 +33,11 @@ from PIL import Image
 from pipeline import config as _config
 from pipeline.beat_sync import list_bgm_catalog
 from pipeline.config import (
+    BGM_DIR,
     FFMPEG_BIN,
     FFPROBE_BIN,
     assert_not_raw_write,
+    detect_camera_label,
     emit_progress,
     load_json,
     next_version_path,
@@ -885,6 +887,9 @@ def generate_publish_kit(
                 )
 
     tel_summary = (telemetry or {}).get("summary") if isinstance(telemetry, dict) else None
+    media_inv = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
+    camera_label = detect_camera_label(media_inv)
+    pov_suffix = f"{camera_label} 纯享破风第一视角" if camera_label else "骑行第一视角纯享破风"
 
     # 4. 组装 Markdown 与 JSON 发布包
     md_lines = [
@@ -894,7 +899,7 @@ def generate_publish_kit(
         f"- **生成时间**：`{now_iso()}`",
         "",
         "## 一、建议标题（可直接选用或微调）",
-        f"1. `{episode_name.replace('_', ' ')} | Insta360 GO Ultra 纯享破风第一视角`",
+        f"1. `{episode_name.replace('_', ' ')} | {pov_suffix}`",
         f"2. `全原速通透 HDR 骑行实录 · {episode_name.replace('_', ' ')}`",
         "",
         "## 二、视频章节时间戳（YouTube / B 站简介直贴）",
@@ -947,27 +952,26 @@ def generate_publish_kit(
     kit_md_path = export_dir / "publish_kit.md"
     kit_json_path = export_dir / "publish_kit.json"
     assert_not_raw_write(kit_md_path, raw_dirs=raw_dirs)
-    kit_md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    md_text = "\n".join(md_lines) + "\n"
+    kit_md_path.write_text(md_text, encoding="utf-8")
     save_json(kit_json_path, kit_data, raw_dirs=raw_dirs)
-    return kit_data
+    return {**kit_data, "markdown_content": md_text}
 
 
-def _probe_audio_sample_rate(audio_path: Path, default: int = 48000) -> int:
-    """使用 ffprobe 检测音频流实际采样率，失败时回退至 default。"""
+def _probe_audio_info(audio_path: Path, default_sr: int = 48000) -> tuple[int, float | None]:
+    """使用 ffprobe 一次性探测音频流采样率与真实时长（秒），失败时返回 (default_sr, None)。"""
     if not audio_path.is_file():
-        return default
+        return default_sr, None
     try:
         proc = subprocess.run(
             [
                 FFPROBE_BIN,
                 "-v",
                 "quiet",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=sample_rate",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
                 str(audio_path),
             ],
             stdout=subprocess.PIPE,
@@ -976,14 +980,54 @@ def _probe_audio_sample_rate(audio_path: Path, default: int = 48000) -> int:
             timeout=5.0,
             check=False,
         )
-        lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-        if proc.returncode == 0 and lines:
-            sr = int(float(lines[0]))
-            if sr > 0:
-                return sr
-    except (OSError, ValueError, subprocess.SubprocessError):
+        if proc.returncode == 0 and (proc.stdout or "").strip():
+            info = json.loads(proc.stdout)
+            streams = info.get("streams") or []
+            fmt = info.get("format") or {}
+            as_ = next((s for s in streams if s.get("codec_type") == "audio"), {})
+            sr_raw = as_.get("sample_rate")
+            sr = int(float(sr_raw)) if sr_raw else default_sr
+            if sr <= 0:
+                sr = default_sr
+            dur_raw = fmt.get("duration") or as_.get("duration")
+            dur = float(dur_raw) if dur_raw not in (None, "", "N/A") else None
+            if dur is not None and dur <= 0:
+                dur = None
+            return sr, dur
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError):
         pass
-    return default
+    return default_sr, None
+
+
+def _probe_audio_sample_rate(audio_path: Path, default: int = 48000) -> int:
+    """使用 ffprobe 检测音频流实际采样率，失败时回退至 default。"""
+    sr, _ = _probe_audio_info(audio_path, default_sr=default)
+    return sr
+
+
+def _parse_fcpxml_overlap_frames(trans: str, fps: int) -> int:
+    """解析转场字符串对应的重叠帧数，与 episode_store / renderer 的 xfade 规则严格对齐。"""
+    low = str(trans or "").strip().lower()
+    if not low or low.startswith("fade_in"):
+        return 0
+    if any(
+        k in low
+        for k in (
+            "dissolve",
+            "crossfade",
+            "smoothleft",
+            "smoothright",
+            "smoothup",
+            "smoothdown",
+            "fadeblack",
+            "wipeleft",
+            "wiperight",
+        )
+    ):
+        md = re.search(r"([0-9]+(?:\.[0-9]+)?)", low)
+        dur_sec = min(0.8, max(0.12, float(md.group(1)) if md else 0.25))
+        return max(2, int(round(dur_sec * fps)))
+    return 0
 
 
 def export_fcpxml(
@@ -1033,40 +1077,61 @@ def export_fcpxml(
         }
         asset_id_counter += 1
 
-    bgm_meta = shotlist.get("bgm") or {}
-    bgm_asset: dict[str, Any] | None = None
-    if bgm_meta.get("file"):
-        bgm_p = Path(str(bgm_meta["file"]))
-        bgm_sr = _probe_audio_sample_rate(bgm_p, default=48000)
-        bgm_asset = {
-            "id": f"r{asset_id_counter}",
-            "name": str(bgm_meta.get("track") or bgm_p.name),
-            "src": "file://" + quote(str(bgm_p.resolve())),
-            "dur_frames": max(fps * 120, int(round(float(shotlist.get("actual_total_sec", 120.0)) * fps))),
-            "audio_rate": bgm_sr,
-        }
-        asset_id_counter += 1
-
-    total_frames = 0
-    spine_lines: list[str] = []
-    offset_frames = 0
-
+    # 预先计算每镜帧数与转场重叠帧数，确保 sequence 与 BGM 音轨时长与成片严格一致
+    shot_frames_plan: list[tuple[int, int, int]] = []  # (start_frames, n_frames, overlap_frames)
+    calc_offset = 0
     for idx, s in enumerate(shots):
-        fname = str(s.get("filename") or "")
-        asset = assets[fname]
         start_frames = max(0, int(round(float(s.get("start_sec", 0.0)) * fps)))
         n_frames = int(
             s.get("n_frames")
             or max(fps, round(max(1.0, float(s.get("end_sec", 4.0)) - float(s.get("start_sec", 0.0))) * fps))
         )
-        trans = str(s.get("transition_in", "beat_cut"))
-        if idx > 0 and "dissolve" in trans:
-            md = re.search(r"([0-9]+(?:\.[0-9]+)?)", trans)
-            d_frames = max(2, int(round((float(md.group(1)) if md else 0.25) * fps)))
-            half = d_frames // 2
+        overlap = 0
+        if idx > 0:
+            raw_ov = _parse_fcpxml_overlap_frames(str(s.get("transition_in", "beat_cut")), fps)
+            if raw_ov > 0:
+                prev_n = shot_frames_plan[-1][1]
+                max_ov = max(0, min(calc_offset, prev_n - 1, n_frames - 1))
+                overlap = min(raw_ov, max_ov)
+        calc_offset = max(0, calc_offset - overlap) + n_frames
+        shot_frames_plan.append((start_frames, n_frames, overlap))
+    total_frames = calc_offset
+
+    disable_bgm = bool(state.get("disable_bgm", False))
+    bgm_meta = shotlist.get("bgm") or {}
+    bgm_asset: dict[str, Any] | None = None
+    if not disable_bgm and bgm_meta.get("file"):
+        bgm_p = Path(str(bgm_meta["file"]))
+        if not bgm_p.is_file() and (BGM_DIR / bgm_p.name).is_file():
+            bgm_p = BGM_DIR / bgm_p.name
+        bgm_sr, probed_dur_sec = _probe_audio_info(bgm_p, default_sr=48000)
+        if probed_dur_sec is None:
+            beats_disk = load_json(ep_dir / "01_analysis" / "beats.json", default=None)
+            if isinstance(beats_disk, dict) and beats_disk.get("duration_sec"):
+                probed_dur_sec = float(beats_disk["duration_sec"])
+        if probed_dur_sec is None:
+            probed_dur_sec = max(1.0, total_frames / float(fps))
+        bgm_dur_frames = max(fps, int(round(probed_dur_sec * fps)))
+        bgm_asset = {
+            "id": f"r{asset_id_counter}",
+            "name": str(bgm_meta.get("track") or bgm_p.name),
+            "src": "file://" + quote(str(bgm_p.resolve())),
+            "dur_frames": bgm_dur_frames,
+            "audio_rate": bgm_sr,
+        }
+        asset_id_counter += 1
+
+    spine_lines: list[str] = []
+    offset_frames = 0
+
+    for idx, (s, (start_frames, n_frames, overlap)) in enumerate(zip(shots, shot_frames_plan)):
+        fname = str(s.get("filename") or "")
+        asset = assets[fname]
+        if idx > 0 and overlap > 0:
+            offset_frames = max(0, offset_frames - overlap)
             spine_lines.append(
-                f'            <transition name="Cross Dissolve" offset="{max(0, offset_frames - half)}/{fps}s" '
-                f'duration="{d_frames}/{fps}s">'
+                f'            <transition name="Cross Dissolve" offset="{offset_frames}/{fps}s" '
+                f'duration="{overlap}/{fps}s">'
                 f'<filter-video ref="r_dissolve" name="Cross Dissolve"/></transition>'
             )
 
@@ -1081,19 +1146,21 @@ def export_fcpxml(
         if note_text:
             spine_lines.append(f"              <note>{note_text}</note>")
         if idx == 0 and bgm_asset is not None:
-            bgm_start_f = max(0, int(round(float(bgm_meta.get("bgm_start_sec", 0.0)) * fps)))
-            total_est_f = sum(
-                int(sh.get("n_frames") or round(max(1.0, float(sh.get("end_sec", 4.0)) - float(sh.get("start_sec", 0.0))) * fps))
-                for sh in shots
+            eff_bgm_start_sec = (
+                float(state["bgm_start_sec"])
+                if state.get("bgm_start_sec") is not None
+                else float(bgm_meta.get("bgm_start_sec", 0.0) or 0.0)
             )
+            bgm_start_f = max(0, int(round(eff_bgm_start_sec * fps)))
+            avail_bgm_f = max(fps, bgm_asset["dur_frames"] - bgm_start_f) if bgm_asset["dur_frames"] > bgm_start_f else total_frames
+            bgm_clip_dur_f = min(total_frames, avail_bgm_f)
             spine_lines.append(
                 f'              <asset-clip ref="{bgm_asset["id"]}" lane="-1" offset="{start_frames}/{fps}s" '
                 f'name="{xml_escape(bgm_asset["name"])}" start="{bgm_start_f}/{fps}s" '
-                f'duration="{total_est_f}/{fps}s" role="music"/>'
+                f'duration="{bgm_clip_dur_f}/{fps}s" role="music"/>'
             )
         spine_lines.append("            </asset-clip>")
         offset_frames += n_frames
-        total_frames = offset_frames
 
     res_lines = [
         f'    <format id="r1" name="FFVideoFormat{out_h}p{fps}" frameDuration="1/{fps}s" '
@@ -1355,6 +1422,26 @@ def _send_to_system_trash(path: Path) -> None:
             ) from exc
 
     raise RuntimeError("缺少 send2trash 依赖，无法移到系统回收站（请安装 requirements-desktop.txt）")
+
+
+def move_path_to_trash(path: Path, prefix: str = "") -> str:
+    """将文件或目录移到系统废纸篓（支持 TRASH_DIR 测试隔离与 send2trash / macOS Finder 回退）。"""
+    resolved = path.resolve()
+    trash_dir = TRASH_DIR
+    if trash_dir is None:
+        _send_to_system_trash(resolved)
+        return resolved.name
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    base_name = f"{prefix}{resolved.name}" if prefix else resolved.name
+    dest = trash_dir / base_name
+    if dest.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if resolved.is_dir():
+            dest = trash_dir / f"{base_name}-{stamp}"
+        else:
+            dest = trash_dir / f"{prefix}{resolved.stem}-{stamp}{resolved.suffix}"
+    shutil.move(str(resolved), str(dest))
+    return dest.name
 
 
 def _export_file(ep_dir: Path, filename: Any) -> Path:

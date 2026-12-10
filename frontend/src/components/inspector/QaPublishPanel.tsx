@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ClipboardCopy, Sparkles } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
-import { api } from '../../api';
+import { api, mediaUrl } from '../../api';
 import { currentReviewPreview } from '../../review';
 import { cn, StatusPill, StudioDialog } from '../ui';
 import { SuggestionBox } from '../SuggestionBox';
@@ -10,14 +10,18 @@ export function QaPublishPanel({
   episode,
   onRefresh,
   onOpenTimeline,
+  onOpenLightbox,
   onToast,
 }: {
   episode: EpisodeDetail;
   onRefresh: () => Promise<void>;
   onOpenTimeline: () => void;
+  onOpenLightbox?: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [kitMdText, setKitMdText] = useState('');
+  const [copiedKit, setCopiedKit] = useState(false);
   const [cleanupPlan, setCleanupPlan] = useState<{
     items: Array<{ name: string; rel_path: string; size_mb: number; safe: boolean; reason: string }>;
     total_mb: number;
@@ -37,7 +41,37 @@ export function QaPublishPanel({
     setExportPlan(null);
     setExportSelected([]);
     setTrashConfirmOpen(false);
+    setCopiedKit(false);
   }, [episode.name]);
+
+  useEffect(() => {
+    const pk = episode.publish_kit;
+    if (!pk) {
+      setKitMdText('');
+      return;
+    }
+    if (typeof pk.markdown_content === 'string' && pk.markdown_content.length > 0) {
+      setKitMdText(pk.markdown_content);
+      return;
+    }
+    const mdRel = pk.md_rel_path || pk.markdown_rel_path;
+    if (!mdRel) {
+      setKitMdText('');
+      return;
+    }
+    let active = true;
+    fetch(mediaUrl(mdRel))
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((txt) => {
+        if (active) setKitMdText(txt);
+      })
+      .catch(() => {
+        if (active) setKitMdText('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [episode.name, episode.publish_kit?.generated_at, episode.publish_kit?.markdown_content, episode.publish_kit?.md_rel_path, episode.publish_kit?.markdown_rel_path]);
 
   const loadExportPlan = async () => {
     setBusy(true);
@@ -188,7 +222,10 @@ export function QaPublishPanel({
           onClick={async () => {
             setBusy(true);
             try {
-              await api.generatePublishKit(episode.name, { export_filename: latestExport?.filename, include_fcpxml: true });
+              const r = await api.generatePublishKit(episode.name, { export_filename: latestExport?.filename, include_fcpxml: true });
+              if (r.publish_kit?.markdown_content) {
+                setKitMdText(r.publish_kit.markdown_content);
+              }
               onToast('已生成发布文案、封面帧与 FCPXML 工程', 'ok');
               await onRefresh();
             } catch (e: any) {
@@ -202,7 +239,79 @@ export function QaPublishPanel({
           <Sparkles className="size-3.5 text-[var(--accent-cyan)]" />
           {latestExport ? `生成 / 刷新 ${latestExport.filename} 发布包` : '生成 / 刷新发布包'}
         </button>
-        {episode.publish_kit?.music_credit?.attribution_text && (
+
+        {/* Cover Thumbnails Grid */}
+        {Array.isArray(episode.publish_kit?.covers) && episode.publish_kit.covers.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-micro text-[var(--text-muted)]">
+              高光封面候选帧（{episode.publish_kit.covers.length} 张 · 点击查看大图）
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {episode.publish_kit.covers.map((cov: any, idx: number, arr: any[]) => (
+                <button
+                  key={cov.name || idx}
+                  type="button"
+                  onClick={() =>
+                    onOpenLightbox?.(
+                      arr.map((x: any) => ({
+                        url: mediaUrl(x.rel_path),
+                        title: `封面 ${x.index ?? ''} · ${x.label || x.name}`,
+                        caption: x.rel_path,
+                      })),
+                      idx
+                    )
+                  }
+                  className="group relative aspect-video overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black cursor-pointer"
+                >
+                  <img
+                    src={mediaUrl(cov.rel_path)}
+                    alt={cov.label || cov.name || `封面 ${idx + 1}`}
+                    width={180}
+                    height={101}
+                    loading="lazy"
+                    className="size-full object-cover group-hover:scale-105 transition duration-200"
+                  />
+                  <span className="absolute bottom-1 start-1 rounded bg-black/75 px-1 py-[1px] text-micro font-mono text-white">
+                    #{cov.index ?? idx + 1}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Online publish_kit.md Preview & One-Click Copy */}
+        {kitMdText && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-micro font-medium text-[var(--text-secondary)]">
+                发布文案预览（publish_kit.md）
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(kitMdText);
+                    setCopiedKit(true);
+                    onToast('已复制 publish_kit.md 全部文案到剪贴板', 'ok');
+                    setTimeout(() => setCopiedKit(false), 2000);
+                  } catch {
+                    onToast('剪贴板受限，请直接选中下方文案手动复制', 'info');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1 text-micro font-semibold text-slate-950 cursor-pointer shrink-0"
+              >
+                {copiedKit ? <Check className="size-3" /> : <ClipboardCopy className="size-3" />}
+                <span>{copiedKit ? '已复制' : '一键复制文案'}</span>
+              </button>
+            </div>
+            <pre className="studio-scroll max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-micro leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words m-0">
+              {kitMdText}
+            </pre>
+          </div>
+        )}
+
+        {!kitMdText && episode.publish_kit?.music_credit?.attribution_text && (
           <div className="rounded-lg bg-[var(--surface-0)] p-2.5 text-xs font-mono text-[var(--text-secondary)]">
             {episode.publish_kit.music_credit.attribution_text}
           </div>

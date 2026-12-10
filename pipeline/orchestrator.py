@@ -301,6 +301,29 @@ class MultiAgentOrchestrator:
         except Exception:
             pass
 
+    def is_episode_running(self, episode_name: str) -> bool:
+        """检查指定期次当前是否有在途多智能体任务。"""
+        with self._lock:
+            return episode_name in self._active_runs
+
+    def rename_episode_state(self, old_name: str, new_name: str) -> None:
+        """期次重命名后同步迁移内存中的智能体状态与日志缓存。"""
+        with self._lock:
+            if old_name in self._agent_states:
+                self._agent_states[new_name] = self._agent_states.pop(old_name)
+            if old_name in self._logs:
+                logs = self._logs.pop(old_name)
+                for entry in logs:
+                    if isinstance(entry, dict) and entry.get("episode") == old_name:
+                        entry["episode"] = new_name
+                self._logs[new_name] = logs
+
+    def clear_episode_state(self, episode_name: str) -> None:
+        """期次删除后清理内存中的智能体状态与日志缓存。"""
+        with self._lock:
+            self._agent_states.pop(episode_name, None)
+            self._logs.pop(episode_name, None)
+
     def start_run(
         self,
         episode_name: str,
@@ -524,6 +547,7 @@ class MultiAgentOrchestrator:
                     bgm_filename=bgm_file,
                     video_mode=video_mode,
                     overwrite_active=True,
+                    freeframe_policy=options.get("freeframe_policy"),
                     progress_cb=cb,
                 )
                 artifacts.extend(["01_analysis/shotlist_active.json", "01_analysis/shotlist_active.md"])
@@ -749,31 +773,54 @@ class MultiAgentOrchestrator:
                 summary = f"单智能体 {agent_id} 执行完毕"
 
             elif effective_mode == "stage1":
-                self._emit_log(episode_name, run_id, "orchestrator", "Stage 1 启动：并发运行 MediaTelemetryInspector + MusicBeatArchitect")
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_ins = pool.submit(self._execute_single_agent, episode_name, run_id, "media_inspector", options)
-                    f_mus = pool.submit(
-                        self._execute_single_agent,
-                        episode_name,
-                        run_id,
-                        "music_architect",
-                        {**options, "align_shotlist": False},
-                    )
-                    ins_res = f_ins.result()
-                    mus_res = f_mus.result()
+                ep_state_s1 = episode_store.get_episode_state(episode_name)
+                ep_dir_s1 = episode_store.get_episode_dir(episode_name)
+                existing_inv = config.load_json(ep_dir_s1 / "01_analysis" / "media_inventory.json", default=None)
+                existing_beats = config.load_json(ep_dir_s1 / "01_analysis" / "beats.json", default=None)
+                if options.get("resume_after_freeframe") and isinstance(existing_inv, dict) and existing_inv.get("clips"):
+                    self._emit_log(episode_name, run_id, "orchestrator", "沿用已有素材体检结果，按选定 FreeFrame 策略继续编排分镜...")
+                    ins_res = {"inventory": existing_inv}
+                    if isinstance(existing_beats, dict) and existing_beats.get("file"):
+                        mus_res = {"beats": existing_beats}
+                    else:
+                        mus_res = self._execute_single_agent(
+                            episode_name,
+                            run_id,
+                            "music_architect",
+                            {**options, "align_shotlist": False},
+                        )
+                else:
+                    self._emit_log(episode_name, run_id, "orchestrator", "Stage 1 启动：并发运行 MediaTelemetryInspector + MusicBeatArchitect")
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        f_ins = pool.submit(self._execute_single_agent, episode_name, run_id, "media_inspector", options)
+                        f_mus = pool.submit(
+                            self._execute_single_agent,
+                            episode_name,
+                            run_id,
+                            "music_architect",
+                            {**options, "align_shotlist": False},
+                        )
+                        ins_res = f_ins.result()
+                        mus_res = f_mus.result()
 
                 self._raise_if_cancelled(episode_name)
-                if ins_res.get("inventory", {}).get("episode_config", {}).get("freeframe_detected"):
+                ep_state_s1 = episode_store.get_episode_state(episode_name)
+                ff_policy = str(options.get("freeframe_policy") or ep_state_s1.get("freeframe_policy") or "").strip().lower() or None
+                ff_detected = bool(ins_res.get("inventory", {}).get("episode_config", {}).get("freeframe_detected"))
+                if ff_detected and ff_policy not in ("continue_flat", "skip_freeframe"):
                     status = "waiting_gate"
-                    summary = "检测到 FreeFrame 未固化视频，已暂停等待用户选择预处理方案"
+                    summary = "检测到 FreeFrame 未固化视频，已暂停等待用户选择处理策略（按标准平面继续 / 跳过疑似 FreeFrame 片段）"
                     self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
                 else:
+                    if ff_detected and ff_policy in ("continue_flat", "skip_freeframe"):
+                        p_label = "按标准平面继续编排" if ff_policy == "continue_flat" else "跳过疑似 FreeFrame 片段继续"
+                        self._emit_log(episode_name, run_id, "orchestrator", f"已应用 FreeFrame 策略：{p_label}", level="info")
                     bgm_name = Path(mus_res["beats"]["file"]).name if mus_res.get("beats", {}).get("file") else None
                     self._execute_single_agent(
                         episode_name,
                         run_id,
                         "visual_director",
-                        {**options, "bgm_filename": bgm_name},
+                        {**options, "bgm_filename": bgm_name, "freeframe_policy": ff_policy},
                     )
                     self._raise_if_cancelled(episode_name)
                     self._execute_single_agent(

@@ -1,9 +1,22 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Play, Search, Upload, VolumeX } from 'lucide-react';
+import { Play, Save, Search, Trash2, Upload, VolumeX } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail } from '../../types';
 import { api, fmtTime, mediaUrl } from '../../api';
-import { cn } from '../ui';
+import { cn, StudioDialog } from '../ui';
 import { WaveSurferTrack } from '../WaveSurferTrack';
+
+function extractDropSeconds(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  for (const d of raw) {
+    const val =
+      typeof d === 'object' && d !== null
+        ? Number((d as Record<string, unknown>).quantized_sec ?? (d as Record<string, unknown>).time_sec)
+        : Number(d);
+    if (Number.isFinite(val) && val > 0) out.push(val);
+  }
+  return out;
+}
 
 export function BgmLibraryPanel({
   episode,
@@ -22,11 +35,14 @@ export function BgmLibraryPanel({
   const fileInputId = useId();
   const titleInputId = useId();
   const artistInputId = useId();
+  const bgmStartId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [bgmSearch, setBgmSearch] = useState('');
   const [bgmScene, setBgmScene] = useState('all');
   const [auditionFile, setAuditionFile] = useState('');
+  const [bgmStartInput, setBgmStartInput] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<BgmTrack | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadArtist, setUploadArtist] = useState('');
@@ -34,6 +50,12 @@ export function BgmLibraryPanel({
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const prevEpisodeRef = useRef(episode.name);
+
+  useEffect(() => {
+    setBgmStartInput(
+      episode.bgm_start_sec !== null && episode.bgm_start_sec !== undefined ? String(episode.bgm_start_sec) : ''
+    );
+  }, [episode.name, episode.bgm_start_sec]);
 
   useEffect(() => {
     const bound = episode.shotlist?.bgm?.file?.split(/[\\/]/).pop() || episode.beats_summary?.file?.split(/[\\/]/).pop() || '';
@@ -44,6 +66,37 @@ export function BgmLibraryPanel({
       setAuditionFile((prev) => prev || bound);
     }
   }, [episode.name, episode.shotlist?.bgm?.file, episode.beats_summary?.file]);
+
+  const dropSeconds = useMemo(
+    () => extractDropSeconds(episode.beats_summary?.drop_points),
+    [episode.beats_summary?.drop_points]
+  );
+  const strongBeatSec = Number(episode.beats_summary?.strong_beat_interval_sec) || 0.8;
+  const beatsFilename = episode.beats_summary?.file?.split(/[\\/]/).pop() || '';
+  const isAuditionAnalyzed = Boolean(episode.beats_summary && (!beatsFilename || beatsFilename === auditionFile));
+  const autoStartHint = Number(
+    episode.shotlist?.bgm?.bgm_start_sec ?? episode.beats_summary?.selected_bgm_start_sec ?? 0
+  );
+
+  const handleSaveBgmStart = async (nextVal: string) => {
+    setBusy(true);
+    try {
+      const trimmed = nextVal.trim();
+      const parsed = trimmed === '' ? null : Math.max(0, Number(trimmed));
+      if (parsed !== null && !Number.isFinite(parsed)) {
+        onToast('请输入有效的起播秒数（>= 0）', 'err');
+        return;
+      }
+      await api.updateEpisodeSettings(episode.name, { bgm_start_sec: parsed });
+      setBgmStartInput(parsed === null ? '' : String(parsed));
+      onToast(parsed === null ? '已恢复自动 BGM 起播点' : `已保存 BGM 起播点：${parsed.toFixed(1)}s`, 'ok');
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const scenes = useMemo(() => {
     const m = new Map<string, string>();
@@ -240,7 +293,12 @@ export function BgmLibraryPanel({
               分析强拍并绑定
             </button>
           </div>
-          <WaveSurferTrack audioUrl={mediaUrl(`assets/bgm/${auditionFile}`)} height={52} />
+          <WaveSurferTrack
+            audioUrl={mediaUrl(`assets/bgm/${auditionFile}`)}
+            height={52}
+            strongBeatSec={isAuditionAnalyzed ? strongBeatSec : undefined}
+            dropPoints={isAuditionAnalyzed ? dropSeconds : []}
+          />
           {episode.beats_summary && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-micro tabular-nums text-[var(--text-secondary)]">
               {episode.beats_summary.bpm && (
@@ -248,9 +306,9 @@ export function BgmLibraryPanel({
                   {episode.beats_summary.bpm} BPM
                 </span>
               )}
-              {Array.isArray(episode.beats_summary.drop_points) && episode.beats_summary.drop_points.length > 0 && (
+              {dropSeconds.length > 0 && (
                 <span className="rounded-full border border-(--accent-amber)/30 bg-(--accent-amber)/10 px-1.5 py-0.5 text-(--accent-amber-text)">
-                  Drop {episode.beats_summary.drop_points[0]}s
+                  Drop {dropSeconds[0].toFixed(1)}s
                 </span>
               )}
               {Array.isArray(episode.beats_summary.breakdowns) && episode.beats_summary.breakdowns.length > 0 && (
@@ -270,6 +328,45 @@ export function BgmLibraryPanel({
               )}
             </div>
           )}
+
+          {/* Persistent BGM start offset control */}
+          <div className="flex items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] pt-2 text-xs">
+            <label htmlFor={bgmStartId} className="text-micro text-[var(--text-secondary)] shrink-0">
+              BGM 起播点 (秒)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id={bgmStartId}
+                name="bgm_start_sec"
+                type="number"
+                min={0}
+                step={0.1}
+                value={bgmStartInput}
+                onChange={(e) => setBgmStartInput(e.target.value)}
+                placeholder={`自动 (${autoStartHint.toFixed(1)}s)`}
+                className="w-28 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-micro text-[var(--text-primary)]"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleSaveBgmStart(bgmStartInput)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro font-medium hover:border-[var(--accent-orange)] disabled:opacity-45 cursor-pointer"
+              >
+                <Save className="size-2.5" />
+                保存
+              </button>
+              {episode.bgm_start_sec !== null && episode.bgm_start_sec !== undefined && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleSaveBgmStart('')}
+                  className="rounded-lg border border-[var(--border-subtle)] px-1.5 py-1 text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer"
+                >
+                  自动
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -320,6 +417,7 @@ export function BgmLibraryPanel({
           const isBound =
             episode.beats_summary?.file?.endsWith(t.filename) || episode.shotlist?.bgm?.file?.endsWith(t.filename);
           const isAud = auditionFile === t.filename;
+          const isCustom = Boolean(t.is_custom || t.is_local_upload || t.scene_id === 'user_local');
           return (
             <div
               key={t.filename}
@@ -339,26 +437,95 @@ export function BgmLibraryPanel({
                         当期绑定
                       </span>
                     )}
+                    {isCustom && (
+                      <span className="rounded-full bg-(--accent-cyan)/12 border border-(--accent-cyan)/30 px-1.5 py-[1px] text-micro text-(--accent-cyan-text)">
+                        自定义
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-[var(--text-secondary)]">
                     {t.artist} · <span className="tabular-nums">{fmtTime(t.duration_sec)}</span> ·{' '}
                     <span className="tabular-nums">{Math.round(t.bitrate_kbps)}k</span> · {t.license}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAuditionFile(t.filename)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-micro font-medium hover:border-[var(--accent-cyan)] shrink-0 cursor-pointer"
-                >
-                  <Play className="size-2.5 fill-current" />
-                  波形试听
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAuditionFile(t.filename)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-micro font-medium hover:border-[var(--accent-cyan)] cursor-pointer"
+                  >
+                    <Play className="size-2.5 fill-current" />
+                    波形试听
+                  </button>
+                  {isCustom && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`删除自定义 BGM ${t.title}`}
+                      title="删除自定义上传曲目"
+                      onClick={() => setDeleteTarget(t)}
+                      className="inline-flex size-6 items-center justify-center rounded-lg border border-(--accent-rose)/35 bg-(--accent-rose)/10 text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  )}
+                </div>
               </div>
               {t.scene_fit && <p className="text-micro text-[var(--text-muted)] line-clamp-2">{t.scene_fit}</p>}
             </div>
           );
         })}
       </div>
+
+      <StudioDialog
+        open={Boolean(deleteTarget)}
+        preventClose={busy}
+        onClose={() => setDeleteTarget(null)}
+        title="确认删除自定义 BGM"
+        subtitle="仅删除你自行上传到曲库的音频副本，不影响内置合规曲目与任何原始素材"
+      >
+        {deleteTarget && (
+          <div className="space-y-4 w-[min(400px,80vw)]">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs space-y-1">
+              <div className="font-medium text-[var(--text-primary)]">{deleteTarget.title}</div>
+              <div className="font-mono text-micro text-[var(--text-muted)] truncate">{deleteTarget.filename}</div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                data-dialog-autofocus
+                disabled={busy}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const target = deleteTarget;
+                  setBusy(true);
+                  try {
+                    await api.deleteBgm(target.filename);
+                    if (auditionFile === target.filename) setAuditionFile('');
+                    setDeleteTarget(null);
+                    onToast(`已删除自定义 BGM：${target.title}`, 'ok');
+                    await onRefreshBgm();
+                  } catch (err: any) {
+                    onToast(`删除失败：${err.message}`, 'err');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
+              >
+                {busy ? '删除中…' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        )}
+      </StudioDialog>
     </>
   );
 }

@@ -54,7 +54,7 @@ export function TimelineStudio({
     const rel = bgmRelPath(episode);
     return rel ? mediaUrl(rel) : '';
   }, [episode]);
-  const bgmStart = Number(episode?.shotlist?.bgm?.bgm_start_sec || 0);
+  const bgmStart = Number(episode?.bgm_start_sec ?? episode?.shotlist?.bgm?.bgm_start_sec ?? 0);
 
   // 'draft' plays the shotlist live; otherwise the filename of an export.
   const [source, setSource] = useState<string>('draft');

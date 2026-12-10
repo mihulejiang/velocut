@@ -206,7 +206,13 @@ function AgentFlowNode({ data, selected }: NodeProps) {
             {!ep?.media_inventory ? (
               <span className="text-[var(--text-muted)]">待体检</span>
             ) : ep.media_inventory.episode_config?.freeframe_detected ? (
-              <span className="text-(--accent-amber-text)">需预处理</span>
+              ep.freeframe_policy === 'continue_flat' ? (
+                <span className="text-(--accent-cyan-text)">已放行 · 平面</span>
+              ) : ep.freeframe_policy === 'skip_freeframe' ? (
+                <span className="text-(--accent-cyan-text)">已放行 · 跳FF</span>
+              ) : (
+                <span className="text-(--accent-amber-text)">待选处理策略</span>
+              )
             ) : (
               <span className="text-(--accent-emerald-text)">机内直出 ✓</span>
             )}

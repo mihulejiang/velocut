@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Save, Star, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, Eye, EyeOff, Plus, Save, Star, Trash2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, ShotItem, ShotlistDoc } from '../../types';
 import { api, fmtTime } from '../../api';
 import { cn, StatusPill } from '../ui';
@@ -33,12 +33,14 @@ export function ShotlistGatePanel({
   bgmTracks,
   colorPresets,
   onRefresh,
+  onRunStage,
   onToast,
 }: {
   episode: EpisodeDetail;
   bgmTracks: BgmTrack[];
   colorPresets: Record<string, Record<string, any>>;
   onRefresh: () => Promise<void>;
+  onRunStage?: (mode: 'stage1' | 'stage2' | 'stage3', options?: Record<string, any>) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const [draft, setDraft] = useState<ShotlistDoc | null>(null);
@@ -152,6 +154,61 @@ export function ShotlistGatePanel({
           <div className="text-xs font-medium text-(--accent-emerald-text)">全 1.0x · 零假ND</div>
         </div>
       </div>
+
+      {/* FreeFrame Waiting Gate Reminder */}
+      {Boolean(episode.media_inventory?.episode_config?.freeframe_detected) && !episode.freeframe_policy && (
+        <div className="rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 p-3 space-y-2 text-xs">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="size-4 text-(--accent-amber-text) shrink-0 mt-0.5" />
+            <div>
+              <div className="font-medium text-(--accent-amber-text)">检测到疑似 FreeFrame / 8:7 / 4:3 素材，阶段 1 已暂停</div>
+              <div className="text-micro text-[var(--text-secondary)]">请选择处理策略后继续自动编排分镜并进入闸门 1：</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api.updateEpisodeSettings(episode.name, { freeframe_policy: 'continue_flat' });
+                  onToast('已设为「按标准平面继续编排」，继续运行阶段 1…', 'ok');
+                  await onRefresh();
+                  onRunStage?.('stage1', { freeframe_policy: 'continue_flat', resume_after_freeframe: true });
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-lg bg-(--accent-amber) px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            >
+              按标准平面继续编排
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api.updateEpisodeSettings(episode.name, { freeframe_policy: 'skip_freeframe' });
+                  onToast('已设为「跳过疑似 FreeFrame 片段」，继续运行阶段 1…', 'ok');
+                  await onRefresh();
+                  onRunStage?.('stage1', { freeframe_policy: 'skip_freeframe', resume_after_freeframe: true });
+                } catch (e: any) {
+                  onToast(e.message, 'err');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              className="rounded-lg border border-(--accent-amber)/50 bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/15 disabled:opacity-50 cursor-pointer"
+            >
+              跳过疑似 FreeFrame 片段继续
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Action Bar */}
       <div className="flex flex-wrap items-center gap-1.5">
