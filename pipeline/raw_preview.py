@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 import uuid
@@ -38,16 +39,31 @@ def _get_cached_env() -> dict[str, Any]:
 
 
 def resolve_raw_clip(episode_name: str, filename: Any) -> Path:
-    """按文件名找到期次登记过的原片；不在清单里、不在 raw_dir 内或不是视频时拒绝。"""
+    """按文件名或安全相对路径找到期次登记过的原片；不在清单里、不在 raw_dir 内或不是视频时拒绝。"""
     fname = str(filename or "").strip()
-    if not fname or "/" in fname or "\\" in fname or fname.startswith("."):
+    if (
+        not fname
+        or "\\" in fname
+        or "\x00" in fname
+        or fname.startswith("/")
+        or fname.startswith(".")
+        or ".." in fname.split("/")
+        or any(seg == "" or seg.startswith(".") for seg in fname.split("/"))
+    ):
         raise ValueError("请提供期次素材清单中的原片文件名")
     ep_dir = get_episode_dir(episode_name)
     inventory = load_json(ep_dir / "01_analysis" / "media_inventory.json", default=None)
     clips = inventory.get("clips") if isinstance(inventory, dict) else None
     if not isinstance(clips, list):
         raise FileNotFoundError("尚未生成素材清单，请先运行素材体检")
-    clip = next((c for c in clips if isinstance(c, dict) and c.get("filename") == fname), None)
+    clip = next(
+        (
+            c
+            for c in clips
+            if isinstance(c, dict) and (c.get("filename") == fname or c.get("rel_path") == fname)
+        ),
+        None,
+    )
     if clip is None:
         raise FileNotFoundError(f"素材清单中没有该片段：{fname}")
 
@@ -56,7 +72,7 @@ def resolve_raw_clip(episode_name: str, filename: Any) -> Path:
     if not raw_dir_text:
         raise PermissionError("期次未登记原片目录")
     raw_root = Path(raw_dir_text).resolve()
-    candidate = Path(str(clip.get("abs_path") or (raw_root / fname))).resolve()
+    candidate = Path(str(clip.get("abs_path") or (raw_root / str(clip.get("rel_path") or fname)))).resolve()
     try:
         candidate.relative_to(raw_root)
     except ValueError as exc:
@@ -73,9 +89,18 @@ def ensure_preview_proxy(episode_name: str, filename: Any) -> Path:
     source = resolve_raw_clip(episode_name, filename)
     ep_dir = get_episode_dir(episode_name)
     state = get_episode_state(episode_name)
+    raw_root = Path(str(state.get("raw_dir") or "")).resolve() if state.get("raw_dir") else None
     raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
     out_dir = ep_dir / "02_work" / "preview_proxy"
-    out_path = out_dir / f"{source.stem}-{PROXY_WIDTH}.mp4"
+    proxy_name = f"{source.stem}-{PROXY_WIDTH}.mp4"
+    if raw_root is not None and source.parent.resolve() != raw_root:
+        try:
+            rel_key = source.resolve().relative_to(raw_root).as_posix()
+        except ValueError:
+            rel_key = str(source)
+        tag = hashlib.sha1(rel_key.encode("utf-8")).hexdigest()[:8]
+        proxy_name = f"{source.stem}-{tag}-{PROXY_WIDTH}.mp4"
+    out_path = out_dir / proxy_name
     assert_not_raw_write(out_path, raw_dirs=raw_dirs)
     if out_path.is_file() and out_path.stat().st_mtime >= source.stat().st_mtime:
         return out_path

@@ -96,6 +96,10 @@ export interface ShotItem {
   audio_group?: string;
   /** 单镜调色预设；不填时渲染按幕次/备注关键词在整期日光与落日预设间自动选择。 */
   color_preset?: string;
+  /** 单镜静音开关（开启后该镜原声置静音）。 */
+  mute?: boolean;
+  /** 单镜原声音量微调（dB，范围 -24 到 +12）。 */
+  volume_db?: number;
   notes?: string;
 }
 
@@ -304,6 +308,61 @@ export interface VelotraceActivitySummary {
   sensors: string[];
 }
 
+export interface VelotraceRecentActivity {
+  id: string;
+  name: string;
+  start_time?: string | null;
+  distance_m: number;
+  elevation_gain_m?: number | null;
+  moving_time_s?: number | null;
+  activity_type?: string;
+}
+
+export interface TelemetrySpeedPoint {
+  t_rel_sec: number;
+  utc_iso?: string | null;
+  epoch_sec?: number | null;
+  speed_kmh: number;
+  grade_pct: number;
+  elevation_m?: number | null;
+  distance_km?: number | null;
+}
+
+export interface TelemetrySpeedSeriesResponse {
+  ok: boolean;
+  episode_name: string;
+  total_points: number;
+  returned_points: number;
+  duration_sec: number;
+  start_utc?: string | null;
+  start_epoch_sec?: number | null;
+  max_speed_kmh: number;
+  series: TelemetrySpeedPoint[];
+  sync_candidates?: Array<{
+    event_type: string;
+    t_rel_sec: number;
+    utc_iso?: string | null;
+    speed_before_kmh?: number;
+    speed_at_event_kmh?: number;
+    speed_after_kmh?: number;
+    description?: string;
+  }>;
+}
+
+export interface CustomCoverRecord {
+  name: string;
+  filename?: string;
+  version?: number;
+  rel_path: string;
+  mtime?: string | null;
+  video_filename?: string;
+  time_sec?: number;
+  title?: string;
+  subtitle?: string;
+  show_metrics?: boolean;
+  metrics_text?: string;
+}
+
 /** 03_export/highlights-vN：逐镜头调色短片，带校正后的拍摄时间，供 VeloTrace 路线影片按时间落位。 */
 export interface HighlightExport {
   name: string;
@@ -348,6 +407,7 @@ export interface EpisodeDetail {
   burn_subtitles?: boolean | null;
   title_card?: { enabled: boolean; title?: string; subtitle?: string } | null;
   custom_hud_mov?: string | null;
+  excluded_clips?: string[];
   style_note?: string;
   velotrace?: VelotraceLink | null;
   highlight_exports?: HighlightExport[];
@@ -387,6 +447,7 @@ export interface EpisodeDetail {
   shotlist_filename?: string | null;
   beats_summary?: Record<string, any> | null;
   exports?: ExportRecord[];
+  custom_covers?: CustomCoverRecord[];
   publish_kit?: Record<string, any> | null;
   fcpxml_files?: Array<{ name: string; rel_path: string }>;
   production_log_md?: string;

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import re
 import shutil
 import subprocess
+import uuid
 
 _STDLIB_SUBPROCESS_RUN = subprocess.run
 
@@ -28,7 +31,7 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from pipeline import config as _config
 from pipeline.beat_sync import list_bgm_catalog
@@ -39,11 +42,13 @@ from pipeline.config import (
     assert_not_raw_write,
     detect_camera_label,
     emit_progress,
+    load_hud_config,
     load_json,
     next_version_path,
     now_iso,
     safe_rel_path,
     save_json,
+    system_font_candidates,
 )
 from pipeline.episode_store import (
     append_production_log,
@@ -958,6 +963,351 @@ def generate_publish_kit(
     return {**kit_data, "markdown_content": md_text}
 
 
+def _load_cover_font(size: int, *, cjk: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """加载跨平台中英文字体（macOS / Windows / Linux 兜底）。"""
+    hud_cfg = load_hud_config()
+    fonts_cfg = hud_cfg.get("fonts", {}) if isinstance(hud_cfg, dict) else {}
+    if cjk:
+        candidates = [
+            fonts_cfg.get("cjk"),
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            fonts_cfg.get("fallback"),
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            *system_font_candidates("cjk"),
+            *system_font_candidates("primary"),
+        ]
+    else:
+        candidates = [
+            fonts_cfg.get("primary"),
+            fonts_cfg.get("mono"),
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "/System/Library/Fonts/SFNSMono.ttf",
+            fonts_cfg.get("fallback"),
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            *system_font_candidates("primary"),
+            *system_font_candidates("mono"),
+        ]
+    for path_str in candidates:
+        if path_str and Path(str(path_str)).is_file():
+            try:
+                return ImageFont.truetype(str(path_str), size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def _probe_video_duration_sec(video_path: Path, *, episode_name: str) -> float | None:
+    """用 ffprobe 读取成片真实时长（秒），用于将自定义封面截帧时间钳制在合法范围内。"""
+    proc = _run_qa_cmd(
+        [
+            FFPROBE_BIN,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(video_path),
+        ],
+        episode_name=episode_name,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        dur = float((proc.stdout or "").strip())
+    except (TypeError, ValueError):
+        return None
+    return dur if math.isfinite(dur) and dur > 0 else None
+
+
+def _sanitize_cover_line(text: Any, max_chars: int) -> str:
+    cleaned = re.sub(r"[\r\n\t]+", " ", str(text or ""))
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[: max(1, max_chars - 1)].rstrip() + "…"
+    return cleaned
+
+
+def _fit_text_and_font(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    max_width: int,
+    start_size: int,
+    min_size: int,
+    *,
+    cjk: bool = True,
+) -> tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont, tuple[int, int, int, int]]:
+    """自适应缩放字号并在必要时以省略号截断文本，确保在横屏与 9:16 竖屏下均不越界。"""
+    sz = max(min_size, int(start_size))
+    font = _load_cover_font(sz, cjk=cjk)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    while (bbox[2] - bbox[0]) > max_width and sz > min_size:
+        sz = max(min_size, int(sz * 0.88))
+        font = _load_cover_font(sz, cjk=cjk)
+        bbox = draw.textbbox((0, 0), text, font=font)
+
+    fitted = text
+    if (bbox[2] - bbox[0]) > max_width and len(fitted) > 2:
+        lo, hi = 1, len(fitted)
+        best = fitted[:1] + "…"
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = fitted[:mid].rstrip() + "…"
+            cb = draw.textbbox((0, 0), cand, font=font)
+            if (cb[2] - cb[0]) <= max_width:
+                best = cand
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        fitted = best
+        bbox = draw.textbbox((0, 0), fitted, font=font)
+    return fitted, font, bbox
+
+
+def generate_custom_cover(
+    episode_name: str,
+    *,
+    video_filename: str | None = None,
+    time_sec: float = 0.0,
+    title: str = "",
+    subtitle: str = "",
+    show_metrics: bool = False,
+) -> dict[str, Any]:
+    """从指定成片精确截取目标帧，叠加可选底部渐变 + 标题/副标题/骑行数据，递增存至 03_export/covers/custom_cover-vN.jpg。"""
+    if isinstance(time_sec, bool):
+        raise ValueError("time_sec 不能为布尔值")
+    try:
+        ts_raw = float(time_sec or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"time_sec 必须为有效数值：{time_sec!r}") from exc
+    if not math.isfinite(ts_raw) or ts_raw < 0.0:
+        raise ValueError(f"time_sec 必须为非负有限数值：{time_sec!r}")
+
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+    export_dir = ep_dir / "03_export"
+    state = get_episode_state(episode_name)
+    raw_dirs = [Path(state["raw_dir"])] if state.get("raw_dir") else None
+
+    target_video: Path | None = None
+    if video_filename and str(video_filename).strip():
+        target_video = _export_file(ep_dir, video_filename)
+    else:
+        for kind in ("final", "preview", "vertical"):
+            versions = []
+            for candidate in export_dir.glob(f"{kind}-v*.mp4"):
+                match = re.fullmatch(rf"{kind}-v(\d+)\.mp4", candidate.name)
+                if match and candidate.is_file():
+                    versions.append((int(match.group(1)), candidate))
+            if versions:
+                target_video = max(versions)[1]
+                break
+    if target_video is None or not target_video.is_file():
+        raise FileNotFoundError("当前期次尚无可用成片，请先渲染预览或终版")
+
+    dur_sec = _probe_video_duration_sec(target_video, episode_name=episode_name)
+    ts = min(ts_raw, max(0.0, dur_sec - 0.05)) if dur_sec is not None else ts_raw
+    covers_dir = export_dir / "covers"
+    assert_not_raw_write(covers_dir, raw_dirs=raw_dirs)
+    covers_dir.mkdir(parents=True, exist_ok=True)
+
+    out_jpg = next_version_path(covers_dir, "custom_cover", ".jpg")
+    assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
+    tmp_raw = covers_dir / f".raw_frame_{os.getpid()}_{uuid.uuid4().hex[:6]}.jpg"
+    tmp_out = covers_dir / f".tmp_{out_jpg.name}.{uuid.uuid4().hex[:6]}.jpg"
+    assert_not_raw_write(tmp_raw, raw_dirs=raw_dirs)
+    assert_not_raw_write(tmp_out, raw_dirs=raw_dirs)
+
+    def _extract_at(seek_sec: float) -> bool:
+        proc = _run_qa_cmd(
+            [
+                FFMPEG_BIN,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{max(0.0, seek_sec):.3f}",
+                "-i",
+                str(target_video),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                str(tmp_raw),
+            ],
+            episode_name=episode_name,
+            text=False,
+        )
+        return proc.returncode == 0 and tmp_raw.is_file() and tmp_raw.stat().st_size > 0
+
+    try:
+        ok = _extract_at(ts)
+        if not ok and ts > 0.2:
+            ok = _extract_at(max(0.0, ts - 0.5))
+        if not ok:
+            ok = _extract_at(0.0)
+        if not ok:
+            raise RuntimeError(f"无法从 {target_video.name} @ {ts:.2f}s 抽取视频帧")
+
+        with Image.open(tmp_raw) as im:
+            base = im.convert("RGBA")
+        w, h = base.size
+
+        clean_title = _sanitize_cover_line(title, 60)
+        clean_sub = _sanitize_cover_line(subtitle, 100)
+        metrics_text = ""
+        if show_metrics:
+            tel = load_json(ep_dir / "01_analysis" / "telemetry_summary.json", default=None)
+            st = (tel.get("summary") or tel) if isinstance(tel, dict) else None
+            if isinstance(st, dict):
+                parts: list[str] = []
+                if st.get("total_distance_km") is not None:
+                    parts.append(f"{float(st['total_distance_km']):.1f} KM")
+                avg_v = st.get("moving_avg_speed_kmh")
+                if avg_v is None:
+                    avg_v = st.get("avg_speed_kmh")
+                if avg_v is not None:
+                    parts.append(f"AVG {float(avg_v):.1f} KM/H")
+                ascent = st.get("total_ascent_m")
+                if ascent is None:
+                    ascent = st.get("elevation_gain_m")
+                if ascent is not None:
+                    parts.append(f"+{int(round(float(ascent)))} M")
+                metrics_text = "  ·  ".join(parts)
+
+        if clean_title or clean_sub or metrics_text:
+            # 半透明底部渐变暗晕（底部 38% 高度，平滑过渡不遮挡画面主体）
+            grad_h = max(48, int(round(h * 0.38)))
+            alpha_col = np.linspace(0.0, 218.0, grad_h, dtype=np.float32)
+            alpha_col = np.clip((alpha_col / 218.0) ** 1.35 * 218.0, 0, 220).astype(np.uint8)
+            grad_arr = np.zeros((grad_h, w, 4), dtype=np.uint8)
+            grad_arr[:, :, 0] = 6
+            grad_arr[:, :, 1] = 10
+            grad_arr[:, :, 2] = 18
+            grad_arr[:, :, 3] = alpha_col[:, None]
+            grad_img = Image.fromarray(grad_arr)
+
+            overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            overlay.paste(grad_img, (0, h - grad_h))
+            draw = ImageDraw.Draw(overlay)
+
+            base_dim = min(w, h)
+            pad_x = max(20, int(round(w * 0.045)))
+            pad_bottom = max(20, int(round(h * 0.05)))
+            max_text_w = max(80, w - pad_x * 2)
+
+            cursor_y = h - pad_bottom
+
+            if metrics_text:
+                pill_pad_x = max(10, int(round(base_dim * 0.02)))
+                pill_pad_y = max(5, int(round(base_dim * 0.012)))
+                fitted_met, f_met, mb = _fit_text_and_font(
+                    draw,
+                    metrics_text,
+                    max(60, max_text_w - pill_pad_x * 2),
+                    max(14, int(round(base_dim * 0.030))),
+                    11,
+                    cjk=False,
+                )
+                metrics_text = fitted_met
+                mw, mh = mb[2] - mb[0], mb[3] - mb[1]
+                pill_h = mh + pill_pad_y * 2
+                y0 = cursor_y - pill_h
+                draw.rounded_rectangle(
+                    [(pad_x, y0), (min(w - pad_x, pad_x + mw + pill_pad_x * 2), cursor_y)],
+                    radius=max(6, pill_h // 4),
+                    fill=(15, 23, 42, 190),
+                    outline=(249, 115, 22, 220),
+                    width=max(1, base_dim // 480),
+                )
+                draw.text(
+                    (pad_x + pill_pad_x, y0 + pill_pad_y - mb[1]),
+                    fitted_met,
+                    font=f_met,
+                    fill=(255, 214, 153, 250),
+                )
+                cursor_y = y0 - max(10, int(round(base_dim * 0.02)))
+
+            if clean_sub:
+                fitted_sub, f_sub, sb = _fit_text_and_font(
+                    draw,
+                    clean_sub,
+                    max_text_w,
+                    max(16, int(round(base_dim * 0.036))),
+                    12,
+                    cjk=True,
+                )
+                clean_sub = fitted_sub
+                sh = sb[3] - sb[1]
+                sy = cursor_y - sh
+                draw.text((pad_x + 2, sy + 2 - sb[1]), fitted_sub, font=f_sub, fill=(0, 0, 0, 170))
+                draw.text((pad_x, sy - sb[1]), fitted_sub, font=f_sub, fill=(226, 232, 240, 240))
+                cursor_y = sy - max(10, int(round(base_dim * 0.02)))
+
+            if clean_title:
+                bar_h = max(3, int(round(base_dim * 0.006)))
+                bar_w = max(56, int(round(w * 0.09)))
+                bar_y = cursor_y - bar_h
+                draw.rectangle([(pad_x, bar_y), (pad_x + bar_w, cursor_y)], fill=(249, 115, 22, 245))
+                cursor_y = bar_y - max(10, int(round(base_dim * 0.018)))
+
+                fitted_title, f_title, tb = _fit_text_and_font(
+                    draw,
+                    clean_title,
+                    max_text_w,
+                    max(22, int(round(base_dim * 0.072))),
+                    15,
+                    cjk=True,
+                )
+                clean_title = fitted_title
+                th = tb[3] - tb[1]
+                ty = cursor_y - th
+                draw.text((pad_x + 3, ty + 3 - tb[1]), fitted_title, font=f_title, fill=(0, 0, 0, 185))
+                draw.text((pad_x, ty - tb[1]), fitted_title, font=f_title, fill=(255, 255, 255, 252))
+
+            composed = Image.alpha_composite(base, overlay).convert("RGB")
+        else:
+            composed = base.convert("RGB")
+
+        composed.save(tmp_out, format="JPEG", quality=92)
+        os.replace(tmp_out, out_jpg)
+    finally:
+        tmp_raw.unlink(missing_ok=True)
+        tmp_out.unlink(missing_ok=True)
+
+    rel_p = safe_rel_path(out_jpg)
+    append_production_log(
+        episode_name,
+        f"生成自定义封面 `{out_jpg.name}`",
+        (
+            f"- **来源成片**：`{target_video.name}` @ `{ts:.2f}s`\n"
+            f"- **叠字内容**：标题 `{clean_title or '无'}` / 副标题 `{clean_sub or '无'}` / 数据 `{metrics_text or '关闭'}`\n"
+            f"- **输出路径**：`{rel_p}`"
+        ),
+    )
+    return {
+        "name": out_jpg.name,
+        "filename": out_jpg.name,
+        "rel_path": rel_p,
+        "video_filename": target_video.name,
+        "time_sec": round(ts, 3),
+        "title": clean_title,
+        "subtitle": clean_sub,
+        "show_metrics": bool(show_metrics),
+        "metrics_text": metrics_text,
+        "width": w,
+        "height": h,
+        "created_at": now_iso(),
+    }
+
+
 def _probe_audio_info(audio_path: Path, default_sr: int = 48000) -> tuple[int, float | None]:
     """使用 ffprobe 一次性探测音频流采样率与真实时长（秒），失败时返回 (default_sr, None)。"""
     if not audio_path.is_file():
@@ -1056,6 +1406,8 @@ def export_fcpxml(
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
             clip_lookup[str(c.get("filename", ""))] = c
+            if c.get("rel_path"):
+                clip_lookup[str(c.get("rel_path"))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
     # 收集唯一资源

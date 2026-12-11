@@ -131,6 +131,8 @@ def plan_highlight_clips(
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
             clip_lookup[str(c.get("filename", ""))] = c
+            if c.get("rel_path"):
+                clip_lookup[str(c.get("rel_path"))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
     offset_sec, offset_verified = _verified_offset(ep_dir)

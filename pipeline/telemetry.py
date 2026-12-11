@@ -961,6 +961,79 @@ def analyze_episode_telemetry(
     return result
 
 
+def get_telemetry_speed_series(episode_name: str, max_points: int = 360) -> dict[str, Any]:
+    """抽稀返回遥测时间戳、相对秒数、速度 km/h 与坡度序列，供前端可视化 HUD 对表曲线渲染。"""
+    ep_dir = get_episode_dir(episode_name)
+    if not ep_dir.is_dir():
+        raise FileNotFoundError(f"期次目录不存在：{episode_name}")
+
+    state = get_episode_state(episode_name)
+    analysis_dir = ep_dir / "01_analysis"
+    pts_cache = load_json(analysis_dir / "telemetry_points.json", default=None)
+    points: list[dict[str, Any]] = []
+    if isinstance(pts_cache, dict) and isinstance(pts_cache.get("points"), list):
+        points = pts_cache["points"]
+    elif state.get("telemetry_file") and Path(str(state["telemetry_file"])).is_file():
+        parsed = parse_telemetry_file(str(state["telemetry_file"]))
+        points = parsed["points"]
+    else:
+        raise FileNotFoundError("未找到已解析的遥测数据，请先解析 .fit / .gpx 文件")
+
+    if not points:
+        raise ValueError("遥测轨迹点为空，无法绘制速度曲线")
+
+    # 兼容外部构造或旧缓存缺少 t_rel_sec 的轨迹点，按首点 epoch_sec 补齐相对秒数
+    base_epoch = points[0].get("epoch_sec")
+    norm_points: list[dict[str, Any]] = []
+    for idx, p in enumerate(points):
+        if p.get("t_rel_sec") is not None:
+            norm_points.append(p)
+        else:
+            p_copy = dict(p)
+            if base_epoch is not None and p.get("epoch_sec") is not None:
+                p_copy["t_rel_sec"] = round(float(p["epoch_sec"]) - float(base_epoch), 3)
+            else:
+                p_copy["t_rel_sec"] = float(idx)
+            norm_points.append(p_copy)
+    points = norm_points
+
+    eff_max = max(30, min(1200, int(max_points or 360)))
+    sampled = _downsample_points(points, max_points=eff_max)
+
+    tel_summary = load_json(analysis_dir / "telemetry_summary.json", default=None)
+    sync_candidates = (
+        tel_summary.get("sync_candidates")
+        if isinstance(tel_summary, dict) and isinstance(tel_summary.get("sync_candidates"), list)
+        else _detect_sync_candidates(points)
+    )
+
+    duration_sec = max(0.0, float(points[-1].get("t_rel_sec") or 0.0) - float(points[0].get("t_rel_sec") or 0.0))
+    speeds = [float(p.get("speed_kmh") or 0.0) for p in points]
+    series = [
+        {
+            "t_rel_sec": round(float(p.get("t_rel_sec") or 0.0), 2),
+            "utc_iso": p.get("utc_iso"),
+            "epoch_sec": p.get("epoch_sec"),
+            "speed_kmh": round(float(p.get("speed_kmh") or 0.0), 2),
+            "grade_pct": round(float(p.get("grade_pct") or 0.0), 2),
+            "elevation_m": p.get("elevation_m"),
+            "distance_km": p.get("distance_km"),
+        }
+        for p in sampled
+    ]
+    return {
+        "episode_name": episode_name,
+        "total_points": len(points),
+        "returned_points": len(series),
+        "duration_sec": round(duration_sec, 2),
+        "start_utc": points[0].get("utc_iso"),
+        "start_epoch_sec": points[0].get("epoch_sec"),
+        "max_speed_kmh": round(max(speeds) if speeds else 0.0, 1),
+        "series": series,
+        "sync_candidates": sync_candidates,
+    }
+
+
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     hud_cfg = load_hud_config()
     fonts_cfg = hud_cfg.get("fonts", {})
@@ -1105,7 +1178,14 @@ def verify_hud_sync_events(
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
             clip_lookup[c.get("filename", "")] = c
+            if c.get("rel_path"):
+                clip_lookup[str(c.get("rel_path"))] = c
             clip_lookup[str(c.get("id", ""))] = c
+
+    from pipeline.raw_preview import resolve_raw_clip
+
+    if isinstance(offset_sec, bool) or not math.isfinite(float(offset_sec)):
+        raise ValueError(f"offset_sec 必须为有限数值：{offset_sec!r}")
 
     sync_dir = ep_dir / "02_work" / "hud_sync_check"
     sync_dir.mkdir(parents=True, exist_ok=True)
@@ -1114,21 +1194,22 @@ def verify_hud_sync_events(
     for idx, ev in enumerate(events, start=1):
         emit_progress(progress_cb, idx / (len(events) + 1), f"核验 HUD 同步事件点 {idx}/{len(events)}...")
         clip_filename = str(ev.get("clip_filename") or ev.get("clip_id") or "").strip()
-        video_t_sec = float(ev.get("video_t_sec", 0.0))
+        raw_vt = ev.get("video_t_sec", 0.0)
+        if isinstance(raw_vt, bool) or not math.isfinite(float(raw_vt)):
+            raise ValueError(f"video_t_sec 必须为有限数值：{raw_vt!r}")
+        video_t_sec = float(raw_vt)
         event_type = str(ev.get("event_type") or "visual_event").strip()
         label = str(ev.get("label") or f"事件点 {idx}").strip()
 
         clip_info = clip_lookup.get(clip_filename)
         clip_abs: Path | None = None
         clip_epoch: float | None = None
-        if clip_info:
-            if clip_info.get("abs_path"):
-                clip_abs = Path(clip_info["abs_path"])
-            clip_epoch = _parse_iso_epoch(clip_info.get("creation_time"))
-        elif state.get("raw_dir") and clip_filename:
-            cand = Path(state["raw_dir"]) / clip_filename
-            if cand.is_file():
-                clip_abs = cand
+        if clip_filename:
+            # 统一走受控路径解析，杜绝路径穿越、隐藏文件与目录逃逸
+            target_key = str(clip_info.get("filename") or clip_filename) if clip_info else clip_filename
+            clip_abs = resolve_raw_clip(episode_name, target_key)
+            if clip_info:
+                clip_epoch = _parse_iso_epoch(clip_info.get("creation_time"))
 
         if ev.get("telemetry_t_sec") is not None:
             tel_t_sec = float(ev["telemetry_t_sec"])
@@ -1468,9 +1549,12 @@ def auto_estimate_hud_offset(
         lookup_by_key: dict[str, dict[str, Any]] = {}
         for c in all_clips:
             fn = str(c.get("filename") or "").strip()
+            rp = str(c.get("rel_path") or "").strip()
             cid = str(c.get("id") or "").strip()
             if fn:
                 lookup_by_key[fn] = c
+            if rp:
+                lookup_by_key[rp] = c
             if cid:
                 lookup_by_key[cid] = c
         seen_fn: set[str] = set()

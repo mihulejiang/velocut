@@ -1,8 +1,35 @@
 import { currentReviewPreview } from '../review';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Film, Maximize2, Minimize2, Music2, Pause, Play, SkipBack, SkipForward, Star, X } from 'lucide-react';
-import type { EpisodeDetail, ExportRecord } from '../types';
-import { mediaUrl } from '../api';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  Download,
+  Film,
+  Maximize2,
+  Minimize2,
+  Music2,
+  Pause,
+  Play,
+  Redo2,
+  Save,
+  Scissors,
+  SkipBack,
+  SkipForward,
+  Star,
+  Undo2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { EpisodeDetail, ExportRecord, ShotItem, ShotlistDoc } from '../types';
+import { api, mediaUrl } from '../api';
+import {
+  fmtDb,
+  INITIAL_SHOTLIST_HISTORY,
+  MIN_SHOT_DUR_SEC,
+  nextShotId,
+  normalizeShotsAfterStructureChange,
+  shotlistContentSig,
+  shotlistHistoryReducer,
+} from '../shotlistHistory';
 import {
   actName,
   bgmRelPath,
@@ -30,15 +57,17 @@ const panel = 'rounded-xl border border-[var(--border-subtle)] bg-[var(--surface
 
 /**
  * The edit page: watch the AI's draft cut live (no render), select a shot to see
- * what it is, and write suggestions in one place. Exports are one click away in
- * the source switch for comparing the finished film.
+ * what it is, edit shot order / split / audio right on the timeline, and write suggestions in one place.
  */
 export function TimelineStudio({
   episode,
+  onRefresh,
   onApproveGate2,
   onRejectGate2,
+  onToast,
 }: {
   episode: EpisodeDetail | null;
+  onRefresh?: () => Promise<void>;
   onApproveGate2: (version: string, comment: string) => Promise<void> | void;
   onRejectGate2: (version: string, comment: string) => Promise<void> | void;
   onRunQa?: (exportFilename: string) => void;
@@ -47,7 +76,79 @@ export function TimelineStudio({
   onToast?: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const exports = episode?.exports || [];
-  const shots = useMemo(() => buildDraftShots(episode?.shotlist?.shots || []), [episode?.shotlist]);
+  const [history, dispatchHistory] = useReducer(shotlistHistoryReducer, INITIAL_SHOTLIST_HISTORY);
+  const { doc: localDoc, past, future, dirty } = history;
+  const [externalUpdatePending, setExternalUpdatePending] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<{ idx: number; pos: 'before' | 'after' } | null>(null);
+  const lastContextKeyRef = useRef<string>('');
+  const lastSelfSavedSigRef = useRef<string | null>(null);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  const shotlistRev = useMemo(() => (episode?.shotlist ? JSON.stringify(episode.shotlist) : ''), [episode?.shotlist]);
+
+  useEffect(() => {
+    const ctxKey = `${episode?.name || ''}|${episode?.video_mode || ''}|${episode?.shotlist_filename || ''}`;
+    const isContextSwitch = lastContextKeyRef.current !== ctxKey;
+    lastContextKeyRef.current = ctxKey;
+
+    if (isContextSwitch) {
+      lastSelfSavedSigRef.current = null;
+      setExternalUpdatePending(false);
+      dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
+      return;
+    }
+
+    const incomingSig = shotlistContentSig(episode?.shotlist);
+    if (lastSelfSavedSigRef.current && incomingSig === lastSelfSavedSigRef.current) {
+      lastSelfSavedSigRef.current = null;
+      setExternalUpdatePending(false);
+      dispatchHistory({ type: 'SYNC_KEEP_HISTORY', doc: episode?.shotlist || null });
+      return;
+    }
+
+    if (dirtyRef.current) {
+      setExternalUpdatePending(true);
+      return;
+    }
+
+    setExternalUpdatePending(false);
+    dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [episode?.name, episode?.video_mode, episode?.shotlist_filename, shotlistRev]);
+
+  const commitDoc = useCallback((next: ShotlistDoc, coalesceKey?: string) => {
+    dispatchHistory({ type: 'COMMIT', next, coalesceKey, now: Date.now() });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    dispatchHistory({ type: 'UNDO' });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    dispatchHistory({ type: 'REDO' });
+  }, []);
+
+  const handleSaveDoc = useCallback(async () => {
+    if (!episode || !localDoc || !dirty) return;
+    setSaving(true);
+    try {
+      const res = await api.saveShotlist(episode.name, localDoc);
+      lastSelfSavedSigRef.current = shotlistContentSig(res.shotlist || localDoc);
+      setExternalUpdatePending(false);
+      dispatchHistory({ type: 'MARK_SAVED', doc: res.shotlist || localDoc });
+      onToast?.('时间线分镜改动已保存', 'ok');
+      await onRefresh?.();
+    } catch (e: any) {
+      onToast?.(`保存失败：${e.message}`, 'err');
+    } finally {
+      setSaving(false);
+    }
+  }, [episode, localDoc, dirty, onRefresh, onToast]);
+
+  const shots = useMemo(() => buildDraftShots(localDoc?.shots || episode?.shotlist?.shots || []), [localDoc, episode?.shotlist]);
   const draftTotal = shots.length ? shots[shots.length - 1].tOut : 0;
   const bgmUrl = useMemo(() => {
     if (!episode || episode.disable_bgm) return '';
@@ -165,19 +266,113 @@ export function TimelineStudio({
     }
   }, [isDraft]);
 
-  // Space plays / pauses, as in every editor (not while typing or inside a modal dialog).
+  // Space plays / pauses, Cmd/Ctrl+Z undo & redo when editing draft timeline.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
       if (document.querySelector('dialog[open]')) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
-      e.preventDefault();
-      togglePlay();
+      if (e.code === 'Space') {
+        if (el?.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
+        e.preventDefault();
+        togglePlay();
+        return;
+      }
+      if (isDraft && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (
+          el?.closest(
+            'input:not([type="checkbox"]):not([type="range"]):not([type="button"]), textarea, [contenteditable="true"]'
+          )
+        ) {
+          return;
+        }
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+          if (!past.length) return;
+          e.preventDefault();
+          handleUndo();
+        } else if ((k === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && k === 'y')) {
+          if (!future.length) return;
+          e.preventDefault();
+          handleRedo();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay]);
+  }, [togglePlay, isDraft, past.length, future.length, handleUndo, handleRedo]);
+
+  const updateShotAt = useCallback(
+    (idx: number, patch: Partial<ShotItem>, coalesceKey?: string) => {
+      if (!localDoc) return;
+      const next = structuredClone(localDoc);
+      if (!next.shots[idx]) return;
+      next.shots[idx] = { ...next.shots[idx], ...patch, speed: 1.0, digital_nd: false };
+      commitDoc(next, coalesceKey);
+    },
+    [localDoc, commitDoc]
+  );
+
+  const reorderTimelineShot = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      if (!localDoc || fromIdx === toIdx) return;
+      if (fromIdx < 0 || fromIdx >= localDoc.shots.length || toIdx < 0 || toIdx >= localDoc.shots.length) return;
+      const next = structuredClone(localDoc);
+      const [item] = next.shots.splice(fromIdx, 1);
+      next.shots.splice(toIdx, 0, item);
+      next.shots = normalizeShotsAfterStructureChange(next.shots);
+      commitDoc(next);
+      setSelectedIdx(toIdx);
+    },
+    [localDoc, commitDoc]
+  );
+
+  const splitTimelineShot = useCallback(
+    (targetShot?: DraftShot) => {
+      if (!localDoc || !isDraft) return;
+      const target = targetShot || selected || currentShot;
+      if (!target) {
+        onToast?.('请先选中或定位到一个镜头再拆分', 'info');
+        return;
+      }
+      const idx = target.idx;
+      const orig = localDoc.shots[idx];
+      if (!orig) return;
+      const sIn = Number(orig.start_sec);
+      const sOut = Number(orig.end_sec);
+      if (sOut - sIn < MIN_SHOT_DUR_SEC * 2 - 1e-6) {
+        onToast?.(`镜头时长不足 ${(MIN_SHOT_DUR_SEC * 2).toFixed(1)}s，拆分后每段至少需 ${MIN_SHOT_DUR_SEC.toFixed(1)}s`, 'err');
+        return;
+      }
+      let splitSec = (sIn + sOut) / 2;
+      if (time >= target.tIn + MIN_SHOT_DUR_SEC && time <= target.tOut - MIN_SHOT_DUR_SEC) {
+        splitSec = sIn + (time - target.tIn);
+      }
+      splitSec = Math.round(splitSec * 100) / 100;
+      if (splitSec < sIn + MIN_SHOT_DUR_SEC - 1e-6 || splitSec > sOut - MIN_SHOT_DUR_SEC + 1e-6) {
+        splitSec = Math.round(((sIn + sOut) / 2) * 100) / 100;
+      }
+      const next = structuredClone(localDoc);
+      const first: ShotItem = { ...next.shots[idx], end_sec: splitSec, speed: 1.0, digital_nd: false };
+      const second: ShotItem = {
+        ...next.shots[idx],
+        shot_id: nextShotId(next.shots),
+        start_sec: splitSec,
+        end_sec: sOut,
+        transition_in: 'beat_cut',
+        is_climax: false,
+        drop_locked: false,
+        speed: 1.0,
+        digital_nd: false,
+        notes: orig.notes ? `${orig.notes}（后段）` : '拆分后段',
+      };
+      next.shots.splice(idx, 1, first, second);
+      next.shots = normalizeShotsAfterStructureChange(next.shots);
+      commitDoc(next);
+      setSelectedIdx(idx + 1);
+      onToast?.(`已将 ${orig.shot_id} 拆分为 ${first.shot_id} + ${second.shot_id}（记得点击保存）`, 'ok');
+    },
+    [localDoc, isDraft, selected, currentShot, time, commitDoc, onToast]
+  );
 
   const switchSource = (next: string) => {
     draftRef.current?.pause();
@@ -236,6 +431,33 @@ export function TimelineStudio({
 
   return (
     <div className="flex size-full flex-col gap-2 overflow-hidden bg-[var(--canvas-bg)] p-2">
+      {externalUpdatePending && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 px-3 py-1.5 text-xs">
+          <span className="text-(--accent-amber-text) font-medium">
+            服务端分镜已更新，当前保留你的未保存本地时间线编辑
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setExternalUpdatePending(false);
+                dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
+                onToast?.('已重新加载服务端最新分镜', 'info');
+              }}
+              className="rounded-md bg-(--accent-amber) px-2 py-0.5 text-micro font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+            >
+              重新加载
+            </button>
+            <button
+              type="button"
+              onClick={() => setExternalUpdatePending(false)}
+              className="rounded-md border border-(--accent-amber)/45 bg-[var(--surface-0)] px-2 py-0.5 text-micro text-(--accent-amber-text) hover:bg-(--accent-amber)/15 cursor-pointer"
+            >
+              保留本地编辑
+            </button>
+          </div>
+        </div>
+      )}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* Player */}
         <div className={cn(panel, 'flex min-h-0 min-w-0 flex-col')}>
@@ -297,7 +519,51 @@ export function TimelineStudio({
                 </a>
               </div>
             ) : (
-              <span key="draft" className="anim-enter text-micro text-[var(--text-muted)]">实时预览 · 不含调色与数据仪表</span>
+              <div key="draft" className="anim-enter flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => splitTimelineShot()}
+                  disabled={!shots.length}
+                  title="在当前播放头（或中点）拆分镜头"
+                  aria-label="拆分镜头"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 text-micro text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-35 enabled:cursor-pointer"
+                >
+                  <Scissors className="size-3" />
+                  拆分
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={past.length === 0}
+                  title="撤销 (Cmd/Ctrl+Z)"
+                  aria-label="撤销"
+                  className="grid size-7 place-items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-35 enabled:cursor-pointer"
+                >
+                  <Undo2 className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={future.length === 0}
+                  title="重做 (Cmd/Ctrl+Shift+Z)"
+                  aria-label="重做"
+                  className="grid size-7 place-items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-35 enabled:cursor-pointer"
+                >
+                  <Redo2 className="size-3.5" />
+                </button>
+                {dirty && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSaveDoc}
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="size-3" />
+                    {saving ? '保存中…' : '保存分镜'}
+                  </button>
+                )}
+                {!dirty && <span className="hidden sm:inline text-micro text-[var(--text-muted)]">可拖拽排镜 · 实时预览</span>}
+              </div>
             )}
           </div>
 
@@ -450,7 +716,15 @@ export function TimelineStudio({
         <aside className="flex min-h-0 min-w-0 flex-col gap-2">
           <div key={selected ? selected.shot_id : 'overview'} className="anim-enter">
             {selected ? (
-              <ShotCard episode={episode} shot={selected} onClose={() => setSelectedIdx(null)} />
+              <ShotCard
+                episode={episode}
+                shot={selected}
+                editable={isDraft && Boolean(localDoc)}
+                onToggleMute={() => updateShotAt(selected.idx, { mute: !selected.mute })}
+                onVolumeChange={(db) => updateShotAt(selected.idx, { volume_db: db }, `tl-vol-${selected.idx}`)}
+                onSplit={() => splitTimelineShot(selected)}
+                onClose={() => setSelectedIdx(null)}
+              />
             ) : (
               <DraftOverview episode={episode} shotCount={shots.length} total={draftTotal} />
             )}
@@ -558,6 +832,8 @@ export function TimelineStudio({
             >
               {shots.map((s) => {
                 const isSel = selectedIdx === s.idx;
+                const isDropLeft = dragOver?.idx === s.idx && dragOver.pos === 'before' && dragFromIdx !== s.idx;
+                const isDropRight = dragOver?.idx === s.idx && dragOver.pos === 'after' && dragFromIdx !== s.idx;
                 // Film strip: as many frames as fit, spread across the shot's source range.
                 const clipPx = trackW ? (s.dur / (draftTotal || 1)) * trackW : THUMB_W;
                 const n = Math.max(1, Math.ceil(clipPx / THUMB_W));
@@ -566,17 +842,54 @@ export function TimelineStudio({
                 );
                 return (
                   <button
-                    key={s.shot_id}
+                    key={`${s.shot_id}-${s.idx}`}
                     type="button"
+                    draggable={isDraft}
+                    onDragStart={(e) => {
+                      if (!isDraft) return;
+                      setDragFromIdx(s.idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(s.idx));
+                    }}
+                    onDragOver={(e) => {
+                      if (!isDraft || dragFromIdx === null || dragFromIdx === s.idx) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const pos: 'before' | 'after' = e.clientX < r.left + r.width / 2 ? 'before' : 'after';
+                      setDragOver((cur) => (cur && cur.idx === s.idx && cur.pos === pos ? cur : { idx: s.idx, pos }));
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOver((cur) => (cur?.idx === s.idx ? null : cur));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (!isDraft || dragFromIdx === null) return;
+                      const pos = dragOver?.idx === s.idx ? dragOver.pos : 'before';
+                      let targetIdx = pos === 'after' ? s.idx + 1 : s.idx;
+                      if (dragFromIdx < targetIdx) targetIdx -= 1;
+                      reorderTimelineShot(dragFromIdx, targetIdx);
+                      setDragFromIdx(null);
+                      setDragOver(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragFromIdx(null);
+                      setDragOver(null);
+                    }}
                     onClick={() => {
                       setSelectedIdx(s.idx);
                       if (isDraft) seek(shotStart(s));
                     }}
                     style={{ width: `${(s.dur / (draftTotal || 1)) * 100}%` }}
-                    title={`${s.shot_id} · ${actName(s.act)}`}
+                    title={`${s.shot_id} · ${actName(s.act)}${isDraft ? '（可拖拽调整顺序）' : ''}`}
                     className={cn(
                       'press group relative h-full min-w-[12px] overflow-hidden rounded-md bg-[var(--surface-2)] cursor-pointer',
-                      isSel ? 'z-10 brightness-110' : 'brightness-[0.82] hover:brightness-100'
+                      isSel ? 'z-10 brightness-110' : 'brightness-[0.82] hover:brightness-100',
+                      dragFromIdx === s.idx && 'opacity-45',
+                      isDropLeft && 'border-s-2 border-s-[var(--accent-orange)]',
+                      isDropRight && 'border-e-2 border-e-[var(--accent-orange)]'
                     )}
                   >
                     {frames.map(
@@ -586,6 +899,18 @@ export function TimelineStudio({
                     <span aria-hidden="true" className="absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-black/60 to-transparent" />
                     <span className="absolute top-0.5 start-1.5 text-micro font-medium text-white/90 drop-shadow">{s.shot_id}</span>
                     {s.is_climax && <Star className="absolute top-1 end-1 size-2.5 fill-(--accent-amber) text-(--accent-amber) drop-shadow" />}
+                    {s.mute ? (
+                      <span
+                        title="已静音"
+                        className="absolute bottom-1 end-1 rounded bg-black/70 px-1 py-0.5 text-(--accent-rose-text)"
+                      >
+                        <VolumeX className="size-2.5" />
+                      </span>
+                    ) : s.volume_db && Math.abs(Number(s.volume_db)) >= 0.1 ? (
+                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-[9px] tabular-nums text-white/90">
+                        {Number(s.volume_db) > 0 ? `+${Number(s.volume_db).toFixed(0)}` : Number(s.volume_db).toFixed(0)}dB
+                      </span>
+                    ) : null}
                     <span
                       aria-hidden="true"
                       className={cn(
@@ -660,10 +985,28 @@ function DraftOverview({ episode, shotCount, total }: { episode: EpisodeDetail |
   );
 }
 
-function ShotCard({ episode, shot, onClose }: { episode: EpisodeDetail | null; shot: DraftShot; onClose: () => void }) {
+function ShotCard({
+  episode,
+  shot,
+  editable,
+  onToggleMute,
+  onVolumeChange,
+  onSplit,
+  onClose,
+}: {
+  episode: EpisodeDetail | null;
+  shot: DraftShot;
+  editable: boolean;
+  onToggleMute: () => void;
+  onVolumeChange: (db: number) => void;
+  onSplit: () => void;
+  onClose: () => void;
+}) {
   const THUMB_H = 128; // 292px wide at the contact sheet's tile ratio: fills the card
   const thumb = thumbStyle(episode, shot.filename, shot.start_sec, THUMB_H);
   const note = plainNotes(shot.notes);
+  const isMuted = Boolean(shot.mute);
+  const volDb = Number(shot.volume_db ?? 0);
   return (
     <section aria-label={`镜头 ${shot.shot_id}`} className={cn(panel, 'overflow-hidden')}>
       <div className="relative bg-black" style={{ height: THUMB_H }}>
@@ -683,12 +1026,59 @@ function ShotCard({ episode, shot, onClose }: { episode: EpisodeDetail | null; s
           {shot.is_climax && <Star className="size-3.5 shrink-0 fill-(--accent-amber) text-(--accent-amber)" />}
         </h2>
       </div>
-      <div className="p-4">
-        {note && <p className="mb-4 text-xs leading-relaxed text-[var(--text-secondary)]">{note}</p>}
+      <div className="p-3.5 space-y-3">
+        {note && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{note}</p>}
         <div className="grid grid-cols-2 gap-3">
           <Stat value={`${shot.dur.toFixed(1)}s`} label="时长" />
           <Stat value={transitionLabel(shot.transition_in)} label="进入方式" />
         </div>
+        {editable && (
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
+            <div className="flex items-center gap-2 text-micro">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-micro font-medium cursor-pointer shrink-0',
+                  isMuted
+                    ? 'border-(--accent-rose)/45 bg-(--accent-rose)/15 text-(--accent-rose-text)'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                )}
+              >
+                {isMuted ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
+                {isMuted ? '已静音' : '原声'}
+              </button>
+              <input
+                type="range"
+                min={-24}
+                max={12}
+                step={0.5}
+                disabled={isMuted}
+                value={volDb}
+                onChange={(e) => onVolumeChange(Number(e.target.value))}
+                aria-label="单镜音量 dB"
+                className="min-w-0 flex-1 accent-[var(--accent-cyan)] disabled:opacity-35 cursor-pointer"
+              />
+              <button
+                type="button"
+                disabled={isMuted || Math.abs(volDb) < 0.05}
+                onClick={() => onVolumeChange(0)}
+                title="归零 (0 dB)"
+                className="w-12 text-right tabular-nums text-[var(--text-secondary)] enabled:cursor-pointer"
+              >
+                {fmtDb(volDb)}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onSplit}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
+            >
+              <Scissors className="size-3.5 text-(--accent-orange-text)" />
+              拆分当前镜头
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

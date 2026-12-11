@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LogIn, LogOut, Play } from 'lucide-react';
+import { LogIn, LogOut, Play, Scissors } from 'lucide-react';
 import { api, mediaUrl } from '../../api';
 
-/** 分镜卡片内的只读原片预览：拖动 / 播放后一键把当前时刻设为入点或出点。 */
+/** 分镜卡片内的只读原片预览：拖动 / 播放后一键把当前时刻设为入点、出点或在此拆分。 */
 export function RawClipPreview({
   episodeName,
   filename,
@@ -10,6 +10,7 @@ export function RawClipPreview({
   endSec,
   onSetIn,
   onSetOut,
+  onSplitAt,
   onToast,
 }: {
   episodeName: string;
@@ -18,6 +19,7 @@ export function RawClipPreview({
   endSec: number;
   onSetIn: (sec: number) => void;
   onSetOut: (sec: number) => void;
+  onSplitAt?: (sec: number) => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -121,6 +123,22 @@ export function RawClipPreview({
           <LogOut className="size-3" />
           设为出点
         </button>
+        {onSplitAt && (
+          <button
+            type="button"
+            disabled={now <= startSec + 0.3 || now >= endSec - 0.3}
+            title={
+              now <= startSec + 0.3 || now >= endSec - 0.3
+                ? '请把播放进度拖到本镜入出点中间再拆分'
+                : `在 ${now.toFixed(2)}s 处拆分为两镜`
+            }
+            onClick={() => onSplitAt(round2(now))}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-orange) disabled:opacity-40 cursor-pointer"
+          >
+            <Scissors className="size-3" />
+            在此拆分
+          </button>
+        )}
         <button
           type="button"
           onClick={playShot}

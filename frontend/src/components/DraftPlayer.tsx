@@ -1,4 +1,4 @@
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Loader2, VideoOff } from 'lucide-react';
 import { api, mediaUrl } from '../api';
 import { shotAt, transitionSec, type DraftShot } from '../draft';
@@ -68,12 +68,26 @@ export const DraftPlayer = forwardRef<
     setSlots(next);
   };
 
+  const applyShotAudio = (v: HTMLVideoElement | null, shot: DraftShot | undefined) => {
+    if (!v) return;
+    if (shot?.mute) {
+      v.muted = true;
+      v.volume = 0;
+      return;
+    }
+    v.muted = false;
+    const db = typeof shot?.volume_db === 'number' && Number.isFinite(shot.volume_db) ? shot.volume_db : 0;
+    const gain = Math.pow(10, db / 20);
+    v.volume = Math.min(1, Math.max(0, SOURCE_VOLUME * gain));
+  };
+
   /** Put a shot into a slot, positioned `offset` seconds into the shot. */
   const loadInto = useCallback(
     (slot: number, shot: DraftShot, offset: number) => {
       const v = videoRefs[slot].current;
       const src = srcFor(shot.filename);
       const target = shot.start_sec + Math.max(0, offset);
+      applyShotAudio(v, shot);
       if (slotsRef.current[slot]?.src !== src) {
         setSlot(slot, { shotIdx: shot.idx, src });
         if (v) {
@@ -93,6 +107,7 @@ export const DraftPlayer = forwardRef<
     activeRef.current = slot;
     setActive(slot);
     setFadeSec(transitionSec(shot.transition_in));
+    applyShotAudio(videoRefs[slot].current, shot);
     const other = videoRefs[1 - slot].current;
     other?.pause();
   };
@@ -172,18 +187,46 @@ export const DraftPlayer = forwardRef<
     seek,
   }));
 
-  // New draft (shotlist changed): start over at the same position.
+  const structSig = useMemo(
+    () =>
+      shots
+        .map((s) => `${s.shot_id}|${s.filename}|${s.start_sec}|${s.end_sec}|${s.tIn}|${s.tOut}|${s.transition_in || ''}`)
+        .join(';'),
+    [shots]
+  );
+
+  const audioSig = useMemo(
+    () => shots.map((s) => `${s.mute ? 1 : 0}:${typeof s.volume_db === 'number' ? s.volume_db : 0}`).join(','),
+    [shots]
+  );
+
+  // Episode changed: drop proxy cache & inflight handles.
   useEffect(() => {
     genRef.current += 1;
     proxyInflightRef.current.clear();
-    setStatus('ok');
     proxyTried.current = new Set();
     srcCache.current = {};
+    setStatus('ok');
+  }, [episodeName]);
+
+  // Shotlist structure changed (order / trim / split): reload slots without clearing proxy cache.
+  useEffect(() => {
+    setStatus('ok');
     slotsRef.current = [null, null];
     setSlots([null, null]);
     if (shots.length) showAt(Math.min(tRef.current, total));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shots, episodeName]);
+  }, [episodeName, structSig]);
+
+  // Audio-only change (per-shot mute / volume_db): adjust gain in place without black flash or reload.
+  useEffect(() => {
+    for (const slot of [0, 1] as const) {
+      const s = slotsRef.current[slot];
+      const shot = s ? shots[s.shotIdx] : undefined;
+      if (shot) applyShotAudio(videoRefs[slot].current, shot);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioSig]);
 
   // One clock drives everything; video and music are nudged back when they drift.
   useEffect(() => {
@@ -310,7 +353,8 @@ export const DraftPlayer = forwardRef<
               if (slotsRef.current[slot]) void onVideoError(slot);
               return;
             }
-            v.volume = SOURCE_VOLUME;
+            const slotShot = slotsRef.current[slot] ? shots[slotsRef.current[slot]!.shotIdx] : undefined;
+            applyShotAudio(v, slotShot);
             const to = Number(v.dataset.seekTo);
             if (Number.isFinite(to)) {
               v.currentTime = to;

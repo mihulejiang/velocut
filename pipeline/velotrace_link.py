@@ -110,7 +110,7 @@ def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False)
             headers={"Accept": "application/json", "User-Agent": "VeloCut"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -128,10 +128,63 @@ def _local_access_token(base_url: str, *, timeout: float, refresh: bool = False)
         return str(token)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """禁用自动 30x 重定向，避免将 X-API-Key 或本地 Bearer Token 转发给未知目标。"""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise urllib.error.HTTPError(req.full_url, code, f"安全拦截：已拒绝自动重定向（HTTP {code}）", headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+LIST_ACTIVITIES_TIMEOUT_SEC = 8.0
+
+
 def _get_json(url: str, headers: dict[str, str], timeout: float) -> Any:
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "VeloCut", **headers})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _authed_get_json(
+    base_url: str,
+    path: str,
+    api_key: str | None,
+    *,
+    timeout: float = REQUEST_TIMEOUT_SEC,
+    not_found_msg: str | None = None,
+) -> Any:
+    """复用统一鉴权策略调用 VeloTrace JSON 接口（优先 API Key，否则本地免登录并自动刷新一次 401）。"""
+    url = f"{base_url}{path}"
+    try:
+        try:
+            if api_key:
+                return _get_json(url, {"X-API-Key": api_key}, timeout)
+            token = _local_access_token(base_url, timeout=timeout)
+            try:
+                return _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 401:
+                    raise
+                token = _local_access_token(base_url, timeout=timeout, refresh=True)
+                return _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                raise VeloTraceError(
+                    "VeloTrace 拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）"
+                    if api_key
+                    else "VeloTrace 拒绝了本地免登录令牌"
+                ) from exc
+            if exc.code == 404 and not_found_msg:
+                raise VeloTraceError(not_found_msg) from exc
+            if exc.code == 429:
+                raise VeloTraceError("VeloTrace 请求过于频繁，请稍后再试") from exc
+            raise VeloTraceError(f"VeloTrace 返回 HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        raise VeloTraceError(f"无法连接 VeloTrace（{base_url}）：{exc.reason}") from exc
+    except (TimeoutError, OSError) as exc:
+        raise VeloTraceError(f"连接 VeloTrace 超时或网络异常（{base_url}）：{exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise VeloTraceError("VeloTrace 返回的不是 JSON") from exc
 
 
 def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC) -> dict[str, Any]:
@@ -140,38 +193,104 @@ def fetch_ride_package(activity_id: str, *, timeout: float = REQUEST_TIMEOUT_SEC
     if not cfg["base_url"]:
         raise VeloTraceError("VELOTRACE_URL 不是有效的 http(s) 地址，无法从 VeloTrace 导入")
     activity_id = parse_activity_ref(activity_id)
-    url = f"{cfg['base_url']}/api/v1/activities/{activity_id}/ride-package"
-    try:
-        try:
-            if cfg["api_key"]:
-                payload = _get_json(url, {"X-API-Key": cfg["api_key"]}, timeout)
-            else:
-                token = _local_access_token(cfg["base_url"], timeout=timeout)
-                try:
-                    payload = _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
-                except urllib.error.HTTPError as exc:
-                    if exc.code != 401:
-                        raise
-                    token = _local_access_token(cfg["base_url"], timeout=timeout, refresh=True)
-                    payload = _get_json(url, {"Authorization": f"Bearer {token}"}, timeout)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
-                raise VeloTraceError(
-                    "VeloTrace 拒绝了 API Key（需要该活动所有者的 Key，且包含 activities:read）"
-                    if cfg["api_key"]
-                    else "VeloTrace 拒绝了本地免登录令牌"
-                ) from exc
-            if exc.code == 404:
-                raise VeloTraceError(f"VeloTrace 中找不到该活动，或它不属于当前账号：{activity_id}") from exc
-            if exc.code == 429:
-                raise VeloTraceError("VeloTrace 请求过于频繁，请稍后再试") from exc
-            raise VeloTraceError(f"VeloTrace 返回 HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise VeloTraceError(f"无法连接 VeloTrace（{cfg['base_url']}）：{exc.reason}") from exc
-    except json.JSONDecodeError as exc:
-        raise VeloTraceError("VeloTrace 返回的不是 JSON") from exc
+    payload = _authed_get_json(
+        cfg["base_url"],
+        f"/api/v1/activities/{activity_id}/ride-package",
+        cfg["api_key"],
+        timeout=timeout,
+        not_found_msg=f"VeloTrace 中找不到该活动，或它不属于当前账号：{activity_id}",
+    )
     validate_package(payload)
     return payload
+
+
+def list_recent_activities(
+    limit: int = 25,
+    base_url: str | None = None,
+    *,
+    timeout: float = LIST_ACTIVITIES_TIMEOUT_SEC,
+) -> list[dict[str, Any]]:
+    """读取 VeloTrace 最近活动列表，复用实例发现、鉴权与 loopback 校验，返回标准化摘要列表。"""
+    cfg = get_config()
+    if base_url is not None and str(base_url).strip():
+        eff_base = str(base_url).strip().rstrip("/")
+        if not re.match(r"^https?://[^\s\"'<>]+$", eff_base):
+            raise VeloTraceError("base_url 不是有效的 http(s) 地址")
+        if not _is_local_url(eff_base) and eff_base != cfg["base_url"]:
+            raise VeloTraceError("安全拦截：显式指定的 VeloTrace 地址仅允许本机 loopback 地址")
+    else:
+        eff_base = cfg["base_url"] or ""
+        if not eff_base:
+            raise VeloTraceError("VELOTRACE_URL 不是有效的 http(s) 地址，无法读取最近活动列表")
+        if not cfg["api_key"] and not _is_local_url(eff_base):
+            raise VeloTraceError("非本机 VeloTrace 地址需配置 VELOTRACE_API_KEY")
+
+    eff_limit = max(1, min(100, int(limit or 25)))
+    payload = _authed_get_json(
+        eff_base,
+        f"/api/v1/activities?page_number=1&num_records={eff_limit}",
+        cfg["api_key"],
+        timeout=timeout,
+        not_found_msg="VeloTrace 活动列表接口不可用（404），请确认 VeloTrace 服务版本",
+    )
+
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        raw_items = payload["items"]
+    elif isinstance(payload, list):
+        raw_items = payload
+    else:
+        raise VeloTraceError("VeloTrace 活动列表返回格式异常（缺少 items 数组）")
+
+    normalized: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        act_id = str(item.get("id") or "").strip()
+        if not act_id:
+            continue
+        name = str(item.get("name") or item.get("title") or "").strip() or "未命名骑行"
+        start_time = item.get("start_time") or item.get("start_date") or item.get("started_at") or None
+
+        dist_raw = _num(item.get("distance_m"))
+        if dist_raw is None:
+            dist_raw = _num(item.get("distance"))
+        distance_m = round(max(0.0, dist_raw), 1) if dist_raw is not None else 0.0
+
+        elev_raw = _num(item.get("elevation_gain_m"))
+        if elev_raw is None:
+            elev_raw = _num(item.get("total_elevation_gain"))
+        if elev_raw is None:
+            elev_raw = _num(item.get("elevation_gain"))
+        elevation_gain_m = round(elev_raw, 1) if elev_raw is not None else None
+
+        moving_raw = _num(item.get("moving_time_s"))
+        if moving_raw is None:
+            moving_raw = _num(item.get("moving_time"))
+        if moving_raw is None:
+            moving_raw = _num(item.get("elapsed_time_s"))
+        if moving_raw is None:
+            moving_raw = _num(item.get("elapsed_time"))
+        if moving_raw is None:
+            moving_raw = _num(item.get("duration_s"))
+        moving_time_s = int(round(max(0.0, moving_raw))) if moving_raw is not None else None
+
+        activity_type = str(
+            item.get("activity_type") or item.get("type") or item.get("sport_type") or "ride"
+        ).strip()
+
+        normalized.append(
+            {
+                "id": act_id,
+                "name": name,
+                "start_time": start_time,
+                "distance_m": distance_m,
+                "elevation_gain_m": elevation_gain_m,
+                "moving_time_s": moving_time_s,
+                "activity_type": activity_type,
+            }
+        )
+
+    return normalized
 
 
 def validate_package(payload: Any) -> None:

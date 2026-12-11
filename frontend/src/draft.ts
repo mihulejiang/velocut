@@ -63,7 +63,7 @@ export function fmtClock(sec: number): string {
  */
 export function thumbStyle(episode: EpisodeDetail | null, filename: string, sourceSec: number, heightPx: number): CSSProperties | null {
   const clips = episode?.media_inventory?.clips || [];
-  const clip = clips.find((c) => c.filename === filename);
+  const clip = clips.find((c) => c.filename === filename || c.rel_path === filename);
   if (!clip) return null;
   const dur = Number(clip.duration_sec || 0);
   const step = dur <= 28 ? 2 : dur <= 75 ? 3 : 4;

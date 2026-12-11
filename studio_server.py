@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import mimetypes
 import os
 import queue
@@ -657,6 +658,28 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(velotrace_link.status())
                 return
 
+            if path == "/api/velotrace/activities":
+                qs = urllib.parse.parse_qs(parsed.query)
+                raw_limit = (qs.get("limit", ["25"])[0] or "25").strip()
+                try:
+                    limit_val = max(1, min(100, int(raw_limit)))
+                except ValueError as exc:
+                    raise ValueError(f"非法 limit 参数：{raw_limit!r}") from exc
+                try:
+                    activities = velotrace_link.list_recent_activities(limit=limit_val)
+                except velotrace_link.VeloTraceError as exc:
+                    self._send_json({"ok": False, "error": str(exc), "activities": []}, HTTPStatus.BAD_GATEWAY)
+                    return
+                self._send_json(
+                    {
+                        "ok": True,
+                        "activities": activities,
+                        "total": len(activities),
+                        "base_url": velotrace_link.get_config().get("base_url"),
+                    }
+                )
+                return
+
             m_vt = re.match(r"^/api/velotrace/activities/([^/]+)$", path)
             if m_vt:
                 try:
@@ -725,6 +748,16 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 if sub == "/raw-clip":
                     fname = urllib.parse.parse_qs(parsed.query).get("file", [""])[0]
                     self._serve_file(raw_preview.resolve_raw_clip(ep_name, fname), allow_range=True)
+                    return
+                if sub == "/telemetry/speed-series":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    raw_max = (qs.get("max_points", ["360"])[0] or "360").strip()
+                    try:
+                        max_pts = max(30, min(1200, int(raw_max)))
+                    except ValueError as exc:
+                        raise ValueError(f"非法 max_points 参数：{raw_max!r}") from exc
+                    series = telemetry.get_telemetry_speed_series(ep_name, max_points=max_pts)
+                    self._send_json({"ok": True, **series})
                     return
                 if sub == "/shotlist":
                     sl, fn = episode_store.load_shotlist(ep_name)
@@ -1263,6 +1296,28 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": True, "publish_kit": kit, "fcpxml_rel_path": fcpxml_rel})
                     return
 
+                if sub == "/covers/custom":
+                    raw_ts = body.get("time_sec", 0.0)
+                    if raw_ts is None or raw_ts == "":
+                        ts_val = 0.0
+                    elif isinstance(raw_ts, bool):
+                        raise ValueError("time_sec 不能为布尔值")
+                    else:
+                        ts_val = float(raw_ts)
+                        if not math.isfinite(ts_val) or ts_val < 0.0:
+                            raise ValueError(f"time_sec 必须为非负有限数值：{raw_ts!r}")
+                    cover_res = qa_publish.generate_custom_cover(
+                        ep_name,
+                        video_filename=body.get("video_filename"),
+                        time_sec=ts_val,
+                        title=str(body.get("title") or ""),
+                        subtitle=str(body.get("subtitle") or ""),
+                        show_metrics=bool(body.get("show_metrics", False)),
+                    )
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "custom_cover"})
+                    self._send_json({"ok": True, "cover": cover_res}, HTTPStatus.CREATED)
+                    return
+
                 if sub == "/exports/select-final":
                     sel = qa_publish.select_final(ep_name, body.get("filename"), str(body.get("comment") or ""))
                     ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "select_final"})
@@ -1444,9 +1499,28 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                         kwargs["custom_hud_mov"] = ""
                     else:
                         kwargs["custom_hud_mov"] = _validate_custom_hud_mov(raw_mov)
+                if "excluded_clips" in body:
+                    raw_excl = body["excluded_clips"]
+                    if raw_excl is None:
+                        kwargs["excluded_clips"] = []
+                    elif isinstance(raw_excl, list):
+                        kwargs["excluded_clips"] = [str(x) for x in raw_excl]
+                    else:
+                        raise ValueError("excluded_clips 必须为字符串列表")
                 state = episode_store.update_episode_settings(ep_name, **kwargs)
                 ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "settings_updated"})
                 self._send_json({"ok": True, "state": state})
+                return
+
+            m_mc_ov = re.match(r"^/api/episodes/([^/]+)/multicam/overrides$", path)
+            if m_mc_ov:
+                ep_name = urllib.parse.unquote(m_mc_ov.group(1))
+                overrides = body.get("overrides") if isinstance(body, dict) and "overrides" in body else (
+                    body.get("clips") if isinstance(body, dict) and "clips" in body else body
+                )
+                mc_report = multicam.update_multicam_overrides(ep_name, overrides)
+                ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "multicam_overrides"})
+                self._send_json({"ok": True, "multicam": mc_report})
                 return
 
             self._send_json({"error": f"Unknown PUT endpoint: {path}"}, HTTPStatus.NOT_FOUND)

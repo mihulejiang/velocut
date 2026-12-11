@@ -341,13 +341,181 @@ def _probe_dims_and_audio(path: Path) -> tuple[int, int, bool]:
     return int(vs.get("width") or 1920), int(vs.get("height") or 1080), has_a
 
 
+_RESOLUTION_PRESETS: dict[str, tuple[int, int]] = {
+    "720p": (1280, 720),
+    "1080p": (1920, 1080),
+    "fhd": (1920, 1080),
+    "2k": (2560, 1440),
+    "1440p": (2560, 1440),
+    "qhd": (2560, 1440),
+    "4k": (3840, 2160),
+    "2160p": (3840, 2160),
+    "uhd": (3840, 2160),
+}
+
+_BITRATE_TIERS_FINAL: dict[str, dict[str, str]] = {
+    "1080p": {"standard": "16M", "high": "24M", "ultra": "36M"},
+    "2k": {"standard": "24M", "high": "35M", "ultra": "50M"},
+    "4k": {"standard": "45M", "high": "65M", "ultra": "85M"},
+}
+
+_BITRATE_TIERS_PREVIEW: dict[str, str] = {
+    "standard": "8M",
+    "high": "14M",
+    "ultra": "22M",
+}
+
+
 def _parse_resolution(res_str: str | None, fallback: tuple[int, int]) -> tuple[int, int]:
     if not res_str:
         return fallback
-    m = re.match(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$", str(res_str))
+    cleaned = str(res_str).strip().lower()
+    if cleaned in _RESOLUTION_PRESETS:
+        return _RESOLUTION_PRESETS[cleaned]
+    m = re.match(r"^\s*(\d+)\s*[xX×]\s*(\d+)\s*$", cleaned)
     if not m:
         return fallback
-    return int(m.group(1)), int(m.group(2))
+    w, h = int(m.group(1)), int(m.group(2))
+    if w < 160 or h < 90 or w > 7680 or h > 4320:
+        raise ValueError(f"分辨率超出允许范围：{res_str!r}")
+    return w - (w % 2), h - (h % 2)
+
+
+def _normalize_bitrate(raw_bitrate: Any, mode: str, out_w: int) -> str:
+    default_br = "8M" if mode == "preview" else "30M"
+    if raw_bitrate is None:
+        return default_br
+    text = str(raw_bitrate).strip()
+    if not text or text.lower() in ("auto", "default"):
+        return default_br
+    low = text.lower()
+    if low in ("standard", "high", "ultra"):
+        if mode == "preview":
+            return _BITRATE_TIERS_PREVIEW[low]
+        bucket = "4k" if out_w >= 3840 else ("2k" if out_w >= 2560 else "1080p")
+        return _BITRATE_TIERS_FINAL[bucket][low]
+    # 支持纯数字（视为 Mbps）或 24M / 24000k
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+        mbps = float(text)
+        if not (1.0 <= mbps <= 200.0):
+            raise ValueError(f"自定义码率需在 1–200 Mbps 之间：{raw_bitrate!r}")
+        return f"{int(round(mbps))}M" if abs(mbps - round(mbps)) < 1e-6 else f"{mbps:.1f}M"
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([mMkK])", text)
+    if not m:
+        raise ValueError(f"无法识别的码率规格：{raw_bitrate!r}（支持 standard/high/ultra 或 20M/30）")
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    mbps = val if unit == "M" else (val / 1000.0)
+    if not (0.5 <= mbps <= 200.0):
+        raise ValueError(f"码率超出合理范围（0.5M–200M）：{raw_bitrate!r}")
+    return f"{m.group(1)}{unit}"
+
+
+def _bitrate_to_mbps(br: str) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([mMkK])", str(br or "").strip())
+    if not m:
+        return 18.0
+    v = float(m.group(1))
+    return v if m.group(2).upper() == "M" else (v / 1000.0)
+
+
+def _parse_finite_number(raw: Any, field: str) -> float:
+    """严格解析有限数值，拒绝 bool / NaN / Inf。"""
+    if isinstance(raw, bool):
+        raise ValueError(f"{field} 不能为布尔值：{raw!r}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} 必须为有效数值：{raw!r}") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"{field} 必须为有限数值：{raw!r}")
+    return val
+
+
+def _resolve_render_spec(mode: str, shotlist: dict[str, Any], opts: dict[str, Any]) -> tuple[int, int, int, str, str]:
+    """解析渲染输出规格（分辨率、帧率、目标码率与切片中间码率），兼容旧默认行为。"""
+    raw_fps = opts.get("fps")
+    if raw_fps is not None and str(raw_fps).strip() != "" and str(raw_fps).strip().lower() not in ("auto", "default"):
+        fps_num = _parse_finite_number(raw_fps, "fps")
+        fps_val = int(round(fps_num))
+        if not (15 <= fps_val <= 120):
+            raise ValueError(f"帧率需在 15–120 fps 之间：{raw_fps!r}")
+        fps = fps_val
+    else:
+        fps = int(shotlist.get("target_fps", 24) or 24)
+
+    raw_res = opts.get("resolution")
+    has_res_override = raw_res is not None and str(raw_res).strip() != "" and str(raw_res).strip().lower() not in ("auto", "default")
+    if has_res_override:
+        cleaned_res = str(raw_res).strip().lower()
+        if cleaned_res not in _RESOLUTION_PRESETS and not re.match(r"^\s*\d+\s*[xX×]\s*\d+\s*$", cleaned_res):
+            raise ValueError(f"无法识别的分辨率规格：{raw_res!r}（可选 1080p / 2K / 4K 或 WxH）")
+        out_w, out_h = _parse_resolution(cleaned_res, (1920, 1080))
+    elif mode == "preview":
+        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_preview"), (1280, 720))
+    else:
+        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_final"), (2560, 1440))
+
+    raw_br = opts.get("bitrate")
+    if isinstance(raw_br, bool):
+        raise ValueError(f"码率不能为布尔值：{raw_br!r}")
+    target_bitrate = _normalize_bitrate(raw_br, mode, out_w)
+    base_seg_mbps = 18.0 if mode == "preview" else (65.0 if out_w >= 3840 else 45.0)
+    eff_seg_mbps = max(base_seg_mbps, math.ceil(_bitrate_to_mbps(target_bitrate) * 1.35))
+    seg_bitrate = f"{int(round(eff_seg_mbps))}M"
+    return out_w, out_h, fps, target_bitrate, seg_bitrate
+
+
+def _build_shot_audio_filter(
+    shot: dict[str, Any],
+    audio_groups: dict[str, Any],
+    dur_sec: float,
+    *,
+    default_hp: int = 240,
+    default_lp: int = 12000,
+    default_amb_db: float = -12.0,
+    outro_fade_sec: float | None = None,
+) -> tuple[str, bool, float]:
+    """构建单镜头音轨 FFmpeg 滤镜链，支持单镜静音（mute）与音量微调（volume_db）。"""
+    is_muted = bool(shot.get("mute", False))
+    raw_vol = shot.get("volume_db")
+    if raw_vol is not None and str(raw_vol).strip() != "":
+        vol_num = _parse_finite_number(raw_vol, "volume_db")
+        vol_db = round(max(-24.0, min(12.0, vol_num)), 2)
+    else:
+        vol_db = 0.0
+
+    if is_muted:
+        af = (
+            f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
+            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"volume=0,"
+            f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
+        )
+        return af, True, vol_db
+
+    ag_name = str(shot.get("audio_group") or "wind")
+    ag = audio_groups.get(ag_name) or audio_groups.get("wind") or {
+        "highpass_hz": default_hp,
+        "lowpass_hz": default_lp,
+        "ambient_gain_db": default_amb_db,
+    }
+    hp = int(ag.get("highpass_hz", default_hp))
+    lp = int(ag.get("lowpass_hz", default_lp))
+    amb_db = float(ag.get("ambient_gain_db", default_amb_db))
+    vol_stage = f"volume={amb_db:.2f}dB"
+    if abs(vol_db) > 1e-4:
+        vol_stage += f",volume={vol_db:+.2f}dB"
+    af = (
+        f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
+        f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+        f"highpass=f={hp},lowpass=f={lp},{vol_stage},"
+        f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
+    )
+    if outro_fade_sec is not None and outro_fade_sec > 0:
+        eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
+        af += f",afade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
+    return af, False, vol_db
 
 
 def _pick_preset_for_shot(
@@ -449,6 +617,8 @@ def _build_bgm_duck_volume_expr(
         if duck_db < -0.1 and t1 > t0:
             duck_windows.append((float(t0), float(t1), 10.0 ** (float(duck_db) / 20.0)))
     for s in shots:
+        if s.get("mute"):
+            continue
         ag_name = str(s.get("audio_group") or "wind")
         ag = audio_groups.get(ag_name) or {}
         duck_db = float(ag.get("bgm_duck_db", 0.0) or 0.0)
@@ -549,12 +719,63 @@ def _two_pass_loudnorm(
         raise RuntimeError("未能解析 loudnorm Pass 1 JSON 测量结果")
     measured = json.loads(m.group(0))
 
-    pass2_af = (
-        f"loudnorm=I={target_lufs:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:"
-        f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
-        f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
-        f"offset={measured['target_offset']}:linear=true:print_format=summary"
+    def _try_finite(val: Any) -> float | None:
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+
+    in_i = _try_finite(measured.get("input_i"))
+    in_tp = _try_finite(measured.get("input_tp"))
+    in_lra = _try_finite(measured.get("input_lra"))
+    in_thresh = _try_finite(measured.get("input_thresh"))
+    t_off = _try_finite(measured.get("target_offset"))
+
+    # 仅对真正全静音或极低电平（input_i 非有限数或 < -70 LUFS）走静音直通；
+    # 过载超响（如 input_i > 0 或 input_tp > 0）绝不旁路，改走单遍动态 loudnorm 限幅归一。
+    is_silent_or_below_gate = in_i is None or in_i < -70.0
+    if is_silent_or_below_gate:
+        measured["loudnorm_bypassed"] = "silent_or_below_gate"
+        direct_cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(mix_raw_wav),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "320k",
+            str(out_m4a),
+        ]
+        _run_ffmpeg(direct_cmd, "静音/极低电平音轨封装失败", episode_name=episode_name)
+        return measured
+
+    can_linear_pass2 = (
+        (-99.0 <= in_i <= 0.0)
+        and (in_tp is not None and -99.0 <= in_tp <= 0.0)
+        and (in_lra is not None and 0.0 <= in_lra <= 50.0)
+        and (in_thresh is not None and -99.0 <= in_thresh <= 0.0)
+        and (t_off is not None and -99.0 <= t_off <= 99.0)
     )
+    if can_linear_pass2:
+        measured["loudnorm_mode"] = "linear_2pass"
+        pass2_af = (
+            f"loudnorm=I={target_lufs:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:"
+            f"measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:"
+            f"measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}:"
+            f"offset={measured['target_offset']}:linear=true:print_format=summary"
+        )
+    else:
+        measured["loudnorm_mode"] = "dynamic_fallback"
+        pass2_af = f"loudnorm=I={target_lufs:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:print_format=summary"
     pass2_cmd = [
         FFMPEG_BIN,
         "-y",
@@ -652,11 +873,13 @@ def _compute_segment_fingerprint(
     vcodec: str,
     seg_bitrate: str,
     use_vt: bool,
+    mute: bool = False,
+    volume_db: float = 0.0,
 ) -> str:
     """计算单镜头切片参数指纹（任一源文件、裁切时间、调色滤镜或音轨参数变化即自动失效）。"""
     st = src_path.stat()
     payload = {
-        "schema": "seg_cache_v1",
+        "schema": "seg_cache_v2",
         "src": str(src_path.resolve()),
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
@@ -667,6 +890,8 @@ def _compute_segment_fingerprint(
         "out_h": int(out_h),
         "vf": vf,
         "af": af if has_audio else "__null_audio__",
+        "mute": bool(mute),
+        "volume_db": round(float(volume_db or 0.0), 2),
         "vcodec": vcodec,
         "seg_bitrate": seg_bitrate,
         "use_vt": bool(use_vt),
@@ -702,15 +927,7 @@ def render_episode(
         raise ValueError("未找到有效分镜单（shots 为空），请先完成 Phase 1 分镜单编排")
 
     shots: list[dict[str, Any]] = shotlist["shots"]
-    fps = int(shotlist.get("target_fps", 24) or 24)
-    if mode == "preview":
-        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_preview"), (1280, 720))
-        target_bitrate = str(opts.get("bitrate") or "8M")
-        seg_bitrate = "18M"
-    else:
-        out_w, out_h = _parse_resolution(shotlist.get("target_resolution_final"), (2560, 1440))
-        target_bitrate = str(opts.get("bitrate") or "30M")
-        seg_bitrate = "45M"
+    out_w, out_h, fps, target_bitrate, seg_bitrate = _resolve_render_spec(mode, shotlist, opts)
 
     # 版本递增输出路径（严禁覆盖历史成片）
     export_dir = ep_dir / "03_export"
@@ -828,6 +1045,8 @@ def render_episode(
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
             clip_lookup[str(c.get("filename", ""))] = c
+            if c.get("rel_path"):
+                clip_lookup[str(c.get("rel_path"))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
     # Step 1: 逐镜头精确 1.0x 原速切片 + HDR 调色 + 环境音风噪低切/增益（支持增量指纹缓存）
@@ -1064,7 +1283,20 @@ def render_episode(
             src_w, src_h, has_audio = _probe_dims_and_audio(src_path)
 
         start_sec = float(shot.get("start_sec", 0.0))
-        n_frames = int(shot.get("n_frames") or max(fps, round(max(1.0, float(shot.get("end_sec", start_sec + 4.0)) - start_sec) * fps)))
+        end_sec = float(shot.get("end_sec", start_sec + 4.0))
+        span_sec = max(0.5, end_sec - start_sec)
+        shotlist_fps = int(shotlist.get("target_fps", 24) or 24)
+        raw_fps_opt = opts.get("fps")
+        fps_overridden = (
+            raw_fps_opt is not None
+            and str(raw_fps_opt).strip() != ""
+            and str(raw_fps_opt).strip().lower() not in ("auto", "default")
+        )
+        raw_nf = int(shot.get("n_frames") or 0)
+        if (not fps_overridden) and fps == shotlist_fps and raw_nf > 0:
+            n_frames = max(1, raw_nf)
+        else:
+            n_frames = max(1, int(round(span_sec * fps)))
         dur_sec = n_frames / float(fps)
 
         _, preset_dict = _pick_preset_for_shot(shot, presets_map, default_daylight, default_golden)
@@ -1079,24 +1311,15 @@ def render_episode(
             eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
             vf += f",fade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
-        ag_name = str(shot.get("audio_group") or "wind")
-        ag = audio_groups.get(ag_name) or audio_groups.get("wind") or {
-            "highpass_hz": 240,
-            "lowpass_hz": 12000,
-            "ambient_gain_db": -12.0,
-        }
-        hp = int(ag.get("highpass_hz", 240))
-        lp = int(ag.get("lowpass_hz", 12000))
-        amb_db = float(ag.get("ambient_gain_db", -12.0))
-        af = (
-            f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
-            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"highpass=f={hp},lowpass=f={lp},volume={amb_db:.2f}dB,"
-            f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
+        af, shot_muted, shot_vol_db = _build_shot_audio_filter(
+            shot,
+            audio_groups,
+            dur_sec,
+            default_hp=240,
+            default_lp=12000,
+            default_amb_db=-12.0,
+            outro_fade_sec=outro_fade_sec if (idx == len(shots) - 1 and not tail_after_shots) else None,
         )
-        if idx == len(shots) - 1 and not tail_after_shots:
-            eff_outro_fade = min(max(0.6, outro_fade_sec), max(0.6, dur_sec * 0.45))
-            af += f",afade=t=out:st={max(0.0, dur_sec - eff_outro_fade):.3f}:d={eff_outro_fade:.3f}"
 
         fp_hash = _compute_segment_fingerprint(
             src_path=src_path,
@@ -1111,6 +1334,8 @@ def render_episode(
             vcodec=vcodec,
             seg_bitrate=seg_bitrate,
             use_vt=use_vt,
+            mute=shot_muted,
+            volume_db=shot_vol_db,
         )
         cached_path = cache_dir / f"seg_{fp_hash}.mp4"
 
@@ -1350,11 +1575,13 @@ def render_episode(
     groups.append((cur_group, cur_xf_name, cur_xf_dur))
 
     timeline_key = _cache_key(
-        "timeline_v1",
+        "timeline_v2",
         {
             "segs": [_path_sig(p) for p in seg_files],
             "transitions": seg_transitions,
             "durs": [round(float(d), 4) for d in seg_durs],
+            "out_w": out_w,
+            "out_h": out_h,
             "fps": fps,
             "vcodec": vcodec,
             "seg_bitrate": seg_bitrate,
@@ -1620,7 +1847,13 @@ def render_episode(
             "audio_groups": audio_groups,
             "film_duck": film_duck_windows,
             "shots": [
-                [s_.get("audio_group"), s_.get("timeline_in_sec"), s_.get("timeline_out_sec")]
+                [
+                    s_.get("audio_group"),
+                    s_.get("timeline_in_sec"),
+                    s_.get("timeline_out_sec"),
+                    bool(s_.get("mute", False)),
+                    round(float(s_.get("volume_db") or 0.0), 2),
+                ]
                 for s_ in normalized_shots
             ],
         },
@@ -1916,6 +2149,15 @@ def render_episode(
         else ""
     )
     log_heading = f"Phase {'4' if mode == 'preview' else '5'}：渲染输出 `{out_mp4.name}`"
+    loudnorm_desc = (
+        "已旁路（静音或低于响度门限，直接封装原轨）"
+        if loudnorm_measured.get("loudnorm_bypassed")
+        else (
+            "已单遍动态归一至 `-14.0 LUFS`（防过载削波）"
+            if loudnorm_measured.get("loudnorm_mode") == "dynamic_fallback"
+            else "已线性归一至 `-14.0 LUFS`"
+        )
+    )
     log_body = (
         f"- **产物路径**：`{safe_rel_path(out_mp4)}`（`{size_mb} MB`，耗时 `{elapsed_sec}s`）\n"
         f"- **视频模式**：`{video_mode}`（{mode_meta.get('name', video_mode)}）"
@@ -1930,7 +2172,7 @@ def render_episode(
         f"- **镜头与时长**：`{len(normalized_shots)}` 镜全 `1.0x` 原速（零假 ND），总时长 `{total_dur:.2f}s`\n"
         f"- **调色与 HUD**：日光预设 `{default_daylight}` / 落日预设 `{default_golden}`；"
         f"HUD `{hud_log_desc}`\n"
-        f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`{bgm_balance_tag}，已线性归一至 `-14.0 LUFS`\n"
+        f"- **响度测量（Pass 1 输入）**：`I={loudnorm_measured.get('input_i')} LUFS`, `TP={loudnorm_measured.get('input_tp')} dBTP`{bgm_balance_tag}，{loudnorm_desc}\n"
         f"- **当前验收状态**：`{'待技术 QA 与用户闸门 2 审片' if mode == 'preview' else '待技术 QA 与用户终版验收'}`"
     )
     append_production_log(episode_name, log_heading, log_body)
