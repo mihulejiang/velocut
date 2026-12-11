@@ -1,10 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ClipboardCopy, Sparkles } from 'lucide-react';
-import type { EpisodeDetail } from '../../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, Download, Sparkles } from 'lucide-react';
+import type { CustomCoverRecord, EpisodeDetail, ExportRecord } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { currentReviewPreview } from '../../review';
 import { cn, StatusPill, StudioDialog } from '../ui';
 import { SuggestionBox } from '../SuggestionBox';
+
+const EXPORT_KIND_PRIORITY: Record<string, number> = {
+  final: 3,
+  preview: 2,
+  vertical: 1,
+};
+
+function parseExportVersionNum(ex: ExportRecord): number {
+  if (typeof ex.version === 'number' && Number.isFinite(ex.version)) return ex.version;
+  const m = /-v(\d+)\.mp4$/i.exec(ex.filename || '');
+  return m ? Number(m[1]) : 0;
+}
+
+function sortExportsForCover(exps: ExportRecord[]): ExportRecord[] {
+  return [...exps].sort((a, b) => {
+    const pa = EXPORT_KIND_PRIORITY[a.kind || ''] ?? 0;
+    const pb = EXPORT_KIND_PRIORITY[b.kind || ''] ?? 0;
+    if (pa !== pb) return pb - pa;
+    const va = parseExportVersionNum(a);
+    const vb = parseExportVersionNum(b);
+    if (va !== vb) return vb - va;
+    return (b.filename || '').localeCompare(a.filename || '');
+  });
+}
 
 export function QaPublishPanel({
   episode,
@@ -34,6 +58,17 @@ export function QaPublishPanel({
   const [exportSelected, setExportSelected] = useState<string[]>([]);
   const [trashConfirmOpen, setTrashConfirmOpen] = useState(false);
 
+  // Custom Frame Cover & Text Overlay state
+  const [coverVideo, setCoverVideo] = useState('');
+  const [coverTimeSec, setCoverTimeSec] = useState(0);
+  const [coverDurSec, setCoverDurSec] = useState(0);
+  const [coverTitle, setCoverTitle] = useState('');
+  const [coverSubtitle, setCoverSubtitle] = useState('');
+  const [coverShowMetrics, setCoverShowMetrics] = useState(true);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [latestCustomCover, setLatestCustomCover] = useState<CustomCoverRecord | null>(null);
+  const coverVideoRef = useRef<HTMLVideoElement | null>(null);
+
   useEffect(() => {
     setCleanupPlan(null);
     setCleanupSelected([]);
@@ -42,7 +77,29 @@ export function QaPublishPanel({
     setExportSelected([]);
     setTrashConfirmOpen(false);
     setCopiedKit(false);
+    setCoverTitle(episode.name.replace(/_/g, ' '));
+    setCoverSubtitle('');
+    setLatestCustomCover(null);
   }, [episode.name]);
+
+  const sortedCoverExports = useMemo(() => sortExportsForCover(episode.exports || []), [episode.exports]);
+  const exportsKey = useMemo(() => (episode.exports || []).map((e) => e.filename).join('|'), [episode.exports]);
+
+  useEffect(() => {
+    if (sortedCoverExports.length > 0) {
+      const preferred = sortedCoverExports[0].filename;
+      if (!sortedCoverExports.some((e) => e.filename === coverVideo)) {
+        setCoverVideo(preferred);
+        setCoverTimeSec(0);
+        setCoverDurSec(0);
+      }
+    } else if (coverVideo !== '') {
+      setCoverVideo('');
+      setCoverTimeSec(0);
+      setCoverDurSec(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [episode.name, exportsKey, sortedCoverExports]);
 
   useEffect(() => {
     const pk = episode.publish_kit;
@@ -317,6 +374,193 @@ export function QaPublishPanel({
           </div>
         )}
       </div>
+
+      {/* Custom Frame Cover & Text Overlay Generator */}
+      {exports.length > 0 && (
+        <div className="rounded-xl border border-(--accent-orange)/30 bg-(--accent-orange)/[0.04] p-3.5 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-(--accent-orange-text)">
+              <Camera className="size-3.5" />
+              自选帧封面 & 自定义叠字
+            </span>
+            <select
+              aria-label="选择截取封面的成片"
+              value={coverVideo}
+              onChange={(e) => {
+                setCoverVideo(e.target.value);
+                setCoverTimeSec(0);
+                setCoverDurSec(0);
+              }}
+              className="max-w-[165px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-micro truncate"
+            >
+              {sortedCoverExports.map((ex) => (
+                <option key={ex.filename} value={ex.filename}>
+                  {ex.filename}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {(() => {
+            const activeExp = sortedCoverExports.find((e) => e.filename === coverVideo) || sortedCoverExports[0];
+            if (!activeExp) return null;
+            return (
+              <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2">
+                <video
+                  ref={coverVideoRef}
+                  key={activeExp.rel_path}
+                  src={mediaUrl(activeExp.rel_path)}
+                  controls
+                  preload="metadata"
+                  playsInline
+                  onLoadedMetadata={(e) => setCoverDurSec(e.currentTarget.duration || 0)}
+                  onTimeUpdate={(e) => setCoverTimeSec(e.currentTarget.currentTime)}
+                  className="w-full rounded-md bg-black aspect-video object-contain"
+                />
+                <div className="flex items-center justify-between gap-1 text-micro">
+                  <span className="tabular-nums font-mono text-(--accent-cyan-text)">
+                    当前帧 {coverTimeSec.toFixed(2)}s{coverDurSec > 0 ? ` / ${coverDurSec.toFixed(1)}s` : ''}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[-1.0, -0.1, 0.1, 1.0].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        onClick={() => {
+                          const v = coverVideoRef.current;
+                          if (!v) return;
+                          v.pause();
+                          const next = Math.max(
+                            0,
+                            Math.min(v.duration || coverDurSec || 9999, Math.round((v.currentTime + delta) * 100) / 100)
+                          );
+                          v.currentTime = next;
+                          setCoverTimeSec(next);
+                        }}
+                        className="rounded border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--accent-orange)] cursor-pointer"
+                      >
+                        {delta > 0 ? `+${delta}s` : `${delta}s`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              value={coverTitle}
+              onChange={(e) => setCoverTitle(e.target.value)}
+              placeholder="封面主标题（留空不叠标题）"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
+            />
+            <input
+              type="text"
+              value={coverSubtitle}
+              onChange={(e) => setCoverSubtitle(e.target.value)}
+              placeholder="副标题（如 晨骑刷圈 · 全原速）"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={coverShowMetrics}
+                onChange={(e) => setCoverShowMetrics(e.target.checked)}
+              />
+              <span>叠加骑行数据（里程 / 均速 / 爬升）</span>
+            </label>
+            <button
+              type="button"
+              disabled={coverBusy || !coverVideo}
+              onClick={async () => {
+                setCoverBusy(true);
+                try {
+                  const res = await api.generateCustomCover(episode.name, {
+                    video_filename: coverVideo,
+                    time_sec: Math.round(coverTimeSec * 100) / 100,
+                    title: coverTitle,
+                    subtitle: coverSubtitle,
+                    show_metrics: coverShowMetrics,
+                  });
+                  setLatestCustomCover(res.cover);
+                  onToast(`已生成自定义封面：${res.cover.name}`, 'ok');
+                  await onRefresh();
+                } catch (e: any) {
+                  onToast(`生成封面失败：${e.message}`, 'err');
+                } finally {
+                  setCoverBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+            >
+              <Camera className="size-3.5" />
+              {coverBusy ? '生成中…' : '生成封面图'}
+            </button>
+          </div>
+
+          {(() => {
+            const allCustom = [
+              ...(latestCustomCover ? [latestCustomCover] : []),
+              ...(episode.custom_covers || []).filter((c) => c.name !== latestCustomCover?.name),
+            ];
+            if (!allCustom.length) return null;
+            return (
+              <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
+                <div className="text-micro text-[var(--text-muted)]">
+                  已生成自定义封面（{allCustom.length} 张 · 递增保存不覆盖）
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {allCustom.slice(0, 6).map((cov, idx, arr) => (
+                    <div
+                      key={cov.name}
+                      className="group relative overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLightbox?.(
+                            arr.map((x) => ({
+                              url: mediaUrl(x.rel_path),
+                              title: x.name,
+                              caption: x.rel_path,
+                            })),
+                            idx
+                          )
+                        }
+                        className="block w-full aspect-video cursor-pointer"
+                      >
+                        <img
+                          src={mediaUrl(cov.rel_path)}
+                          alt={cov.name}
+                          width={240}
+                          height={135}
+                          className="size-full object-cover group-hover:scale-105 transition duration-200"
+                        />
+                      </button>
+                      <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1 text-micro">
+                        <span className="font-mono truncate">{cov.name}</span>
+                        <a
+                          href={mediaUrl(cov.rel_path)}
+                          download={cov.name}
+                          title={`下载 ${cov.name}`}
+                          className="text-(--accent-cyan-text) hover:underline shrink-0"
+                        >
+                          <Download className="size-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* 03_export 版本管理：选定终版 + 旧版本移到废纸篓 */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">

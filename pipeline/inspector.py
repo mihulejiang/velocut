@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -38,6 +39,64 @@ from pipeline.episode_store import (
 )
 
 VIDEO_EXTS: set[str] = {".mp4", ".mov", ".insv"}
+_SKIPPED_SCAN_DIRS: frozenset[str] = frozenset({"01_analysis", "02_work", "03_export"})
+
+
+def _scan_raw_video_files(target_raw: Path, ep_dir: Path | None = None) -> tuple[list[Path], list[str]]:
+    """只读递归扫描原始素材目录，自动跳过隐藏目录/文件、.lrv 及期次自身输出目录。"""
+    resolved_raw = target_raw.resolve()
+    skip_resolved: set[Path] = set()
+    if ep_dir is not None:
+        ep_res = ep_dir.resolve()
+        for sub in _SKIPPED_SCAN_DIRS:
+            skip_resolved.add((ep_res / sub).resolve())
+
+    found: list[tuple[str, Path]] = []
+    seen_resolved: set[Path] = set()
+    skipped_lrv: list[str] = []
+    for root, dirs, files in os.walk(resolved_raw, followlinks=False):
+        root_path = Path(root)
+        kept_dirs: list[str] = []
+        for d in sorted(dirs):
+            if d.startswith(".") or d in _SKIPPED_SCAN_DIRS:
+                continue
+            dir_entry = root_path / d
+            if dir_entry.is_symlink():
+                continue
+            cand_dir = dir_entry.resolve()
+            if cand_dir in skip_resolved:
+                continue
+            try:
+                cand_dir.relative_to(resolved_raw)
+            except ValueError:
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+
+        for fname in sorted(files):
+            if fname.startswith("."):
+                continue
+            entry = root_path / fname
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            resolved_entry = entry.resolve()
+            try:
+                resolved_entry.relative_to(resolved_raw)
+            except ValueError:
+                continue
+            if resolved_entry in seen_resolved:
+                continue
+            seen_resolved.add(resolved_entry)
+            rel_posix = entry.relative_to(resolved_raw).as_posix()
+            ext = entry.suffix.lower()
+            if ext == ".lrv":
+                skipped_lrv.append(rel_posix)
+                continue
+            if ext in VIDEO_EXTS:
+                found.append((rel_posix, entry))
+
+    found.sort(key=lambda item: item[0])
+    return [p for _, p in found], skipped_lrv
 
 
 def _parse_fps(rate_str: str | None) -> float:
@@ -574,21 +633,15 @@ def inspect_episode_media(
         raise FileNotFoundError(f"原始素材目录不存在：{target_raw}")
 
     raw_dirs = [target_raw]
-    video_files: list[Path] = []
-    skipped_lrv: list[str] = []
-
-    for entry in sorted(target_raw.iterdir(), key=lambda p: p.name):
-        if entry.name.startswith(".") or not entry.is_file():
-            continue
-        ext = entry.suffix.lower()
-        if ext == ".lrv":
-            skipped_lrv.append(entry.name)
-            continue
-        if ext in VIDEO_EXTS:
-            video_files.append(entry)
+    video_files, skipped_lrv = _scan_raw_video_files(target_raw, ep_dir=ep_dir)
 
     if not video_files:
         raise ValueError(f"目录中未找到 .mp4/.mov/.insv 视频文件（已跳过 {len(skipped_lrv)} 个 .lrv）：{target_raw}")
+
+    resolved_raw = target_raw.resolve()
+    basename_counts: dict[str, int] = {}
+    for vf in video_files:
+        basename_counts[vf.name] = basename_counts.get(vf.name, 0) + 1
 
     clips: list[dict[str, Any]] = []
     existing_ids: set[str] = set()
@@ -603,19 +656,24 @@ def inspect_episode_media(
     for idx, vf in enumerate(video_files, start=1):
         if _config.is_cancelled(episode_name):
             raise RuntimeError("任务已被用户中止")
-        emit_progress(progress_cb, (idx - 0.8) / (total_n + 1), f"体检素材 {idx}/{total_n}: {vf.name}")
+        rel_posix = vf.resolve().relative_to(resolved_raw).as_posix()
+        display_name = rel_posix if basename_counts.get(vf.name, 0) > 1 else vf.name
+        emit_progress(progress_cb, (idx - 0.8) / (total_n + 1), f"体检素材 {idx}/{total_n}: {rel_posix}")
 
         meta = _probe_video(vf, episode_name=episode_name)
-        cid = _derive_clip_id(vf.name, existing_ids)
+        meta["rel_path"] = rel_posix
+        meta["filename"] = display_name
+        cid = _derive_clip_id(rel_posix.replace("/", "_"), existing_ids) if "/" in display_name else _derive_clip_id(vf.name, existing_ids)
         existing_ids.add(cid)
         meta["id"] = cid
         clips.append(meta)
 
-        emit_progress(progress_cb, (idx - 0.4) / (total_n + 1), f"分析风噪与动态 {idx}/{total_n}: {vf.name}")
+        emit_progress(progress_cb, (idx - 0.4) / (total_n + 1), f"分析风噪与动态 {idx}/{total_n}: {rel_posix}")
         audio_metrics = _analyze_clip_audio(vf, has_audio=bool(meta["acodec"]), episode_name=episode_name)
         motion_metrics = _analyze_clip_motion(vf, episode_name=episode_name)
         activity_clips[cid] = {
-            "filename": vf.name,
+            "filename": display_name,
+            "rel_path": rel_posix,
             "duration_sec": meta["duration_sec"],
             "audio": audio_metrics,
             "visual_motion": motion_metrics,
@@ -782,11 +840,27 @@ def auto_draft_shotlist(
     emit_progress(progress_cb, 25, f"按「{mode_meta['name']}」模式筛选高光候选镜头...")
 
     valid_clips = [c for c in media_inv["clips"] if not c.get("is_360_insv") and float(c.get("duration_sec", 0)) >= 2.5]
+    excluded_set = {str(x).strip() for x in (state.get("excluded_clips") or []) if str(x).strip()}
+    manually_excluded_clips: list[str] = []
+    if excluded_set:
+        kept_unexcluded: list[dict[str, Any]] = []
+        for c in valid_clips:
+            fn = str(c.get("filename") or "")
+            rp = str(c.get("rel_path") or "")
+            cid = str(c.get("id") or "")
+            if fn in excluded_set or (rp and rp in excluded_set) or (cid and cid in excluded_set):
+                manually_excluded_clips.append(fn or rp or cid)
+            else:
+                kept_unexcluded.append(c)
+        valid_clips = kept_unexcluded
+
     skipped_freeframe_clips: list[str] = []
     if eff_ff_policy == "skip_freeframe":
         skipped_freeframe_clips = [str(c["filename"]) for c in valid_clips if c.get("freeframe_suspected")]
         valid_clips = [c for c in valid_clips if not c.get("freeframe_suspected")]
     if not valid_clips:
+        if manually_excluded_clips and not skipped_freeframe_clips:
+            raise ValueError("所有可用素材均已被手动屏蔽，请在素材列表中恢复至少 1 段后再编排分镜")
         if skipped_freeframe_clips:
             raise ValueError(
                 "跳过疑似 FreeFrame 片段后没有可用平面视频素材，请切换为「按标准平面继续编排」或先预处理原片"
@@ -1015,8 +1089,16 @@ def auto_draft_shotlist(
             for p in sync_pairs
             if isinstance(p, dict) and p.get("secondary_filename")
         }
-        main_c = [c for c in candidates if c["angle"] == "cam_a"]
-        remaining_sec = [c for c in candidates if c["angle"] != "cam_a"]
+        configured_main = str((mc_sync or {}).get("main_angle") or "").strip() if isinstance(mc_sync, dict) else ""
+        avail_angles = {c["angle"] for c in candidates}
+        if configured_main and configured_main in avail_angles:
+            main_angle = configured_main
+        elif "cam_a" in avail_angles:
+            main_angle = "cam_a"
+        else:
+            main_angle = candidates[0]["angle"]
+        main_c = [c for c in candidates if c["angle"] == main_angle]
+        remaining_sec = [c for c in candidates if c["angle"] != main_angle]
         interleaved: list[dict[str, Any]] = []
         im = 0
         last_main: dict[str, Any] | None = None
@@ -1201,7 +1283,7 @@ def auto_draft_shotlist(
         if p.get("multicam_synced"):
             shot_item["multicam_synced"] = True
             shot_item["sync_offset_sec"] = float(p.get("sync_offset_sec", 0.0))
-        if eff_mode == "group_multicam" and p.get("angle") == "cam_drone":
+        if eff_mode == "group_multicam" and p.get("angle") in ("cam_drone", "drone"):
             shot_item["color_preset"] = "insta360_flat_to_hdr"
         shots.append(shot_item)
 
@@ -1232,6 +1314,8 @@ def auto_draft_shotlist(
         draft = align_shotlist_to_beats(draft, {"strong_beat_interval_sec": grid}, lock_climax_to_drop=False)
 
     draft["curation_report"] = curation_report
+    if manually_excluded_clips:
+        draft["excluded_clips_skipped"] = manually_excluded_clips
     if eff_ff_policy:
         draft["freeframe_policy"] = eff_ff_policy
         draft["skipped_freeframe_clips"] = skipped_freeframe_clips

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 import threading
 from datetime import datetime
@@ -299,6 +300,7 @@ def _infer_legacy_episode_state(ep_dir: Path) -> dict[str, Any]:
         "custom_hud_mov": None,
         "freeframe_policy": None,
         "bgm_start_sec": None,
+        "excluded_clips": [],
         "style_note": style_note,
         "created_at": created_at,
         "final_status": final_status,
@@ -396,6 +398,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("burn_subtitles", None)
             data.setdefault("title_card", None)
             data.setdefault("custom_hud_mov", None)
+            data.setdefault("excluded_clips", [])
             data.setdefault("style_note", "")
             data.setdefault("created_at", _file_mtime_iso(ep_dir) or now_iso())
             data.setdefault("final_status", "not_started")
@@ -481,6 +484,7 @@ def create_episode(
         "custom_hud_mov": None,
         "freeframe_policy": None,
         "bgm_start_sec": None,
+        "excluded_clips": [],
         "style_note": style_note.strip() or mode_meta.get("description") or "SAFA Brian 电影速度感（全片 1.0x 原速 + 通透 HDR + 零假 ND）",
         "created_at": created_ts,
         "final_status": "not_started",
@@ -569,6 +573,7 @@ def update_episode_settings(
     intro_source: str | None = None,
     film_position: str | None = None,
     film_keep_audio: bool | None = None,
+    excluded_clips: list[str] | None = None,
 ) -> dict[str, Any]:
     """更新期次运行设置（原片目录/风格口径/FreeFrame 策略/BGM 起播点/HUD/开场与收尾/VeloTrace 实况/无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
@@ -747,6 +752,18 @@ def update_episode_settings(
                 log_changes.append(
                     f"- **自定义透明 HUD 视频**：`{prev_mov or '无'}` -> `{new_mov or '无'}`"
                 )
+
+        if excluded_clips is not None:
+            if not isinstance(excluded_clips, list):
+                raise ValueError("excluded_clips 必须为文件名列表")
+            cleaned_excluded = [s for s in dict.fromkeys(str(x or "").strip() for x in excluded_clips) if s]
+            prev_excluded = list(state.get("excluded_clips") or [])
+            if cleaned_excluded != prev_excluded:
+                log_changes.append(
+                    f"- **手动屏蔽废片列表**：`{len(prev_excluded)}` 段 -> `{len(cleaned_excluded)}` 段"
+                    + (f"（{', '.join(cleaned_excluded[:6])}{' 等' if len(cleaned_excluded) > 6 else ''}）" if cleaned_excluded else "（已清空）")
+                )
+            state["excluded_clips"] = cleaned_excluded
 
         saved = save_episode_state(episode_name, state)
     if log_changes:
@@ -939,7 +956,11 @@ def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
         err = s.get("nearest_beat_err_ms")
         err_s = f"{err:+.1f}ms" if isinstance(err, (int, float)) else "-"
         trans = s.get("transition_in", "beat_cut")
-        ag = s.get("audio_group", "wind")
+        ag = str(s.get("audio_group", "wind") or "wind")
+        if s.get("mute"):
+            ag = f"{ag}(静音)"
+        elif isinstance(s.get("volume_db"), (int, float)) and abs(float(s["volume_db"])) > 1e-4:
+            ag = f"{ag}({float(s['volume_db']):+.1f}dB)"
         hud_flag = "开" if s.get("hud_enabled", shotlist.get("use_hud", False)) else "关"
         notes = str(s.get("notes", "")).replace("|", "/")
         lines.append(
@@ -975,6 +996,9 @@ def save_shotlist(
     if not isinstance(shots, list):
         raise ValueError("shotlist.shots 必须为列表")
 
+    min_shot_dur_sec = 0.5
+    min_shot_frames = max(1, int(round(min_shot_dur_sec * fps)))
+
     cursor = 0.0
     for idx, s in enumerate(shots):
         # 严格执行红线：禁用假 ND 与阶跃加速
@@ -983,10 +1007,32 @@ def save_shotlist(
         s.setdefault("shot_id", f"C{idx + 1:02d}")
         s.setdefault("transition_in", "fade_in_black_0.5s" if idx == 0 else "beat_cut")
         s.setdefault("audio_group", "wind")
-        st = float(s.get("start_sec", 0.0))
-        en = float(s.get("end_sec", st + 4.0))
-        if en <= st:
-            en = st + 1.0
+        if "mute" in s:
+            s["mute"] = bool(s["mute"])
+        if "volume_db" in s and s["volume_db"] is not None and str(s["volume_db"]).strip() != "":
+            raw_v = s["volume_db"]
+            if isinstance(raw_v, bool):
+                raise ValueError(f"镜头 {s.get('shot_id')} 的 volume_db 不能为布尔值")
+            try:
+                vol_val = float(raw_v)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"镜头 {s.get('shot_id')} 的 volume_db 无效：{raw_v!r}") from exc
+            if not math.isfinite(vol_val):
+                raise ValueError(f"镜头 {s.get('shot_id')} 的 volume_db 必须为有限数值：{raw_v!r}")
+            s["volume_db"] = round(max(-24.0, min(12.0, vol_val)), 1)
+        raw_st = s.get("start_sec", 0.0)
+        raw_en = s.get("end_sec", None)
+        if isinstance(raw_st, bool) or not math.isfinite(float(raw_st)):
+            raise ValueError(f"镜头 {s.get('shot_id')} 的 start_sec 必须为有限数值")
+        st = max(0.0, float(raw_st))
+        if raw_en is None:
+            en = st + 4.0
+        else:
+            if isinstance(raw_en, bool) or not math.isfinite(float(raw_en)):
+                raise ValueError(f"镜头 {s.get('shot_id')} 的 end_sec 必须为有限数值")
+            en = float(raw_en)
+        if en - st < min_shot_dur_sec:
+            en = st + min_shot_dur_sec
         st_r = round(st, 3)
         en_r = round(en, 3)
         s["start_sec"] = st_r
@@ -994,11 +1040,11 @@ def save_shotlist(
         existing_nf = int(s.get("n_frames") or 0)
         if recompute_frames:
             if existing_nf <= 0 or abs((en_r - st_r) - (existing_nf / float(fps))) > (0.5 / float(fps)):
-                nf = max(fps, int(round((en_r - st_r) * fps)))
+                nf = max(min_shot_frames, int(round((en_r - st_r) * fps)))
             else:
                 nf = existing_nf
         else:
-            nf = existing_nf if existing_nf > 0 else max(fps, int(round((en_r - st_r) * fps)))
+            nf = existing_nf if existing_nf > 0 else max(min_shot_frames, int(round((en_r - st_r) * fps)))
         s["n_frames"] = nf
         odur = round(nf / float(fps), 6)
         s["out_dur_sec"] = odur
@@ -1407,6 +1453,27 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         for fcp in sorted(export_dir.glob("*.fcpxml"), key=lambda x: x.name, reverse=True):
             fcpxml_files.append({"name": fcp.name, "rel_path": safe_rel_path(fcp)})
 
+    custom_covers: list[dict[str, Any]] = []
+    covers_dir = export_dir / "covers"
+    if covers_dir.is_dir():
+        cov_entries: list[tuple[int, Path]] = []
+        for cov in covers_dir.iterdir():
+            if not cov.is_file() or cov.name.startswith("."):
+                continue
+            m_cov = re.fullmatch(r"custom_cover-v(\d+)\.(?:jpg|jpeg|png)", cov.name, re.IGNORECASE)
+            if m_cov:
+                cov_entries.append((int(m_cov.group(1)), cov))
+        cov_entries.sort(key=lambda pair: pair[0], reverse=True)
+        for ver_num, cov_path in cov_entries:
+            custom_covers.append(
+                {
+                    "name": cov_path.name,
+                    "version": ver_num,
+                    "rel_path": safe_rel_path(cov_path),
+                    "mtime": _file_mtime_iso(cov_path),
+                }
+            )
+
     publish_kit = load_json(export_dir / "publish_kit.json", default=None)
     if isinstance(publish_kit, dict):
         kit_md_file = export_dir / "publish_kit.md"
@@ -1513,6 +1580,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "burn_subtitles": state.get("burn_subtitles"),
         "title_card": state.get("title_card") or None,
         "custom_hud_mov": state.get("custom_hud_mov") or None,
+        "excluded_clips": list(state.get("excluded_clips") or []),
         "last_render_cache_stats": state.get("last_render_cache_stats") or None,
         "style_note": state.get("style_note", ""),
         "created_at": state.get("created_at"),
@@ -1547,6 +1615,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "shotlist_filename": shotlist_filename,
         "beats_summary": _summarize_beats(beats_raw),
         "exports": exports,
+        "custom_covers": custom_covers,
         "fcpxml_files": fcpxml_files,
         "publish_kit": publish_kit,
         "production_log_md": production_log_md,

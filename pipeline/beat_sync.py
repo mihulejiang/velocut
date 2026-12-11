@@ -1117,6 +1117,8 @@ def align_shotlist_to_beats(
             if d_val > 0:
                 if c.get("filename"):
                     clip_max_dur[str(c["filename"])] = d_val
+                if c.get("rel_path"):
+                    clip_max_dur[str(c["rel_path"])] = d_val
                 if c.get("id"):
                     clip_max_dur[str(c["id"])] = d_val
 

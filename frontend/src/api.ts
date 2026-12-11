@@ -1,4 +1,20 @@
-import type { BgmTrack, EpisodeDetail, EpisodeListItem, HealthResponse, HudThemeMeta, PresetsBundle, ShotlistDoc, SubtitlesResponse, VelotraceActivitySummary, VelotraceLink, VelotraceStatus, VideoModeMeta } from './types';
+import type {
+  BgmTrack,
+  CustomCoverRecord,
+  EpisodeDetail,
+  EpisodeListItem,
+  HealthResponse,
+  HudThemeMeta,
+  PresetsBundle,
+  ShotlistDoc,
+  SubtitlesResponse,
+  TelemetrySpeedSeriesResponse,
+  VelotraceActivitySummary,
+  VelotraceLink,
+  VelotraceRecentActivity,
+  VelotraceStatus,
+  VideoModeMeta,
+} from './types';
 
 export function mediaUrl(relPath: string): string {
   if (!relPath) return '';
@@ -94,6 +110,7 @@ export const api = {
       intro_source?: 'route' | 'velotrace_film';
       film_position?: 'intro' | 'outro';
       film_keep_audio?: boolean;
+      excluded_clips?: string[];
     }
   ) =>
     apiRequest<{ ok: boolean; state?: any; episode?: any; use_hud?: boolean; custom_hud_mov?: string | null }>(
@@ -116,6 +133,15 @@ export const api = {
     apiRequest<{ ok: boolean; multicam: any }>(`/api/episodes/${encodeURIComponent(name)}/multicam/sync`, {
       method: 'POST',
       body: JSON.stringify({}),
+    }),
+
+  saveMulticamOverrides: (
+    name: string,
+    overrides: Array<{ filename: string; angle?: string; offset_sec?: number }>
+  ) =>
+    apiRequest<{ ok: boolean; multicam: any }>(`/api/episodes/${encodeURIComponent(name)}/multicam/overrides`, {
+      method: 'PUT',
+      body: JSON.stringify({ overrides }),
     }),
 
   previewRouteIntro: (
@@ -305,6 +331,11 @@ export const api = {
 
   getVelotraceStatus: () => apiRequest<VelotraceStatus>('/api/velotrace/status'),
 
+  listVelotraceActivities: (limit = 25) =>
+    apiRequest<{ ok: boolean; activities: VelotraceRecentActivity[]; total?: number; base_url?: string | null }>(
+      `/api/velotrace/activities?limit=${encodeURIComponent(String(limit))}`
+    ),
+
   getVelotraceActivity: (ref: string) =>
     apiRequest<{ ok: boolean; activity: VelotraceActivitySummary }>(
       `/api/velotrace/activities/${encodeURIComponent(ref)}`
@@ -320,6 +351,11 @@ export const api = {
     apiRequest<{ ok: boolean; telemetry_summary: any; telemetry_file: string }>(
       `/api/episodes/${encodeURIComponent(name)}/telemetry/analyze`,
       { method: 'POST', body: JSON.stringify({ telemetry_file }) }
+    ),
+
+  getTelemetrySpeedSeries: (name: string, maxPoints = 360) =>
+    apiRequest<TelemetrySpeedSeriesResponse>(
+      `/api/episodes/${encodeURIComponent(name)}/telemetry/speed-series?max_points=${encodeURIComponent(String(maxPoints))}`
     ),
 
   verifyHudSync: (
@@ -396,6 +432,21 @@ export const api = {
   generatePublishKit: (name: string, payload: { export_filename?: string; include_fcpxml?: boolean }) =>
     apiRequest<{ ok: boolean; publish_kit: any; fcpxml_rel_path?: string }>(
       `/api/episodes/${encodeURIComponent(name)}/publish-kit`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  generateCustomCover: (
+    name: string,
+    payload: {
+      video_filename?: string;
+      time_sec: number;
+      title?: string;
+      subtitle?: string;
+      show_metrics?: boolean;
+    }
+  ) =>
+    apiRequest<{ ok: boolean; cover: CustomCoverRecord }>(
+      `/api/episodes/${encodeURIComponent(name)}/covers/custom`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 

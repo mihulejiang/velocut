@@ -28,6 +28,7 @@ import type {
   LogEntry,
   PresetsBundle,
   VelotraceActivitySummary,
+  VelotraceRecentActivity,
   VelotraceStatus,
   VideoModeMeta,
 } from './types';
@@ -169,6 +170,29 @@ export default function App() {
   // VeloTrace 活动页跳转过来时带 ?velotrace_activity=<id>：预填新建期次
   const [velotraceStatus, setVelotraceStatus] = useState<VelotraceStatus | null>(null);
   const [velotracePreview, setVelotracePreview] = useState<VelotraceActivitySummary | null>(null);
+  const [vtRecent, setVtRecent] = useState<VelotraceRecentActivity[]>([]);
+  const [vtRecentLoading, setVtRecentLoading] = useState(false);
+  const [vtRecentError, setVtRecentError] = useState<string | null>(null);
+
+  const loadVelotraceRecent = useCallback(async () => {
+    setVtRecentLoading(true);
+    setVtRecentError(null);
+    try {
+      const res = await api.listVelotraceActivities(25);
+      setVtRecent(res.activities || []);
+    } catch (e: any) {
+      setVtRecent([]);
+      setVtRecentError(e?.message || '无法连接 VeloTrace');
+    } finally {
+      setVtRecentLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (newEpOpen && velotraceStatus?.import_configured) {
+      void loadVelotraceRecent();
+    }
+  }, [newEpOpen, velotraceStatus?.import_configured, loadVelotraceRecent]);
   useEffect(() => {
     api.getVelotraceStatus().then(setVelotraceStatus).catch(() => setVelotraceStatus(null));
     const params = new URLSearchParams(window.location.search);
@@ -637,6 +661,9 @@ export default function App() {
           >
             <TimelineStudio
               episode={episode}
+              onRefresh={async () => {
+                if (currentName) await loadEpisodeDetail(currentName);
+              }}
               onApproveGate2={async (ver, comment) => {
                 if (!currentName) return;
                 try {
@@ -888,21 +915,86 @@ export default function App() {
               )}
             </div>
           </div>
-          <label className="block space-y-1 text-xs">
-            <span className="text-[var(--text-secondary)]">
-              可选：VeloTrace 活动 ID 或链接
-              {velotraceStatus && !velotraceStatus.import_configured && (
-                <span className="ms-1 text-[var(--text-muted)]">（VELOTRACE_URL 无效，无法导入）</span>
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--text-secondary)]">
+                可选：VeloTrace 骑行活动
+                {velotraceStatus && !velotraceStatus.import_configured && (
+                  <span className="ms-1 text-[var(--text-muted)]">（VELOTRACE_URL 无效，无法导入）</span>
+                )}
+              </span>
+              {velotraceStatus?.import_configured && (
+                <button
+                  type="button"
+                  disabled={vtRecentLoading}
+                  onClick={() => void loadVelotraceRecent()}
+                  className="inline-flex items-center gap-1 text-micro text-(--accent-cyan-text) hover:underline disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={cn('size-3', vtRecentLoading && 'animate-spin')} />
+                  刷新活动列表
+                </button>
               )}
-            </span>
+            </div>
+            {velotraceStatus?.import_configured && (
+              <div className="space-y-1">
+                <select
+                  aria-label="从 VeloTrace 选择最近骑行活动"
+                  disabled={vtRecentLoading || vtRecent.length === 0}
+                  value={vtRecent.some((a) => a.id === newEpForm.velotrace_activity) ? newEpForm.velotrace_activity : ''}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    const act = vtRecent.find((x) => x.id === id);
+                    setVelotracePreview(null);
+                    if (!act) {
+                      setNewEpForm((f) => ({ ...f, velotrace_activity: '' }));
+                      return;
+                    }
+                    const datePart = act.start_time ? String(act.start_time).slice(0, 10) : '';
+                    const safeName = `${datePart}_${act.name}`.replace(/[\\/\x00]|\.\./g, '-').replace(/^_/, '');
+                    setNewEpForm((f) => ({
+                      ...f,
+                      velotrace_activity: act.id,
+                      name: f.name.trim() ? f.name : safeName,
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-55"
+                >
+                  <option value="">
+                    {vtRecentLoading
+                      ? '正在读取 VeloTrace 最近骑行活动…'
+                      : vtRecent.length > 0
+                      ? `从 VeloTrace 选择最近骑行活动（共 ${vtRecent.length} 条）`
+                      : vtRecentError
+                      ? `VeloTrace 列表暂不可用（可下方手工粘贴 ID/链接）`
+                      : '暂无可选择的 VeloTrace 活动'}
+                  </option>
+                  {vtRecent.map((act) => {
+                    const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
+                    const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
+                    const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
+                    return (
+                      <option key={act.id} value={act.id}>
+                        {dateStr} · {act.name}（{km} km{elev}）
+                      </option>
+                    );
+                  })}
+                </select>
+                {vtRecentError && (
+                  <div className="text-micro text-[var(--text-muted)] truncate" title={vtRecentError}>
+                    提示：{vtRecentError}
+                  </div>
+                )}
+              </div>
+            )}
             <input
               type="text"
+              aria-label="VeloTrace 活动 ID 或链接"
               value={newEpForm.velotrace_activity}
               onChange={(e) => {
                 setVelotracePreview(null);
                 setNewEpForm({ ...newEpForm, velotrace_activity: e.target.value });
               }}
-              placeholder="http://localhost:8080/activity/…"
+              placeholder="或手工粘贴活动 ID / http://localhost:8080/activity/…"
               className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
             />
             {velotracePreview && (
@@ -912,7 +1004,7 @@ export default function App() {
                 {velotracePreview.sensors.length ? ` · ${velotracePreview.sensors.join(' / ')}` : ''}
               </span>
             )}
-          </label>
+          </div>
           {!(newEpForm.velotrace_activity.trim() && velotraceStatus?.import_configured) && (
             <div className="space-y-1 text-xs">
               <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>

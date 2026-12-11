@@ -1,9 +1,18 @@
-import React, { useEffect, useId, useState } from 'react';
-import { AlertTriangle, Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, Save, Sparkles } from 'lucide-react';
-import type { EpisodeDetail, HudThemeMeta, VelotraceStatus } from '../../types';
+import React, { useCallback, useEffect, useId, useState } from 'react';
+import { AlertTriangle, Ban, Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, RefreshCw, RotateCcw, Save, Sparkles } from 'lucide-react';
+import type { EpisodeDetail, HudThemeMeta, VelotraceRecentActivity, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { cn, StatusPill } from '../ui';
 import { SubtitleEditor } from './SubtitleEditor';
+import { VisualHudSyncWidget } from './VisualHudSyncWidget';
+
+const MULTICAM_ROLES: Array<[string, string]> = [
+  ['cam_a', '主机位 (cam_a)'],
+  ['cam_b', '副机位 (cam_b)'],
+  ['rear', '尾座/后视 (rear)'],
+  ['cam_follow', '队友跟拍 (follow)'],
+  ['drone', '无人机航拍 (drone)'],
+];
 
 export function MediaTelemetryPanel({
   episode,
@@ -44,7 +53,13 @@ export function MediaTelemetryPanel({
   const [ffBusy, setFfBusy] = useState(false);
   const [telePath, setTelePath] = useState('');
   const [vtStatus, setVtStatus] = useState<VelotraceStatus | null>(null);
+  const [vtRecent, setVtRecent] = useState<VelotraceRecentActivity[]>([]);
+  const [vtRecentLoading, setVtRecentLoading] = useState(false);
+  const [vtRecentError, setVtRecentError] = useState<string | null>(null);
   const [vtRef, setVtRef] = useState('');
+  const [excludeBusy, setExcludeBusy] = useState<string | null>(null);
+  const [mcDraft, setMcDraft] = useState<Record<string, { angle: string; offset_sec: string }>>({});
+  const [mcBusy, setMcBusy] = useState(false);
   const [customHudMov, setCustomHudMov] = useState('');
   const [offsetSec, setOffsetSec] = useState('0.0');
   const [syncEvents, setSyncEvents] = useState([
@@ -80,9 +95,31 @@ export function MediaTelemetryPanel({
     setStyleNoteDraft(episode.style_note || '');
   }, [episode.name, episode.raw_dir, episode.style_note]);
 
-  useEffect(() => {
-    api.getVelotraceStatus().then(setVtStatus).catch(() => setVtStatus(null));
+  const loadVtActivities = useCallback(async () => {
+    setVtRecentLoading(true);
+    setVtRecentError(null);
+    try {
+      const r = await api.listVelotraceActivities(25);
+      setVtRecent(r.activities || []);
+    } catch (e: any) {
+      setVtRecent([]);
+      setVtRecentError(e?.message || '无法读取 VeloTrace 活动列表');
+    } finally {
+      setVtRecentLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    api
+      .getVelotraceStatus()
+      .then((st) => {
+        setVtStatus(st);
+        if (st?.import_configured) {
+          void loadVtActivities();
+        }
+      })
+      .catch(() => setVtStatus(null));
+  }, [loadVtActivities]);
 
   const importFromVelotrace = async (ref: string) => {
     setBusy(true);
@@ -127,7 +164,61 @@ export function MediaTelemetryPanel({
   }, [episode.name, episode.media_inventory?.clips?.length]);
 
   const clips = episode.media_inventory?.clips || [];
+  const excludedClips = episode.excluded_clips || [];
+  const excludedSet = new Set(excludedClips);
   const sheets = episode.contact_sheets || [];
+
+  const [mcBaseline, setMcBaseline] = useState<Record<string, { angle: string; offset_sec: string }>>({});
+
+  useEffect(() => {
+    const angleMap: Record<string, string> = episode.multicam_sync?.clip_angle_map || {};
+    const pairs: Array<Record<string, any>> = Array.isArray(episode.multicam_sync?.sync_pairs)
+      ? episode.multicam_sync.sync_pairs
+      : [];
+    const offsetsByFile: Record<string, number> = {};
+    for (const p of pairs) {
+      if (p?.secondary_filename) offsetsByFile[String(p.secondary_filename)] = Number(p.offset_sec || 0);
+    }
+    const overridesObj: Record<string, any> = episode.multicam_sync?.clip_overrides || {};
+    const nextDraft: Record<string, { angle: string; offset_sec: string }> = {};
+    for (const c of clips as any[]) {
+      const fn = String(c.filename || '');
+      if (!fn) continue;
+      const rawAng = overridesObj[fn]?.angle || angleMap[fn] || 'cam_a';
+      const normAng = rawAng === 'cam_drone' ? 'drone' : rawAng;
+      const offVal =
+        overridesObj[fn]?.offset_sec !== undefined
+          ? Number(overridesObj[fn].offset_sec)
+          : offsetsByFile[fn] !== undefined
+          ? offsetsByFile[fn]
+          : 0;
+      nextDraft[fn] = { angle: normAng, offset_sec: String(offVal) };
+    }
+    setMcDraft(nextDraft);
+    setMcBaseline(nextDraft);
+  }, [episode.name, clips.length, episode.multicam_sync?.updated_at, episode.multicam_sync?.summary]);
+
+  const toggleExcludeClip = async (clip: { filename: string; rel_path?: string }) => {
+    const fn = String(clip.filename || '');
+    const rp = clip.rel_path ? String(clip.rel_path) : '';
+    const isExcl = excludedSet.has(fn) || (Boolean(rp) && excludedSet.has(rp));
+    setExcludeBusy(fn);
+    try {
+      const next = isExcl
+        ? excludedClips.filter((x) => x !== fn && (!rp || x !== rp))
+        : Array.from(new Set([...excludedClips, fn]));
+      await api.updateEpisodeSettings(episode.name, { excluded_clips: next });
+      onToast(
+        isExcl ? `已恢复素材 ${rp || fn}` : `已屏蔽废片 ${rp || fn}（自动编排将跳过）`,
+        'ok'
+      );
+      await onRefresh();
+    } catch (e: any) {
+      onToast(e.message, 'err');
+    } finally {
+      setExcludeBusy(null);
+    }
+  };
   const teleSummary = episode.telemetry_summary?.summary || episode.telemetry_summary;
   const perClipMap = episode.activity_summary?.per_clip_map;
   const perClipRaw = episode.activity_summary?.per_clip;
@@ -431,6 +522,7 @@ export function MediaTelemetryPanel({
               act?.clean_ratio ??
               act?.clean_windows_ratio ??
               (act?.window_count ? act.clean_audio_windows / act.window_count : undefined);
+            const isExcluded = excludedSet.has(c.filename) || (c.rel_path && excludedSet.has(c.rel_path));
             const tierLabel =
               cur?.curation_tier === 'highlight'
                 ? '高光'
@@ -439,15 +531,29 @@ export function MediaTelemetryPanel({
                 : '候选';
             return (
               <div
-                key={c.filename}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-2 text-xs space-y-1"
+                key={c.rel_path || c.filename}
+                className={cn(
+                  'rounded-xl border px-3 py-2 text-xs space-y-1 transition',
+                  isExcluded
+                    ? 'border-(--accent-rose)/35 bg-(--accent-rose)/[0.05] opacity-70'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-1)]'
+                )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-mono font-medium text-[var(--text-primary)] truncate">{c.filename}</div>
+                    <div
+                      className={cn(
+                        'font-mono font-medium truncate',
+                        isExcluded ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                      )}
+                      title={c.rel_path || c.filename}
+                    >
+                      {c.rel_path && c.rel_path !== c.filename ? c.rel_path : c.filename}
+                    </div>
                     <div className="tabular-nums text-micro text-[var(--text-muted)]">
                       {c.width}×{c.height} · {String(c.r_frame_rate || '24').split('/')[0]}fps ·{' '}
                       {Number(c.duration_sec || 0).toFixed(1)}s
+                      {isExcluded && <span className="ms-1.5 text-(--accent-rose-text)">· 已手动屏蔽</span>}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -479,6 +585,21 @@ export function MediaTelemetryPanel({
                     >
                       {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
                     </span>
+                    <button
+                      type="button"
+                      disabled={excludeBusy === c.filename}
+                      onClick={() => void toggleExcludeClip(c)}
+                      title={isExcluded ? '恢复此片段参与自动分镜编排' : '手动屏蔽废片（自动编排将严格跳过）'}
+                      className={cn(
+                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-micro cursor-pointer transition disabled:opacity-45',
+                        isExcluded
+                          ? 'border-(--accent-emerald)/40 bg-(--accent-emerald)/12 text-(--accent-emerald-text) hover:bg-(--accent-emerald)/20'
+                          : 'border-[var(--border-default)] bg-[var(--surface-0)] text-[var(--text-muted)] hover:border-(--accent-rose)/50 hover:text-(--accent-rose-text)'
+                      )}
+                    >
+                      {isExcluded ? <RotateCcw className="size-2.5" /> : <Ban className="size-2.5" />}
+                      {isExcluded ? '恢复' : '屏蔽'}
+                    </button>
                   </div>
                 </div>
                 {cur?.reasons && cur.reasons.length > 0 && (
@@ -573,7 +694,7 @@ export function MediaTelemetryPanel({
           </div>
         </div>
 
-        {episode.velotrace ? (
+        {episode.velotrace && (
           <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs">
             <span className="min-w-0 truncate text-[var(--text-secondary)]">
               VeloTrace 活动：<span className="text-[var(--text-primary)]">{episode.velotrace.name}</span>
@@ -603,26 +724,79 @@ export function MediaTelemetryPanel({
               )}
             </span>
           </div>
-        ) : (
-          vtStatus?.import_configured && (
+        )}
+
+        {vtStatus?.import_configured && (
+          <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
+            <div className="flex items-center justify-between gap-2 text-micro">
+              <span className="text-[var(--text-secondary)]">从 VeloTrace 选择最近骑行活动</span>
+              <button
+                type="button"
+                disabled={vtRecentLoading}
+                onClick={() => void loadVtActivities()}
+                className="inline-flex items-center gap-1 text-(--accent-cyan-text) hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={cn('size-2.5', vtRecentLoading && 'animate-spin')} />
+                刷新列表
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <select
+                aria-label="从 VeloTrace 选择最近骑行活动"
+                disabled={vtRecentLoading || vtRecent.length === 0}
+                value={vtRecent.some((a) => a.id === vtRef) ? vtRef : ''}
+                onChange={(e) => setVtRef(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-micro text-[var(--text-primary)] disabled:opacity-55"
+              >
+                <option value="">
+                  {vtRecentLoading
+                    ? '正在读取 VeloTrace 活动列表…'
+                    : vtRecent.length > 0
+                    ? `选择最近骑行活动（${vtRecent.length} 条）`
+                    : vtRecentError
+                    ? 'VeloTrace 暂不可达（可下方手工粘贴）'
+                    : '暂无活动'}
+                </option>
+                {vtRecent.map((act) => {
+                  const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
+                  const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
+                  const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
+                  return (
+                    <option key={act.id} value={act.id}>
+                      {dateStr} · {act.name}（{km} km{elev}）
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={busy || !vtRef.trim()}
+                onClick={() => importFromVelotrace(vtRef.trim())}
+                className="rounded-lg border border-(--accent-cyan)/50 bg-(--accent-cyan)/10 px-2.5 py-1.5 text-micro font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/20 disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                一键导入
+              </button>
+            </div>
             <div className="flex gap-1.5">
               <input
                 type="text"
                 value={vtRef}
                 onChange={(e) => setVtRef(e.target.value)}
-                placeholder="VeloTrace 活动 ID 或链接"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                placeholder="或手工粘贴 VeloTrace 活动 ID / 链接"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 font-mono text-micro text-[var(--text-primary)]"
               />
-              <button
-                type="button"
-                disabled={busy || !vtRef.trim()}
-                onClick={() => importFromVelotrace(vtRef.trim())}
-                className="rounded-lg border border-(--accent-cyan)/50 px-3 py-1.5 text-xs font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/10 disabled:opacity-50 shrink-0 cursor-pointer"
-              >
-                从 VeloTrace 导入
-              </button>
+              {!episode.velotrace && (
+                <button
+                  type="button"
+                  disabled={busy || !vtRef.trim()}
+                  onClick={() => importFromVelotrace(vtRef.trim())}
+                  className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-micro text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  导入
+                </button>
+              )}
             </div>
-          )
+          </div>
         )}
 
         <div className="flex gap-1.5">
@@ -830,6 +1004,37 @@ export function MediaTelemetryPanel({
             )}
           </div>
 
+          {/* Visual Interactive HUD Dual-Point Sync Calibrator */}
+          <VisualHudSyncWidget
+            episode={episode}
+            onMarkEvent={(slotIdx, ev) => {
+              setSyncEvents((prev) =>
+                prev.map((x, i) =>
+                  i === slotIdx
+                    ? {
+                        ...x,
+                        clip_filename: ev.clip_filename,
+                        video_t_sec: String(ev.video_t_sec),
+                        event_type: ev.event_type || x.event_type,
+                      }
+                    : x
+                )
+              );
+              if (ev.estimated_offset_sec !== null) {
+                setOffsetSec(String(ev.estimated_offset_sec));
+                onToast(
+                  `已标记事件点 ${slotIdx + 1}：${ev.clip_filename} @ ${ev.video_t_sec}s（估算 offset ${
+                    ev.estimated_offset_sec >= 0 ? '+' : ''
+                  }${ev.estimated_offset_sec}s）`,
+                  'ok'
+                );
+              } else {
+                onToast(`已标记事件点 ${slotIdx + 1}：${ev.clip_filename} @ ${ev.video_t_sec}s`, 'ok');
+              }
+            }}
+            onToast={onToast}
+          />
+
           <div className="flex items-center justify-between text-xs">
             <span className="text-[var(--text-secondary)]">红线：至少 2 个视觉物理事件点核验 offset</span>
             <label className="inline-flex items-center gap-1.5">
@@ -894,6 +1099,7 @@ export function MediaTelemetryPanel({
                     }))
                   );
                   onToast('双事件点 HUD 同步核验通过并落盘', 'ok');
+                  setPreviewTs(Date.now());
                   await onRefresh();
                 } catch (e: any) {
                   onToast(e.message, 'err');
@@ -945,6 +1151,54 @@ export function MediaTelemetryPanel({
               单套预览
             </button>
           </div>
+
+          {/* Verified Sync Event Check Images Echo */}
+          {Array.isArray(episode.hud_sync?.events) &&
+            episode.hud_sync.events.some((ev: any) => ev.check_image_rel_path) && (
+              <div className="space-y-1.5 rounded-lg border border-(--accent-emerald)/30 bg-(--accent-emerald)/[0.05] p-2">
+                <div className="flex items-center justify-between text-micro">
+                  <span className="font-medium text-(--accent-emerald-text)">
+                    双点校时实测核验图（点击放大查验速度变化）
+                  </span>
+                  <span className="tabular-nums font-mono text-[var(--text-muted)]">
+                    offset {Number(episode.hud_sync.offset_sec ?? 0) >= 0 ? '+' : ''}
+                    {episode.hud_sync.offset_sec}s
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {episode.hud_sync.events
+                    .filter((ev: any) => ev.check_image_rel_path)
+                    .map((ev: any, idx: number, arr: any[]) => (
+                      <button
+                        key={ev.check_image_rel_path || idx}
+                        type="button"
+                        onClick={() =>
+                          onOpenLightbox(
+                            arr.map((x: any) => ({
+                              url: `${mediaUrl(x.check_image_rel_path)}?t=${previewTs}`,
+                              title: `核验点 #${x.index} · ${x.label || x.event_type}`,
+                              caption: `${x.clip_filename} @ ${x.video_t_sec}s → 遥测 ${x.telemetry_t_sec}s（${x.speed_minus_2s_kmh} → ${x.telemetry_sample?.speed_kmh} → ${x.speed_plus_2s_kmh} km/h）`,
+                            })),
+                            idx
+                          )
+                        }
+                        className="group overflow-hidden rounded-lg border border-white/10 bg-black text-start cursor-pointer"
+                      >
+                        <img
+                          src={`${mediaUrl(ev.check_image_rel_path)}?t=${previewTs}`}
+                          alt={`HUD 校时核验图 #${ev.index}`}
+                          width={320}
+                          height={180}
+                          className="w-full aspect-video object-cover group-hover:scale-105 transition duration-200"
+                        />
+                        <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-micro font-mono text-[var(--text-secondary)] truncate">
+                          #{ev.index} {ev.clip_filename}@{ev.video_t_sec}s · {ev.telemetry_sample?.speed_kmh ?? '-'}km/h
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
 
           {/* HUD Scale & Opacity Sliders (modern-web-guidance: slider) */}
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
@@ -1216,7 +1470,7 @@ export function MediaTelemetryPanel({
                         {p.secondary_angle}: {p.secondary_filename}
                       </span>
                       <span className="tabular-nums text-(--accent-amber-text) shrink-0">
-                        Δ{p.offset_sec}s (conf {p.confidence})
+                        Δ{p.offset_sec}s ({p.method === 'manual_override' ? '人工微调' : `conf ${p.confidence}`})
                       </span>
                     </div>
                   ))}
@@ -1226,6 +1480,103 @@ export function MediaTelemetryPanel({
           ) : (
             <div className="text-micro text-[var(--text-muted)]">
               自动分组胸挂主视 / 尾座副机 / 队友跟拍 / 无人机空镜，并计算精确偏移秒数。
+            </div>
+          )}
+
+          {/* Manual Multicam Role & Offset Override Editor */}
+          {clips.length > 0 && (
+            <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+              <div className="flex items-center justify-between gap-2 text-micro">
+                <span className="font-medium text-[var(--text-secondary)]">人工微调机位角色与偏移 (s)</span>
+                <button
+                  type="button"
+                  disabled={mcBusy}
+                  onClick={async () => {
+                    const overrides: Array<{ filename: string; angle?: string; offset_sec?: number }> = [];
+                    for (const [filename, cfg] of Object.entries(mcDraft)) {
+                      const base = mcBaseline[filename];
+                      const nextAng = cfg.angle || 'cam_a';
+                      const nextOff = nextAng === 'cam_a' ? 0 : Number(cfg.offset_sec) || 0;
+                      const baseAng = base?.angle || 'cam_a';
+                      const baseOff = baseAng === 'cam_a' ? 0 : Number(base?.offset_sec) || 0;
+                      const angChanged = nextAng !== baseAng;
+                      const offChanged = Math.abs(nextOff - baseOff) > 1e-4;
+                      if (!base || angChanged || offChanged) {
+                        const patch: { filename: string; angle?: string; offset_sec?: number } = { filename };
+                        if (!base || angChanged) patch.angle = nextAng;
+                        if (offChanged) patch.offset_sec = nextOff;
+                        overrides.push(patch);
+                      }
+                    }
+                    if (overrides.length === 0) {
+                      onToast('未检测到机位角色或偏移改动', 'info');
+                      return;
+                    }
+                    setMcBusy(true);
+                    try {
+                      const r = await api.saveMulticamOverrides(episode.name, overrides);
+                      onToast(r.multicam?.summary || '多机位角色与偏移已保存', 'ok');
+                      await onRefresh();
+                    } catch (e: any) {
+                      onToast(`保存多机位微调失败：${e.message}`, 'err');
+                    } finally {
+                      setMcBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-(--accent-amber)/45 bg-(--accent-amber)/12 px-2 py-0.5 text-micro font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/20 disabled:opacity-45 cursor-pointer"
+                >
+                  <Save className="size-2.5" />
+                  {mcBusy ? '保存中…' : '保存微调'}
+                </button>
+              </div>
+              <div className="max-h-44 space-y-1 overflow-y-auto studio-scroll pr-0.5">
+                {clips.map((c: any) => {
+                  const fn = String(c.filename || '');
+                  const entry = mcDraft[fn] || { angle: 'cam_a', offset_sec: '0' };
+                  return (
+                    <div key={fn} className="grid grid-cols-[minmax(0,1fr)_116px_62px] items-center gap-1 text-micro">
+                      <span className="font-mono text-[var(--text-secondary)] truncate" title={c.rel_path || fn}>
+                        {c.rel_path || fn}
+                      </span>
+                      <select
+                        aria-label={`${fn} 机位角色`}
+                        value={entry.angle}
+                        onChange={(e) =>
+                          setMcDraft((prev) => ({
+                            ...prev,
+                            [fn]: { ...entry, angle: e.target.value },
+                          }))
+                        }
+                        className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 text-micro"
+                      >
+                        {MULTICAM_ROLES.map(([val, label]) => (
+                          <option key={val} value={val}>
+                            {label}
+                          </option>
+                        ))}
+                        {!MULTICAM_ROLES.some(([val]) => val === entry.angle) && (
+                          <option value={entry.angle}>{entry.angle}</option>
+                        )}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.1"
+                        aria-label={`${fn} 偏移秒数`}
+                        disabled={entry.angle === 'cam_a'}
+                        value={entry.angle === 'cam_a' ? '0' : entry.offset_sec}
+                        onChange={(e) =>
+                          setMcDraft((prev) => ({
+                            ...prev,
+                            [fn]: { ...entry, offset_sec: e.target.value },
+                          }))
+                        }
+                        title={entry.angle === 'cam_a' ? '主机位作为时间基准 (0s)' : '相对主机位偏移秒数'}
+                        className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums text-micro disabled:opacity-45"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

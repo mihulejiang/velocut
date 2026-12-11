@@ -117,6 +117,11 @@ export function RenderExportPanel({
   const [vertHeadline, setVertHeadline] = useState('');
   const [vertSubline, setVertSubline] = useState('');
   const [vertUseHud, setVertUseHud] = useState(Boolean(episode.use_hud));
+  const [outResolution, setOutResolution] = useState<'auto' | '1080p' | '2k' | '4k'>('auto');
+  const [outFps, setOutFps] = useState<'auto' | '24' | '30' | '60'>('auto');
+  const [outBitrateTier, setOutBitrateTier] = useState<'auto' | 'standard' | 'high' | 'ultra' | 'custom'>('auto');
+  const [customMbps, setCustomMbps] = useState('35');
+  const [applySpecToPreview, setApplySpecToPreview] = useState(false);
   const [remuxSource, setRemuxSource] = useState('');
   const [remuxBgm, setRemuxBgm] = useState('');
   const [remuxBgmStart, setRemuxBgmStart] = useState('');
@@ -284,37 +289,52 @@ export function RenderExportPanel({
     }
   };
 
-  const buildRenderOptions = (renderMode: 'preview' | 'final') => ({
-    render_mode: renderMode,
-    color_preset: activeGradeKey,
-    use_cache: useCache,
-    use_hud: Boolean(episode.use_hud),
-    hud_style: hudStyle,
-    hud_scale: hudScale,
-    hud_opacity: hudOpacity,
-    custom_hud_mov: episode.custom_hud_mov || undefined,
-    disable_bgm: disableBgm,
-    bgm_start_sec: episode.bgm_start_sec ?? undefined,
-    bgm_auto_level: true,
-    enable_route_intro: enableRouteIntro,
-    route_intro_sec: routeIntroSec,
-    route_intro_title: titleMain.trim() || episode.name,
-    route_intro_subtitle: titleSub.trim() || undefined,
-    enable_summary_outro: summaryPosition !== 'none',
-    summary_position: summaryPosition,
-    outro_fade_sec: outroFadeSec,
-    use_basemap: true,
-    burn_subtitles: burnSubtitles,
-    title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
-    ...(isVerticalMode
-      ? {
-          layout: vertLayout,
-          target_duration_sec: vertDur,
-          headline: vertHeadline.trim() || undefined,
-          subline: vertSubline.trim() || undefined,
-        }
-      : {}),
-  });
+  const resolveSelectedBitrate = (): string | undefined => {
+    if (outBitrateTier === 'auto') return undefined;
+    if (outBitrateTier === 'custom') {
+      const n = Number(customMbps);
+      return Number.isFinite(n) && n >= 1 && n <= 200 ? `${n}M` : undefined;
+    }
+    return outBitrateTier;
+  };
+
+  const buildRenderOptions = (renderMode: 'preview' | 'final') => {
+    const useCustomSpec = renderMode === 'final' || applySpecToPreview;
+    return {
+      render_mode: renderMode,
+      color_preset: activeGradeKey,
+      use_cache: useCache,
+      use_hud: Boolean(episode.use_hud),
+      hud_style: hudStyle,
+      hud_scale: hudScale,
+      hud_opacity: hudOpacity,
+      custom_hud_mov: episode.custom_hud_mov || undefined,
+      disable_bgm: disableBgm,
+      bgm_start_sec: episode.bgm_start_sec ?? undefined,
+      bgm_auto_level: true,
+      enable_route_intro: enableRouteIntro,
+      route_intro_sec: routeIntroSec,
+      route_intro_title: titleMain.trim() || episode.name,
+      route_intro_subtitle: titleSub.trim() || undefined,
+      enable_summary_outro: summaryPosition !== 'none',
+      summary_position: summaryPosition,
+      outro_fade_sec: outroFadeSec,
+      use_basemap: true,
+      burn_subtitles: burnSubtitles,
+      title_card: { enabled: titleEnabled, title: titleMain, subtitle: titleSub },
+      resolution: useCustomSpec && outResolution !== 'auto' ? outResolution : undefined,
+      fps: outFps !== 'auto' ? Number(outFps) : undefined,
+      bitrate: useCustomSpec ? resolveSelectedBitrate() : undefined,
+      ...(isVerticalMode
+        ? {
+            layout: vertLayout,
+            target_duration_sec: vertDur,
+            headline: vertHeadline.trim() || undefined,
+            subline: vertSubline.trim() || undefined,
+          }
+        : {}),
+    };
+  };
 
   return (
     <>
@@ -1333,6 +1353,101 @@ export function RenderExportPanel({
         )}
       </div>
 
+      {/* Collapsible Output Specification (Resolution / FPS / Bitrate) */}
+      {!isVerticalMode && (
+        <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs">
+          <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <SlidersHorizontal className="size-3.5 text-(--accent-orange-text)" />
+              <span>输出规格（分辨率 / 帧率 / 码率）</span>
+            </span>
+            <span className="tabular-nums text-micro text-[var(--text-muted)]">
+              {outResolution === 'auto' ? '默认 2K/720p' : outResolution.toUpperCase()} ·{' '}
+              {outFps === 'auto' ? '原片帧率' : `${outFps}fps`} ·{' '}
+              {outBitrateTier === 'auto'
+                ? '默认码率'
+                : outBitrateTier === 'custom'
+                ? `${customMbps}M`
+                : outBitrateTier}
+            </span>
+          </summary>
+          <div className="mt-2.5 space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">分辨率</span>
+                <select
+                  aria-label="输出分辨率"
+                  value={outResolution}
+                  onChange={(e) => setOutResolution(e.target.value as 'auto' | '1080p' | '2k' | '4k')}
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                >
+                  <option value="auto">默认 (终版2K/预览720p)</option>
+                  <option value="1080p">1080p (1920×1080)</option>
+                  <option value="2k">2K (2560×1440)</option>
+                  <option value="4k">4K (3840×2160)</option>
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">帧率 (FPS)</span>
+                <select
+                  aria-label="输出帧率"
+                  value={outFps}
+                  onChange={(e) => setOutFps(e.target.value as 'auto' | '24' | '30' | '60')}
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                >
+                  <option value="auto">跟随原片/分镜</option>
+                  <option value="24">24 fps</option>
+                  <option value="30">30 fps</option>
+                  <option value="60">60 fps</option>
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-micro text-[var(--text-muted)]">码率档位</span>
+                <select
+                  aria-label="输出码率档位"
+                  value={outBitrateTier}
+                  onChange={(e) =>
+                    setOutBitrateTier(e.target.value as 'auto' | 'standard' | 'high' | 'ultra' | 'custom')
+                  }
+                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                >
+                  <option value="auto">默认 (30M/8M)</option>
+                  <option value="standard">标准</option>
+                  <option value="high">高码率</option>
+                  <option value="ultra">极高</option>
+                  <option value="custom">自定义 Mbps</option>
+                </select>
+              </label>
+            </div>
+            {outBitrateTier === 'custom' && (
+              <label className="flex items-center justify-between gap-2 text-micro">
+                <span className="text-[var(--text-secondary)]">自定义视频目标码率 (1–200 Mbps)</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    step={1}
+                    value={customMbps}
+                    onChange={(e) => setCustomMbps(e.target.value)}
+                    className="w-20 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-xs"
+                  />
+                  <span className="text-[var(--text-muted)]">Mbps</span>
+                </div>
+              </label>
+            )}
+            <label className="flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applySpecToPreview}
+                onChange={(e) => setApplySpecToPreview(e.target.checked)}
+              />
+              <span>预览版也应用上方自定义分辨率/码率（默认仅应用于终版，预览保持 720p 秒出）</span>
+            </label>
+          </div>
+        </details>
+      )}
+
       {/* Preview & Final Render Actions */}
       {!gate1Approved && (
         <div className="rounded-xl border border-(--accent-amber)/35 bg-(--accent-amber)/10 px-3 py-2 text-xs text-(--accent-amber-text)">
@@ -1358,7 +1473,9 @@ export function RenderExportPanel({
           }}
           className="rounded-xl border border-(--accent-emerald)/40 bg-(--accent-emerald)/15 py-2.5 text-xs font-medium text-(--accent-emerald-text) hover:bg-(--accent-emerald)/25 cursor-pointer"
         >
-          {isVerticalMode ? '渲染 9:16 竖屏终版 (vertical-vN)' : '渲染 2K 终版 (final-vN)'}
+          {isVerticalMode
+            ? '渲染 9:16 竖屏终版 (vertical-vN)'
+            : `渲染 ${outResolution === 'auto' ? '2K' : outResolution.toUpperCase()} 终版 (final-vN)`}
         </button>
       </div>
 

@@ -48,6 +48,7 @@ from pipeline.episode_store import (
 from pipeline.hud_renderer import render_hud_overlay_video
 from pipeline.renderer import (
     _build_bgm_duck_volume_expr,
+    _build_shot_audio_filter,
     _build_timeline_hud_samples,
     _check_cancelled,
     _pick_preset_for_shot,
@@ -203,11 +204,13 @@ def _compute_vertical_segment_fingerprint(
     has_audio: bool,
     vcodec: str,
     use_vt: bool,
+    mute: bool = False,
+    volume_db: float = 0.0,
 ) -> str:
     """计算 9:16 竖屏单镜切片 SHA-256 指纹（任一源文件、裁切时间、版式、HDR 调色或音频参数变化即失效）。"""
     st = src_path.stat()
     payload = {
-        "schema": "vseg_cache_v1",
+        "schema": "vseg_cache_v2",
         "src": str(src_path.resolve()),
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
@@ -219,6 +222,8 @@ def _compute_vertical_segment_fingerprint(
         "layout": layout,
         "fc": fc,
         "af": af if has_audio else "__null_audio__",
+        "mute": bool(mute),
+        "volume_db": round(float(volume_db or 0.0), 2),
         "vcodec": vcodec,
         "use_vt": bool(use_vt),
     }
@@ -343,6 +348,8 @@ def render_vertical_highlight(
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
             clip_lookup[str(c.get("filename", ""))] = c
+            if c.get("rel_path"):
+                clip_lookup[str(c.get("rel_path"))] = c
             clip_lookup[str(c.get("id", ""))] = c
 
     # VeloTrace 实况：只缩放补边到 1080x1920（竖屏实况铺满，横屏实况上下补黑边）；竖屏全硬切拼接，
@@ -417,14 +424,13 @@ def render_vertical_highlight(
         fg_w, fg_h = (1080, 608) if layout == "cinema_blur" else (1920, 1080)
         hdr_vf = build_hdr_vf(preset_dict, src_w, src_h, fg_w, fg_h, fps)
 
-        ag_name = str(shot.get("audio_group") or "wind")
-        ag = audio_groups.get(ag_name) or audio_groups.get("wind") or {"highpass_hz": 260, "lowpass_hz": 12000, "ambient_gain_db": -13.0}
-        af = (
-            f"atrim=0:{dur_sec:.6f},asetpts=PTS-STARTPTS,"
-            f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"highpass=f={int(ag.get('highpass_hz', 260))},lowpass=f={int(ag.get('lowpass_hz', 12000))},"
-            f"volume={float(ag.get('ambient_gain_db', -13.0)):.2f}dB,"
-            f"apad=whole_dur={dur_sec:.6f},atrim=0:{dur_sec:.6f}"
+        af, shot_muted, shot_vol_db = _build_shot_audio_filter(
+            shot,
+            audio_groups,
+            dur_sec,
+            default_hp=260,
+            default_lp=12000,
+            default_amb_db=-13.0,
         )
 
         fade_suffix = ""
@@ -463,6 +469,8 @@ def render_vertical_highlight(
             has_audio=has_audio,
             vcodec=vcodec,
             use_vt=use_vt,
+            mute=shot_muted,
+            volume_db=shot_vol_db,
         )
         cached_path = cache_dir / f"vseg_{fp_hash}.mp4"
 
