@@ -112,7 +112,7 @@ export function SuggestionBox({
           {items.length > 0 && (
             <span
               key={items.length}
-              className="anim-pop grid h-4 min-w-4 place-items-center rounded-full bg-(--accent-orange) px-1 tabular-nums text-micro font-semibold text-slate-950"
+              className="anim-pop grid h-4 min-w-4 place-items-center rounded-full bg-(--accent-orange) px-1 tabular-nums text-micro font-semibold text-[var(--on-accent-orange)]"
             >
               {items.length}
             </span>
@@ -242,7 +242,7 @@ export function SuggestionBox({
               disabled={!text.trim()}
               aria-label="添加建议（Enter）"
               title="添加（Enter），Shift+Enter 换行"
-              className="press grid size-7 shrink-0 place-items-center rounded-full bg-(--accent-orange) text-slate-950 enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
+              className="press grid size-7 shrink-0 place-items-center rounded-full bg-(--accent-orange) text-[var(--on-accent-orange)] enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
             >
               <ArrowUp className="size-3.5" />
             </button>
@@ -265,7 +265,7 @@ export function SuggestionBox({
             disabled={busy || reviewDisabled || items.length === 0}
             title={reviewDisabled ? approveDisabledTitle : undefined}
             onClick={() => runGate('reject')}
-            className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-semibold text-slate-950 enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
+            className="press h-8 rounded-lg bg-(--accent-orange) text-xs font-semibold text-[var(--on-accent-orange)] enabled:hover:brightness-110 enabled:cursor-pointer disabled:bg-[var(--surface-2)] disabled:text-[var(--text-muted)]"
           >
             {rejectLabel}
             {items.length > 0 ? ` · ${items.length} 条` : ''}

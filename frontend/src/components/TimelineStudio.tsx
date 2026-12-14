@@ -556,7 +556,7 @@ export function TimelineStudio({
                     type="button"
                     disabled={saving}
                     onClick={handleSaveDoc}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-semibold text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="size-3" />
                     {saving ? '保存中…' : '保存分镜'}
@@ -571,7 +571,7 @@ export function TimelineStudio({
           <div
             ref={stageRef}
             style={{ containerType: 'size' }}
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-[#05060a] p-4"
+            className="relative flex min-h-0 flex-1 items-center justify-center bg-[var(--preview-surround)] p-4"
           >
             <div
               style={
@@ -579,7 +579,7 @@ export function TimelineStudio({
                   ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
                   : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
               }
-              className="relative overflow-hidden rounded-md bg-black shadow-[0_12px_40px_-12px_rgb(0_0_0/0.9)] ring-1 ring-white/5"
+              className="relative overflow-hidden rounded-md bg-black shadow-(--shadow-floating)"
             >
               {isDraft
                 ? episode && (
@@ -815,8 +815,8 @@ export function TimelineStudio({
             </div>
             {/* Playhead: a handle in the ruler and a hairline through the tracks */}
             <div style={{ left: 'calc(var(--p, 0) * 100%)' }} className="absolute inset-y-0 -translate-x-1/2">
-              <span className="absolute top-3 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-white shadow-[0_1px_4px_rgb(0_0_0/0.5)]" />
-              <span className="absolute top-6 bottom-0 left-1/2 w-px -translate-x-1/2 bg-white" />
+              <span className="absolute top-3 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-[var(--text-primary)] shadow-sm" />
+              <span className="absolute top-6 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[var(--text-primary)]" />
             </div>
           </div>
 
@@ -915,7 +915,7 @@ export function TimelineStudio({
                       aria-hidden="true"
                       className={cn(
                         'pointer-events-none absolute inset-0 rounded-md transition-[box-shadow] duration-150',
-                        isSel ? 'shadow-[inset_0_0_0_2px_white]' : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)] group-hover:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.3)]'
+                        isSel ? 'shadow-[inset_0_0_0_2px_var(--accent-orange)]' : 'shadow-[inset_0_0_0_1px_var(--border-subtle)] group-hover:shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       )}
                     />
                   </button>
@@ -1057,7 +1057,7 @@ function ShotCard({
                 value={volDb}
                 onChange={(e) => onVolumeChange(Number(e.target.value))}
                 aria-label="单镜音量 dB"
-                className="min-w-0 flex-1 accent-[var(--accent-cyan)] disabled:opacity-35 cursor-pointer"
+                className="min-w-0 flex-1 accent-[var(--accent-orange)] disabled:opacity-35 cursor-pointer"
               />
               <button
                 type="button"

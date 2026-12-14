@@ -67,7 +67,7 @@ function AnimatedBeamEdge({
   const waiting = Boolean(data?.waiting);
 
   const strokeColor = active
-    ? 'var(--accent-cyan)'
+    ? 'var(--accent-orange)'
     : waiting
     ? 'var(--accent-amber)'
     : completed
@@ -166,7 +166,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
               <Sparkles className="size-3 text-(--accent-orange-text)" />
               <span>{ep?.video_mode_meta?.short_name || 'SAFA 高光'}</span>
             </span>
-            <span className={ep?.use_hud ? 'text-(--accent-cyan-text) font-medium' : 'text-[var(--text-muted)]'}>
+            <span className={ep?.use_hud ? 'text-(--accent-orange-text) font-medium' : 'text-[var(--text-muted)]'}>
               {ep?.use_hud
                 ? ep?.hud_sync?.verified
                   ? `${ep?.video_mode_meta?.hud_style === 'velon_peloton' || ep?.video_mode_meta?.hud_style === 'kom_race' ? 'Velon HUD' : 'HUD'} ✓`
@@ -194,7 +194,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     media_inspector: {
       step: '01',
       icon: <Activity className="size-3.5" />,
-      accent: 'text-(--accent-cyan-text) bg-(--accent-cyan)/12',
+      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
       body: (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
@@ -207,9 +207,9 @@ function AgentFlowNode({ data, selected }: NodeProps) {
               <span className="text-[var(--text-muted)]">待体检</span>
             ) : ep.media_inventory.episode_config?.freeframe_detected ? (
               ep.freeframe_policy === 'continue_flat' ? (
-                <span className="text-(--accent-cyan-text)">已放行 · 平面</span>
+                <span className="text-(--accent-emerald-text)">已放行 · 平面</span>
               ) : ep.freeframe_policy === 'skip_freeframe' ? (
-                <span className="text-(--accent-cyan-text)">已放行 · 跳FF</span>
+                <span className="text-(--accent-emerald-text)">已放行 · 跳FF</span>
               ) : (
                 <span className="text-(--accent-amber-text)">待选处理策略</span>
               )
@@ -223,11 +223,12 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     visual_director: {
       step: '02',
       icon: <Clapperboard className="size-3.5" />,
-      accent: 'text-(--accent-orange-text) bg-(--accent-orange)/12',
+      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
       body: (() => {
         const shots = ep?.shotlist?.shots || [];
         const total = shots.reduce((s, x) => s + Math.max(0.5, (x.end_sec || 0) - (x.start_sec || 0)), 0) || 1;
-        const colors = ['var(--accent-cyan)', 'var(--accent-amber)', 'var(--accent-emerald)', 'var(--accent-orange)'];
+        // One brand ramp for the acts (DESIGN.md: at most 2 ramps per panel).
+        const colors = [90, 62, 42, 26].map((p) => `color-mix(in oklab, var(--accent-orange) ${p}%, transparent)`);
         const acts = Array.from(new Set(shots.map((s) => s.act || 'Act')));
         return (
           <div className="space-y-2">
@@ -253,7 +254,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     music_architect: {
       step: '03',
       icon: <Music className="size-3.5" />,
-      accent: 'text-(--accent-violet-text) bg-(--accent-violet)/12',
+      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
       body: (() => {
         const rms: number[] = (ep?.beats_summary?.rms_1s_db || []).slice(0, 22);
         const hasRms = rms.length > 0;
@@ -272,7 +273,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                     hasRms
                       ? i > 12
                         ? 'bg-(--accent-orange)/80'
-                        : 'bg-(--accent-cyan)/70'
+                        : 'bg-(--text-primary)/35'
                       : 'bg-(--text-muted)/25'
                   )}
                 />
@@ -282,7 +283,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
               <span className="truncate text-[var(--text-primary)] font-medium">
                 {ep?.beats_summary?.track || ep?.shotlist?.bgm?.track || '待匹配曲目'}
               </span>
-              <span className="tabular-nums text-[var(--accent-cyan)] shrink-0 ms-2">
+              <span className="tabular-nums text-[var(--text-secondary)] shrink-0 ms-2">
                 {ep?.beats_summary?.bpm ? `${ep.beats_summary.bpm} BPM` : '—'}
               </span>
             </div>
@@ -293,12 +294,12 @@ function AgentFlowNode({ data, selected }: NodeProps) {
     render_engineer: {
       step: '04',
       icon: <Sliders className="size-3.5" />,
-      accent: 'text-(--accent-amber-text) bg-(--accent-amber)/12',
+      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
       body: (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5">
-            <span className="h-2 flex-1 rounded-full bg-gradient-to-r from-sky-400 via-emerald-400 to-amber-400" />
-            <span className="h-2 flex-1 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-400" />
+            <span className="h-2 flex-1 rounded-full bg-(--accent-orange)/70" />
+            <span className="h-2 flex-1 rounded-full bg-(--accent-orange)/35" />
           </div>
           <div className="flex items-center justify-between text-xs">
             <span className="text-[var(--text-secondary)] truncate">
@@ -324,7 +325,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   const info = metaMap[agent.id] || {
     step: '00',
     icon: <Sparkles className="size-3.5" />,
-    accent: 'text-(--accent-cyan-text) bg-(--accent-cyan)/12',
+    accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
     body: null,
   };
 
@@ -353,8 +354,8 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           {running ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="truncate text-(--accent-cyan-text)">{agent.summary}</span>
-                <span className="tabular-nums text-(--accent-cyan-text) ms-2">{agent.percent}%</span>
+                <span className="truncate text-(--accent-orange-text)">{agent.summary}</span>
+                <span className="tabular-nums text-(--accent-orange-text) ms-2">{agent.percent}%</span>
               </div>
               <progress className="studio-progress" value={agent.percent} max={100} aria-label={agent.title} />
             </div>
@@ -369,7 +370,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                   onRun(agent.id);
                 }}
                 aria-label={`单独运行 ${agent.title}`}
-                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-xs font-medium text-[var(--text-primary)] enabled:hover:border-[var(--accent-cyan)] enabled:hover:text-[var(--accent-cyan)] disabled:opacity-40 transition shrink-0 enabled:cursor-pointer"
+                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-xs font-medium text-[var(--text-primary)] enabled:hover:border-[var(--border-strong)] disabled:opacity-40 transition shrink-0 enabled:cursor-pointer"
               >
                 <Play className="size-2.5 fill-current" />
                 运行
@@ -608,7 +609,7 @@ function CanvasDock({
         onClick={onToggleLogs}
         className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
-        <Terminal className="size-3.5 text-[var(--accent-cyan)]" />
+        <Terminal className="size-3.5 text-[var(--text-secondary)]" />
         <span>日志</span>
         {logsCount > 0 && <span className="tabular-nums rounded-full bg-(--text-primary)/10 px-1.5 text-xs">{logsCount}</span>}
       </button>
@@ -816,10 +817,8 @@ function WorkflowCanvasInner({
           maskColor="color-mix(in oklab, var(--canvas-bg) 40%, transparent)"
           bgColor="var(--surface-glass)"
           nodeColor={(n) => {
-            if (n.id === 'gate_1_shotlist') return 'var(--accent-amber)';
-            if (n.id === 'qa_publisher') return 'var(--accent-emerald)';
-            if (n.id === 'input_media') return 'var(--accent-orange)';
-            return 'var(--accent-cyan)';
+            if (n.selected) return 'var(--accent-orange)';
+            return 'var(--text-muted)';
           }}
           nodeStrokeColor="var(--border-strong)"
           style={{ width: 168, height: 100 }}

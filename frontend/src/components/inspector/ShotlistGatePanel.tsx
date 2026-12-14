@@ -184,7 +184,7 @@ export function ShotlistGatePanel({
   );
   const TIER_STYLE: Record<string, [string, string]> = {
     highlight: ['高光', 'bg-(--accent-emerald)/15 text-(--accent-emerald-text) border-(--accent-emerald)/30'],
-    candidate: ['备选', 'bg-(--accent-cyan)/10 text-(--accent-cyan-text) border-(--accent-cyan)/25'],
+    candidate: ['备选', 'bg-(--text-primary)/5 text-[var(--text-secondary)] border-[var(--border-default)]'],
     skip_suggested: ['建议跳过', 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/30'],
   };
   const shots = draft?.shots || [];
@@ -489,7 +489,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-(--accent-cyan)/35 bg-(--accent-cyan)/12 px-2.5 py-1.5 text-xs font-medium text-(--accent-cyan-text) hover:bg-(--accent-cyan)/20 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-(--text-primary)/[0.03] cursor-pointer"
         >
           <Zap className="size-3" />
           强拍对齐
@@ -522,7 +522,7 @@ export function ShotlistGatePanel({
           className={cn(
             'inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs cursor-pointer disabled:opacity-35',
             selectedIndices.size > 0
-              ? 'border-(--accent-cyan)/40 bg-(--accent-cyan)/12 text-(--accent-cyan-text)'
+              ? 'border-(--accent-orange)/40 bg-(--accent-orange)/12 text-(--accent-orange-text)'
               : 'border-[var(--border-default)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)]'
           )}
         >
@@ -560,7 +560,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-semibold text-slate-950 disabled:opacity-35 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] disabled:opacity-35 cursor-pointer"
         >
           <Save className="size-3" />
           保存
@@ -569,9 +569,9 @@ export function ShotlistGatePanel({
 
       {/* Multi-select Batch Bar */}
       {selectedIndices.size > 0 && (
-        <div className="rounded-xl border border-(--accent-cyan)/35 bg-(--accent-cyan)/8 p-2.5 space-y-2 text-xs">
+        <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-2.5 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-(--accent-cyan-text)">
+            <span className="font-medium text-[var(--text-primary)]">
               批量编辑已选中的 {selectedIndices.size} 条镜头（单步可撤销）
             </span>
             <div className="flex items-center gap-1.5">
@@ -624,7 +624,7 @@ export function ShotlistGatePanel({
                   const label = chosen ? colorPresets[chosen]?.label || colorPresets[chosen]?.name || chosen : '自动默认';
                   applyBatchPatch((s) => ({ ...s, color_preset: chosen }), `调色 → ${label}`);
                 }}
-                className="shrink-0 rounded-lg border border-(--accent-cyan)/40 bg-(--accent-cyan)/15 px-2 py-1 text-micro font-medium text-(--accent-cyan-text) disabled:opacity-40 cursor-pointer"
+                className="shrink-0 rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] px-2 py-1 text-micro font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
               >
                 套用
               </button>
@@ -650,7 +650,7 @@ export function ShotlistGatePanel({
                   const label = AUDIO_GROUPS.find(([v]) => v === batchAudio)?.[1] || batchAudio;
                   applyBatchPatch((s) => ({ ...s, audio_group: batchAudio }), `音频分组 → ${label}`);
                 }}
-                className="shrink-0 rounded-lg border border-(--accent-cyan)/40 bg-(--accent-cyan)/15 px-2 py-1 text-micro font-medium text-(--accent-cyan-text) disabled:opacity-40 cursor-pointer"
+                className="shrink-0 rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] px-2 py-1 text-micro font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
               >
                 套用
               </button>
@@ -764,7 +764,7 @@ export function ShotlistGatePanel({
               className={cn(
                 'rounded-xl border bg-[var(--surface-1)] p-2.5 space-y-2 transition',
                 isSelected
-                  ? 'border-(--accent-cyan)/55 bg-(--accent-cyan)/5'
+                  ? 'border-(--accent-orange)/55 bg-(--accent-orange)/5'
                   : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]',
                 dragFromIdx === idx && 'opacity-45',
                 isDropBefore && 'border-t-2 border-t-[var(--accent-orange)]',
@@ -799,7 +799,7 @@ export function ShotlistGatePanel({
                     checked={isSelected}
                     onChange={() => toggleSelect(idx)}
                     aria-label={`选择镜头 ${shot.shot_id}`}
-                    className="shrink-0 cursor-pointer accent-[var(--accent-cyan)]"
+                    className="shrink-0 cursor-pointer accent-[var(--accent-orange)]"
                   />
                   <button
                     type="button"
@@ -883,7 +883,7 @@ export function ShotlistGatePanel({
                     title={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
                     className={cn(
                       'p-1 cursor-pointer',
-                      previewIdx === idx ? 'text-(--accent-cyan-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      previewIdx === idx ? 'text-(--accent-orange-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     )}
                   >
                     {previewIdx === idx ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
@@ -979,7 +979,7 @@ export function ShotlistGatePanel({
                   <button
                     type="button"
                     onClick={() => splitShotAt(idx, Number(splitSecInput))}
-                    className="rounded-md bg-[var(--accent-orange)] px-2 py-0.5 text-micro font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+                    className="rounded-md bg-[var(--accent-orange)] px-2 py-0.5 text-micro font-semibold text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
                   >
                     确认拆分
                   </button>
@@ -1111,7 +1111,7 @@ export function ShotlistGatePanel({
                   value={volDb}
                   onChange={(e) => updateShot(idx, { volume_db: Number(e.target.value) }, `vol-${idx}`)}
                   aria-label={`镜头 ${shot.shot_id} 音量 dB`}
-                  className="min-w-0 flex-1 accent-[var(--accent-cyan)] disabled:opacity-35 cursor-pointer"
+                  className="min-w-0 flex-1 accent-[var(--accent-orange)] disabled:opacity-35 cursor-pointer"
                 />
                 <button
                   type="button"
@@ -1123,7 +1123,7 @@ export function ShotlistGatePanel({
                     isMuted
                       ? 'text-[var(--text-muted)] line-through'
                       : Math.abs(volDb) >= 0.05
-                        ? 'text-(--accent-cyan-text) font-medium'
+                        ? 'text-(--accent-orange-text) font-medium'
                         : 'text-[var(--text-muted)]'
                   )}
                 >

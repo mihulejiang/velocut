@@ -142,7 +142,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={playShot}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-cyan) cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-[var(--border-strong)] cursor-pointer"
         >
           <Play className="size-3" />
           试看本镜

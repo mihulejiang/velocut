@@ -262,7 +262,7 @@ export function VisualHudSyncWidget({
                 </option>
               ))}
             </select>
-            <span className="tabular-nums font-mono text-micro text-(--accent-cyan-text) shrink-0">
+            <span className="tabular-nums font-mono text-micro text-[var(--text-primary)] shrink-0">
               t = {videoTime.toFixed(2)}s
             </span>
           </div>
@@ -313,7 +313,7 @@ export function VisualHudSyncWidget({
                 if (videoRef.current) videoRef.current.currentTime = next;
                 setVideoTime(next);
               }}
-              className="min-w-0 flex-1 accent-[var(--accent-cyan)] cursor-pointer"
+              className="min-w-0 flex-1 accent-[var(--accent-orange)] cursor-pointer"
             />
           </div>
 
@@ -327,7 +327,7 @@ export function VisualHudSyncWidget({
                   key={String(label)}
                   type="button"
                   onClick={() => nudgeVideo(Number(d))}
-                  className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--accent-cyan)] cursor-pointer"
+                  className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--border-strong)] cursor-pointer"
                 >
                   {label}
                 </button>
@@ -336,7 +336,7 @@ export function VisualHudSyncWidget({
                 type="button"
                 onClick={toggleVideoPlay}
                 aria-label={playing ? '暂停对表视频' : '播放对表视频'}
-                className="inline-flex items-center gap-1 rounded-md bg-(--accent-cyan)/85 hover:bg-(--accent-cyan) px-2 py-0.5 font-medium text-slate-950 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2 py-0.5 font-medium text-[var(--text-primary)] cursor-pointer"
               >
                 {playing ? <Pause className="size-3" /> : <Play className="size-3 fill-current" />}
                 {playing ? '暂停' : '播放'}
@@ -349,7 +349,7 @@ export function VisualHudSyncWidget({
                   key={String(label)}
                   type="button"
                   onClick={() => nudgeVideo(Number(d))}
-                  className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--accent-cyan)] cursor-pointer"
+                  className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--border-strong)] cursor-pointer"
                 >
                   {label}
                 </button>
@@ -367,7 +367,7 @@ export function VisualHudSyncWidget({
               type="button"
               disabled={seriesLoading}
               onClick={() => void loadSeries()}
-              className="inline-flex items-center gap-1 text-(--accent-cyan-text) hover:underline disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1 text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={cn('size-2.5', seriesLoading && 'animate-spin')} />
               刷新曲线
@@ -385,12 +385,12 @@ export function VisualHudSyncWidget({
                 onMouseMove={(e) => {
                   if (e.buttons === 1) pickTelFromClientX(e.clientX);
                 }}
-                className="w-full h-28 rounded-md bg-[#090d14] cursor-crosshair select-none"
+                className="w-full h-28 rounded-md bg-[var(--surface-0)] cursor-crosshair select-none"
               >
                 <defs>
                   <linearGradient id="vcSpeedFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.35" />
-                    <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.02" />
+                    <stop offset="0%" stopColor="var(--data-speed)" stopOpacity="0.35" />
+                    <stop offset="100%" stopColor="var(--data-speed)" stopOpacity="0.02" />
                   </linearGradient>
                 </defs>
                 {/* Horizontal grid lines */}
@@ -399,15 +399,15 @@ export function VisualHudSyncWidget({
                   const spdVal = Math.round(maxSpeed * frac);
                   return (
                     <g key={frac}>
-                      <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="rgba(255,255,255,0.08)" strokeDasharray="2 3" />
-                      <text x={padL - 4} y={y + 3} textAnchor="end" fontSize="8" fill="rgba(255,255,255,0.45)">
+                      <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="var(--border-subtle)" strokeDasharray="2 3" />
+                      <text x={padL - 4} y={y + 3} textAnchor="end" fontSize="8" fill="var(--text-muted)">
                         {spdVal}
                       </text>
                     </g>
                   );
                 })}
                 <path d={areaPath} fill="url(#vcSpeedFill)" />
-                <path d={linePath} fill="none" stroke="#22d3ee" strokeWidth="1.6" />
+                <path d={linePath} fill="none" stroke="var(--data-speed)" strokeWidth="1.6" />
 
                 {/* Inflection candidates (start_accel / stop_brake / sharp_decel) */}
                 {(seriesData?.sync_candidates || []).map((cand, idx) => {
@@ -418,10 +418,10 @@ export function VisualHudSyncWidget({
                     (Math.min(maxSpeed, Math.max(0, cand.speed_at_event_kmh ?? 0)) / maxSpeed) * plotH;
                   const color =
                     cand.event_type === 'start_accel'
-                      ? '#34d399'
+                      ? 'var(--accent-emerald)'
                       : cand.event_type === 'stop_brake'
-                      ? '#fb7185'
-                      : '#fbbf24';
+                      ? 'var(--accent-rose)'
+                      : 'var(--accent-amber)';
                   return (
                     <g
                       key={`${cand.event_type}-${idx}`}
@@ -439,17 +439,17 @@ export function VisualHudSyncWidget({
                       className="cursor-pointer"
                     >
                       <title>{`${cand.description || cand.event_type} @ ${cand.t_rel_sec}s`}</title>
-                      <circle cx={cx} cy={cy} r={4} fill={color} stroke="#090d14" strokeWidth="1.2" />
+                      <circle cx={cx} cy={cy} r={4} fill={color} stroke="var(--surface-0)" strokeWidth="1.2" />
                     </g>
                   );
                 })}
 
                 {/* Active cursor line */}
-                <line x1={cursorX} y1={padT} x2={cursorX} y2={padT + plotH} stroke="#f97316" strokeWidth="1.4" />
-                <text x={padL} y={svgH - 4} fontSize="8" fill="rgba(255,255,255,0.45)">
+                <line x1={cursorX} y1={padT} x2={cursorX} y2={padT + plotH} stroke="var(--accent-orange)" strokeWidth="1.4" />
+                <text x={padL} y={svgH - 4} fontSize="8" fill="var(--text-muted)">
                   {Math.round(minRelSec)}s
                 </text>
-                <text x={svgW - padR} y={svgH - 4} textAnchor="end" fontSize="8" fill="rgba(255,255,255,0.45)">
+                <text x={svgW - padR} y={svgH - 4} textAnchor="end" fontSize="8" fill="var(--text-muted)">
                   {Math.round(maxRelSec)}s
                 </text>
               </svg>
@@ -459,7 +459,7 @@ export function VisualHudSyncWidget({
                   遥测 <strong className="text-(--accent-orange-text)">{selectedTelSec.toFixed(1)}s</strong>
                   {selectedPoint && (
                     <>
-                      {' '}· 速度 <strong className="text-(--accent-cyan-text)">{selectedPoint.speed_kmh.toFixed(1)} km/h</strong>
+                      {' '}· 速度 <strong className="text-(--data-speed)">{selectedPoint.speed_kmh.toFixed(1)} km/h</strong>
                       {' '}· 坡度 {selectedPoint.grade_pct >= 0 ? '+' : ''}{selectedPoint.grade_pct.toFixed(1)}%
                     </>
                   )}

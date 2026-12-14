@@ -63,23 +63,23 @@ export function MusicWave({
         onSeekFraction?.((e.clientX - r.left) / r.width);
       }}
       style={{ height }}
-      className="group relative cursor-pointer overflow-hidden rounded-md bg-(--accent-cyan)/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent-cyan)_22%,transparent)] transition-[box-shadow] duration-150 hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent-cyan)_45%,transparent)]"
+      className="group relative cursor-pointer overflow-hidden rounded-md bg-(--text-primary)/5 shadow-[inset_0_0_0_1px_var(--border-default)] transition-[box-shadow] duration-150 hover:shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--text-primary)_45%,transparent)]"
     >
       {peaks === null ? (
         <span className="anim-delayed-fade flex h-full items-center justify-center text-micro text-[var(--text-muted)]">载入音乐…</span>
       ) : (
         <>
-          <div className="anim-enter absolute inset-0 flex items-center gap-px px-1 pt-3">{row('bg-(--accent-cyan)/45')}</div>
+          <div className="anim-enter absolute inset-0 flex items-center gap-px px-1 pt-3">{row('bg-(--text-primary)/30')}</div>
           {/* Played part: same bars, clipped by the playhead's --p, so it moves every frame. */}
           <div
             aria-hidden="true"
             style={{ clipPath: 'inset(0 calc((1 - var(--p, 0)) * 100%) 0 0)' }}
             className="absolute inset-0 flex items-center gap-px px-1 pt-3"
           >
-            {row('bg-(--accent-cyan)')}
+            {row('bg-(--accent-orange)')}
           </div>
           {label && (
-            <span className="absolute top-0.5 start-1.5 truncate text-micro font-medium text-(--accent-cyan-text)/90">{label}</span>
+            <span className="absolute top-0.5 start-1.5 truncate text-micro font-medium text-[var(--text-secondary)]">{label}</span>
           )}
         </>
       )}

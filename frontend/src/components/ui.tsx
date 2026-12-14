@@ -34,8 +34,8 @@ export function StatusPill({
     },
     running: {
       text: '执行中',
-      cls: 'bg-(--accent-cyan)/15 text-(--accent-cyan-text) border-(--accent-cyan)/35',
-      dot: 'bg-(--accent-cyan) animate-pulse',
+      cls: 'bg-(--accent-orange)/15 text-(--accent-orange-text) border-(--accent-orange)/35',
+      dot: 'bg-(--accent-orange) animate-pulse',
     },
     waiting_gate: {
       text: '待审批',

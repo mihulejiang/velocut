@@ -164,7 +164,7 @@ export function QaPublishPanel({
         <button
           type="button"
           onClick={onOpenTimeline}
-          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
         >
           影院播放审片 →
         </button>
@@ -291,9 +291,9 @@ export function QaPublishPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs font-medium hover:border-[var(--accent-cyan)] cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs font-medium hover:border-[var(--border-strong)] cursor-pointer"
         >
-          <Sparkles className="size-3.5 text-[var(--accent-cyan)]" />
+          <Sparkles className="size-3.5 text-[var(--text-secondary)]" />
           {latestExport ? `生成 / 刷新 ${latestExport.filename} 发布包` : '生成 / 刷新发布包'}
         </button>
 
@@ -356,7 +356,7 @@ export function QaPublishPanel({
                     onToast('剪贴板受限，请直接选中下方文案手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-2.5 py-1 text-micro font-semibold text-slate-950 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-semibold text-[var(--text-primary)] cursor-pointer shrink-0"
               >
                 {copiedKit ? <Check className="size-3" /> : <ClipboardCopy className="size-3" />}
                 <span>{copiedKit ? '已复制' : '一键复制文案'}</span>
@@ -418,7 +418,7 @@ export function QaPublishPanel({
                   className="w-full rounded-md bg-black aspect-video object-contain"
                 />
                 <div className="flex items-center justify-between gap-1 text-micro">
-                  <span className="tabular-nums font-mono text-(--accent-cyan-text)">
+                  <span className="tabular-nums font-mono text-[var(--text-primary)]">
                     当前帧 {coverTimeSec.toFixed(2)}s{coverDurSec > 0 ? ` / ${coverDurSec.toFixed(1)}s` : ''}
                   </span>
                   <div className="flex items-center gap-1">
@@ -496,7 +496,7 @@ export function QaPublishPanel({
                   setCoverBusy(false);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
             >
               <Camera className="size-3.5" />
               {coverBusy ? '生成中…' : '生成封面图'}
@@ -548,7 +548,7 @@ export function QaPublishPanel({
                           href={mediaUrl(cov.rel_path)}
                           download={cov.name}
                           title={`下载 ${cov.name}`}
-                          className="text-(--accent-cyan-text) hover:underline shrink-0"
+                          className="text-(--accent-orange-text) hover:underline shrink-0"
                         >
                           <Download className="size-3" />
                         </a>
@@ -638,7 +638,7 @@ export function QaPublishPanel({
                             setBusy(false);
                           }
                         }}
-                        className="text-(--accent-cyan-text) hover:underline disabled:opacity-50 cursor-pointer"
+                        className="text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
                       >
                         设为选定终版
                       </button>
