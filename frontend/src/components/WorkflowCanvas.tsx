@@ -377,7 +377,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
                 e.stopPropagation();
                 onQuickApprove();
               }}
-              className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 enabled:hover:bg-(--accent-emerald) text-slate-950 py-1.5 text-sm font-medium disabled:opacity-40 transition enabled:cursor-pointer"
+              className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-orange) enabled:hover:brightness-110 text-[var(--on-accent-orange)] py-1.5 text-sm font-medium disabled:opacity-40 transition enabled:cursor-pointer"
             >
               <Check className="size-4" />
               {hasShotlist ? '批准分镜单' : '待生成分镜'}

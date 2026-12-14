@@ -115,7 +115,7 @@ components:
     backgroundColor: "{colors.surface-muted}"
     textColor: "{colors.foreground}"
     rounded: "{rounded.input}"
-    height: 32px
+    height: 28px
   badge-success:
     textColor: "{colors.state.success}"
     rounded: "{rounded.badge}"
@@ -133,7 +133,7 @@ components:
 
 本文件是 VeloCut 工作台（`frontend/`）视觉与交互的唯一依据，格式遵循 [DESIGN.md 规格](https://github.com/google-labs-code/design.md)：YAML 中的 token 是规范值，正文说明为什么这样定、怎么用。
 
-- **状态**：2026-12-14 建立，基于 `main@fe5b6b0`。第一轮（颜色 token 与页面背景）、第二轮（节点画布布局与节点卡片）已在分支 `design/round1-colors` 完成，第三、四轮未开始；迁移按文末「Change Process」分轮进行。
+- **状态**：2026-12-14 建立，基于 `main@fe5b6b0`。第一轮（颜色 token 与页面背景）、第二轮（节点画布布局与节点卡片）、第三轮（检查抽屉组件）已在分支 `design/round1-colors` 完成，第四轮未开始；迁移按文末「Change Process」分轮进行。
 - **基线**：VeloTrace 的 `docs/developer-guide/brand-and-ux-guidelines.md`。本文件只写 VeloCut 与它的差异和剪辑工具特有的规则；没写到的，按 VeloTrace 执行。
 - **适用范围**：Web 工作台、Electron 外壳与 `pages/` 官网。不管成片里的 HUD 皮肤（见 `docs/HUD_DESIGN_RESEARCH.md`）。
 
@@ -234,10 +234,15 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 
 ## Components
 
-- **按钮**：每屏只有一个 `button-primary`；其余用 `button-secondary`、ghost 或图标按钮。破坏性操作用 `state.danger` 文字或描边，不用实心红。
-- **选择器**：不用原生 `<select>`。统一使用项目内的选择器组件，样式按 `select` token；选项超过 7 个时提供搜索或分组。
-- **状态徽章**：只有 `badge-success`、`badge-warning`、`badge-danger` 和中性徽章四种；背景用对应颜色 12% 左右的透明度。
-- **闸门审批**：批准前先汇总本次要放行的内容（镜头数、时长、BGM、HUD 开关）；能撤销的步骤优先提供撤销，不用确认弹窗打断；渲染终版这类不可逆、耗时的操作必须二次确认。
+- **按钮**：每屏只有一个 `button-primary`；其余用 `button-secondary`、ghost 或图标按钮。破坏性操作用 `state.danger` 文字或描边，不用实心红。状态色（绿、琥珀、红）不做实心按钮底色。
+  - 主按钮：闸门批准、解决当前警告的首选操作（如“按标准平面继续编排”“重新加载”）、HUD 双点校时核验、对话框里的确认。
+  - 次要按钮：面板里的保存预设、检测类操作、警告里的备选操作，以及越过警告继续的操作（“仍然批准”，刻意加一点摩擦）。
+  - 字重统一 500（`font-medium`）。
+- **选择器**：一律使用 `ui.tsx` 的 `Select` 组件，不直接写裸 `<select>`。组件内部仍是原生 select，以保留键盘操作和读屏行为；外观由 `.studio-select` 统一定义（28px 高、12px 字、`surface-muted` 底、8px 圆角、橙色焦点环）。调用处只传布局类（宽度、`flex-1`、`min-w-0`、截断、等宽字体）。放在网格里时，列宽用 `minmax(0,1fr)`，否则长选项会把下拉框撑出容器。选项超过 7 个时提供分组或搜索（尚未实现）。
+- **更多菜单**：卡片只露出一个常驻主操作（镜头卡片是“预览原片”），其余收进 `MoreMenu`。菜单支持方向键移动、Escape 关闭并把焦点还给触发按钮；Escape 只关菜单，不会连带关闭外层抽屉。删除放在菜单最后，用红色文字标明“可撤销”，不弹确认框。
+- **状态徽章**：只有 `badge-success`、`badge-warning`、`badge-danger` 和中性徽章四种；背景用对应颜色 12% 左右的透明度。徽章文字一律不换行（`whitespace-nowrap shrink-0`）。素材评级：高光用成功色，备选用中性，建议跳过用警告色（不用危险色）。
+- **类名合并**：`cn()` 已经登记项目自定义的字号类 `text-micro`、`text-meta`、`text-item`。新增自定义字号时也要登记，否则 tailwind-merge 会把它当成文字颜色删掉；“备选 58”被挤成竖排就是这个原因。
+- **闸门审批**：批准前先汇总本次要放行的内容（镜头数、时长、BGM、HUD 开关）；能撤销的步骤优先提供撤销，不用确认弹窗打断；渲染终版这类不可逆、耗时的操作必须二次确认：终版渲染按钮会先弹出确认框，汇总输出规格、两道闸门的状态和 HUD 设置，默认焦点在“取消”上。
 - **空状态**：首次使用时显示一个大图标、一句话和一个主按钮；筛选后没有结果时只显示一行次要文字。
 
 ## Do's and Don'ts
@@ -250,7 +255,7 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 | 渐变、发光、霓虹、厚阴影 | 细边框加明度层级；页面只保留一道品牌色环境光 |
 | 卡片套卡片、处处画边框 | 用留白和标题分组 |
 | 一行 6 个图标按钮 | 一个主操作，其余收进“更多”菜单 |
-| 原生 `<select>` | 项目选择器组件 |
+| 裸 `<select>` | `ui.tsx` 的 `Select` 组件 |
 | 600 / 700 字重用在文字和按钮上 | 400 / 500；600 只给主数字 |
 | 小于 11px 的字号；节点正文小于 12px | 按 Typography 的字号层级 |
 | 预览区空着显示大黑块 | 封面帧或关键帧加一句说明 |
@@ -261,25 +266,28 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 
 基数于 2026-12-14 在 `main@fe5b6b0` 的 `frontend/src` 上统计（只统计 `.ts` / `.tsx`，不含 `index.css`）。迁移期间这些数字**只降不升**。
 
-| 指标 | 基数 | 第一轮后 | 目标 | 统计命令（在 `frontend/src` 下执行） |
-| --- | --- | --- | --- | --- |
-| 组件内硬编码 hex | 24 | 12 | 只剩例外 | `grep -rEo '#[0-9a-fA-F]{6}\b\|#[0-9a-fA-F]{3}\b' --include='*.ts' --include='*.tsx' . \| wc -l` |
-| 组件内 `rgb()` / `rgba()` | 11 | 0 | 0 | `grep -rEo 'rgba?\(' --include='*.tsx' . \| wc -l` |
-| `accent-cyan` 引用 | 206 | 0 | 0（数据色改用 `--data-*`） | `grep -rEo 'accent-cyan' --include='*.ts' --include='*.tsx' . \| wc -l` |
-| `accent-violet` 引用 | 24 | 0 | 0（踏频改用 `--data-cadence`） | 同上，换成 `accent-violet` |
-| `accent-orange` 引用 | 101 | 174 | — | 只作对照，不设目标 |
-| 原生 `<select>` | 23 | 23 | 0 | `grep -rE '<select' --include='*.tsx' . \| wc -l` |
-| `font-semibold` / `font-bold` | 21 | 21 | 只留主数字 | `grep -rEo 'font-(semibold\|bold\|extrabold)' --include='*.tsx' . \| wc -l` |
-| 自定义阴影或发光 | 14 | 10 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
-| 小于 11px 的字号 | 1 | 1 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
+| 指标 | 基数 | 第一轮后 | 第三轮后 | 目标 | 统计命令（在 `frontend/src` 下执行） |
+| --- | --- | --- | --- | --- | --- |
+| 组件内硬编码 hex | 24 | 12 | 12 | 只剩例外 | `grep -rEo '#[0-9a-fA-F]{6}\b\|#[0-9a-fA-F]{3}\b' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| 组件内 `rgb()` / `rgba()` | 11 | 0 | 0 | 0 | `grep -rEo 'rgba?\(' --include='*.tsx' . \| wc -l` |
+| `accent-cyan` 引用 | 206 | 0 | 0 | 0（数据色改用 `--data-*`） | `grep -rEo 'accent-cyan' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| `accent-violet` 引用 | 24 | 0 | 0 | 0（踏频改用 `--data-cadence`） | 同上，换成 `accent-violet` |
+| `accent-orange` 引用 | 101 | 174 | 178 | — | 只作对照，不设目标 |
+| `ui.tsx` 以外的裸 `<select>` | 23 | 23 | 0 | 0 | `grep -rE '<select' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
+| 状态色实心按钮 | 15 | 15 | 0 | 0 | 人工核对：`bg-(--accent-emerald\|amber\|rose)` 作为按钮底色 |
+| SVG 小于 11 的 `fontSize` | 3 | 3 | 0 | 0 | `grep -rEo 'fontSize="([0-9]\|10)"' --include='*.tsx' . \| wc -l` |
+| `font-semibold` / `font-bold` | 21 | 21 | 0 | 只留主数字 | `grep -rEo 'font-(semibold\|bold\|extrabold)' --include='*.tsx' . \| wc -l` |
+| 自定义阴影或发光 | 14 | 10 | 10 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
+| 小于 11px 的字号 | 1 | 1 | 0 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
 
 第二轮只改布局和节点卡片，表中各项计数不变（`accent-orange` 引用从 174 降到 167）。
 
 **允许的硬编码色值**：Logo 的品牌色（`App.tsx` 里的 `VeloCutLogo`）和成片 HUD 主题色（`InspectorDrawer.tsx` 的 `accent_hex` 与 `RenderExportPanel.tsx` 的 HUD 颜色回退值）属于产品数据，不是界面配色，不计入目标。
 
 **已知遗留，按轮处理**：
-- 第三轮（组件）：实心的绿色、琥珀色按钮（批准、闸门操作）和实心红色删除按钮仍在，要按 Components 一节改成每屏一个品牌主按钮，破坏性操作用红色文字或描边。HUD 同步图里起步、刹停、减速三类事件点暂时用状态色区分，要改成形状区分或补图例。
-- 字号轮：HUD 同步图的 SVG 刻度文字是 8px，低于 11px 下限。
+- 第三轮已处理：实心状态色按钮、HUD 同步图事件点（改为圆形、方形、菱形区分，下方候选标签带同样的形状，充当图例）、8px 刻度文字（改为 11）、9px 时间标签。
+- 选择器：选项超过 7 个时的分组或搜索尚未实现。
+- 中性的次要按钮目前直接写在各处的 className 里，还没有抽成组件。
 
 ## Change Process
 
@@ -309,3 +317,4 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 - 2026-12-14：建立本文件。起因是用户要求参照 VeloTrace 规范化地优化 VeloCut 的设计与交互，而不是无约束地改。
 - 2026-12-14：完成第一轮（颜色 token 与页面背景），分支 `design/round1-colors`。新增 `border-default` token，以对应代码里已有的三级边框；写明 CSS 变量与 token 的对应关系、交互元素统一用品牌橙、允许的硬编码色值和遗留项。
 - 2026-12-14：完成第二轮（节点画布布局与节点卡片）。更正改前的实测数据；节点卡片规则补充“素材和成片节点保留缩略图”这一例外，以及节点字号、运行按钮的显示规则；写明两行布局和闸门双圈外框的做法。
+- 2026-12-14：完成第三轮（检查抽屉组件）。选择器规则由“不用原生 select”改为“统一用 `Select` 组件（内部仍是原生 select）”，理由是原来的问题在于外观不统一，原生控件本身的键盘和读屏行为值得保留；`select` 高度 token 由 32px 改为 28px，与工作台里已有的下拉框保持一致；新增 `MoreMenu`、按钮角色划分、徽章不换行、`cn()` 登记自定义字号、终版渲染确认框等规则。

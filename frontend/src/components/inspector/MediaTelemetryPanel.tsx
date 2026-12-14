@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useState } from 'react';
 import { AlertTriangle, Ban, Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, RefreshCw, RotateCcw, Save, Sparkles } from 'lucide-react';
 import type { EpisodeDetail, HudThemeMeta, VelotraceRecentActivity, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
-import { cn, StatusPill } from '../ui';
+import { cn, Select, StatusPill } from '../ui';
 import { SubtitleEditor } from './SubtitleEditor';
 import { VisualHudSyncWidget } from './VisualHudSyncWidget';
 
@@ -406,7 +406,7 @@ export function MediaTelemetryPanel({
               type="button"
               disabled={ffBusy}
               onClick={() => handleApplyFreeframePolicy('continue_flat')}
-              className="rounded-lg bg-(--accent-amber) px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-2.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               按标准平面继续编排
             </button>
@@ -414,7 +414,7 @@ export function MediaTelemetryPanel({
               type="button"
               disabled={ffBusy}
               onClick={() => handleApplyFreeframePolicy('skip_freeframe')}
-              className="rounded-lg border border-(--accent-amber)/50 bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/15 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               跳过疑似 FreeFrame 片段继续
             </button>
@@ -741,12 +741,12 @@ export function MediaTelemetryPanel({
               </button>
             </div>
             <div className="flex gap-1.5">
-              <select
+              <Select
                 aria-label="从 VeloTrace 选择最近骑行活动"
                 disabled={vtRecentLoading || vtRecent.length === 0}
                 value={vtRecent.some((a) => a.id === vtRef) ? vtRef : ''}
                 onChange={(e) => setVtRef(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-micro text-[var(--text-primary)] disabled:opacity-55"
+                className="min-w-0 flex-1"
               >
                 <option value="">
                   {vtRecentLoading
@@ -767,7 +767,7 @@ export function MediaTelemetryPanel({
                     </option>
                   );
                 })}
-              </select>
+              </Select>
               <button
                 type="button"
                 disabled={busy || !vtRef.trim()}
@@ -1068,17 +1068,16 @@ export function MediaTelemetryPanel({
                 }
                 className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-micro"
               />
-              <select
+              <Select
                 value={ev.event_type}
                 onChange={(e) =>
                   setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, event_type: e.target.value } : x)))
                 }
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-1 text-micro"
               >
                 <option value="start_moving">起步加速</option>
                 <option value="brake_stop">刹停归零</option>
                 <option value="corner_decel">急弯减速</option>
-              </select>
+              </Select>
             </div>
           ))}
           <div className="flex gap-2">
@@ -1107,22 +1106,21 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="flex-1 rounded-lg bg-(--accent-emerald)/90 hover:bg-(--accent-emerald) py-1.5 text-xs font-medium text-slate-950 cursor-pointer"
+              className="flex-1 rounded-lg bg-(--accent-orange) hover:brightness-110 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer"
             >
               执行双点校时核验
             </button>
-            <select
+            <Select
               aria-label="选择 HUD 预览皮肤"
               value={hudStyle}
               onChange={(e) => onHudStyleChange(e.target.value)}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs"
             >
               {hudThemes.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.short_name}
                 </option>
               ))}
-            </select>
+            </Select>
             <button
               type="button"
               disabled={busy}
@@ -1410,7 +1408,7 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-emerald)/85 hover:bg-(--accent-emerald) px-2.5 py-1 text-micro font-medium text-slate-950 cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer"
             >
               检测人声段
             </button>
@@ -1454,7 +1452,7 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-amber)/85 hover:bg-(--accent-amber) px-2.5 py-1 text-micro font-medium text-slate-950 cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer"
             >
               识别并同步机位
             </button>
@@ -1523,7 +1521,7 @@ export function MediaTelemetryPanel({
                       setMcBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-(--accent-amber)/45 bg-(--accent-amber)/12 px-2 py-0.5 text-micro font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/20 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-0.5 text-micro font-medium disabled:opacity-45 cursor-pointer"
                 >
                   <Save className="size-2.5" />
                   {mcBusy ? '保存中…' : '保存微调'}
@@ -1538,7 +1536,7 @@ export function MediaTelemetryPanel({
                       <span className="font-mono text-[var(--text-secondary)] truncate" title={c.rel_path || fn}>
                         {c.rel_path || fn}
                       </span>
-                      <select
+                      <Select
                         aria-label={`${fn} 机位角色`}
                         value={entry.angle}
                         onChange={(e) =>
@@ -1547,7 +1545,6 @@ export function MediaTelemetryPanel({
                             [fn]: { ...entry, angle: e.target.value },
                           }))
                         }
-                        className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 text-micro"
                       >
                         {MULTICAM_ROLES.map(([val, label]) => (
                           <option key={val} value={val}>
@@ -1557,7 +1554,7 @@ export function MediaTelemetryPanel({
                         {!MULTICAM_ROLES.some(([val]) => val === entry.angle) && (
                           <option value={entry.angle}>{entry.angle}</option>
                         )}
-                      </select>
+                      </Select>
                       <input
                         type="number"
                         step="0.1"

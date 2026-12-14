@@ -33,7 +33,7 @@ import type {
   VideoModeMeta,
 } from './types';
 import { api } from './api';
-import { cn, StudioDialog } from './components/ui';
+import { cn, Select, StudioDialog } from './components/ui';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -335,7 +335,7 @@ export default function App() {
 
           <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
 
-          <select
+          <Select
             aria-label="选择骑行期次"
             disabled={episodes.length === 0}
             value={currentName}
@@ -343,7 +343,7 @@ export default function App() {
               setSelectedNode(null);
               setCurrentName(e.target.value);
             }}
-            className="h-7 max-w-[190px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 text-xs font-medium text-[var(--text-primary)] whitespace-nowrap truncate focus:outline-none focus:border-[var(--accent-orange)] disabled:opacity-50"
+            className="max-w-[190px] whitespace-nowrap truncate"
           >
             {episodes.length === 0 ? (
               <option value="">暂无期次</option>
@@ -354,7 +354,7 @@ export default function App() {
                 </option>
               ))
             )}
-          </select>
+          </Select>
 
           <button
             type="button"
@@ -476,7 +476,7 @@ export default function App() {
             type="button"
             disabled={isRunning || !currentName}
             onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
@@ -567,7 +567,7 @@ export default function App() {
               <div className="flex flex-col items-center gap-3">
                 <VeloCutLogo className="size-14 rounded-2xl" />
                 <div className="space-y-1.5">
-                  <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  <h2 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     欢迎使用 VeloCut 骑行剪辑工作台
                   </h2>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
@@ -597,7 +597,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNewEpOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-sm font-semibold text-[var(--on-accent-orange)] hover:brightness-110 transition cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-sm font-medium text-[var(--on-accent-orange)] hover:brightness-110 transition cursor-pointer"
                 >
                   <Plus className="size-4" />
                   新建第一期骑行 Vlog
@@ -822,7 +822,7 @@ export default function App() {
                   setGate1Approving(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-emerald) px-4 py-1.5 text-xs font-medium text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               {gate1Approving ? '批准中…' : '确认批准分镜单'}
             </button>
@@ -937,7 +937,7 @@ export default function App() {
             </div>
             {velotraceStatus?.import_configured && (
               <div className="space-y-1">
-                <select
+                <Select
                   aria-label="从 VeloTrace 选择最近骑行活动"
                   disabled={vtRecentLoading || vtRecent.length === 0}
                   value={vtRecent.some((a) => a.id === newEpForm.velotrace_activity) ? newEpForm.velotrace_activity : ''}
@@ -957,7 +957,7 @@ export default function App() {
                       name: f.name.trim() ? f.name : safeName,
                     }));
                   }}
-                  className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs text-[var(--text-primary)] disabled:opacity-55"
+                  className="w-full"
                 >
                   <option value="">
                     {vtRecentLoading
@@ -978,7 +978,7 @@ export default function App() {
                       </option>
                     );
                   })}
-                </select>
+                </Select>
                 {vtRecentError && (
                   <div className="text-micro text-[var(--text-muted)] truncate" title={vtRecentError}>
                     提示：{vtRecentError}
@@ -1093,7 +1093,7 @@ export default function App() {
             <button
               type="submit"
               disabled={creatingEp}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {creatingEp ? '创建中…' : '创建期次'}
             </button>
@@ -1158,7 +1158,7 @@ export default function App() {
             <button
               type="submit"
               disabled={epActionBusy || !renameValue.trim() || renameValue.trim() === currentName}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '重命名中…' : '确认重命名'}
             </button>
@@ -1215,7 +1215,7 @@ export default function App() {
                   setEpActionBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-rose) px-4 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-(--accent-rose)/45 px-4 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '移入废纸篓中…' : '确认移至废纸篓'}
             </button>
@@ -1317,7 +1317,7 @@ export default function App() {
                     toast('请全选上方文本框手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer"
               >
                 <ClipboardCopy className="size-3.5" />
                 再次复制

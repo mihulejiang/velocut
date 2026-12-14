@@ -30,7 +30,7 @@ import {
   shotlistContentSig,
   shotlistHistoryReducer,
 } from '../../shotlistHistory';
-import { cn } from '../ui';
+import { cn, MoreMenu, Select } from '../ui';
 import { RawClipPreview } from './RawClipPreview';
 import { SuggestionBox } from '../SuggestionBox';
 
@@ -185,7 +185,7 @@ export function ShotlistGatePanel({
   const TIER_STYLE: Record<string, [string, string]> = {
     highlight: ['高光', 'bg-(--accent-emerald)/15 text-(--accent-emerald-text) border-(--accent-emerald)/30'],
     candidate: ['备选', 'bg-(--text-primary)/5 text-[var(--text-secondary)] border-[var(--border-default)]'],
-    skip_suggested: ['建议跳过', 'bg-(--accent-rose)/15 text-(--accent-rose-text) border-(--accent-rose)/30'],
+    skip_suggested: ['建议跳过', 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/30'],
   };
   const shots = draft?.shots || [];
   const totalShotDur = shots.reduce((s, x) => s + Math.max(0, Number(x.end_sec) - Number(x.start_sec)), 0);
@@ -377,7 +377,7 @@ export function ShotlistGatePanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-amber) px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-2.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               按标准平面继续编排
             </button>
@@ -397,7 +397,7 @@ export function ShotlistGatePanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-(--accent-amber)/50 bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-(--accent-amber-text) hover:bg-(--accent-amber)/15 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               跳过疑似 FreeFrame 片段继续
             </button>
@@ -422,14 +422,14 @@ export function ShotlistGatePanel({
                 dispatchHistory({ type: 'RESET', doc: episode.shotlist || null });
                 onToast('已重新加载服务端最新分镜', 'info');
               }}
-              className="rounded-lg bg-(--accent-amber) px-2 py-1 text-micro font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-2 py-1 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
             >
               重新加载
             </button>
             <button
               type="button"
               onClick={() => setExternalUpdatePending(false)}
-              className="rounded-lg border border-(--accent-amber)/45 bg-[var(--surface-0)] px-2 py-1 text-micro text-(--accent-amber-text) hover:bg-(--accent-amber)/15 cursor-pointer"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2 py-1 text-micro text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
             >
               保留本地编辑
             </button>
@@ -439,18 +439,18 @@ export function ShotlistGatePanel({
 
       {/* Action Bar */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <select
+        <Select
           value={alignBgm}
           onChange={(e) => setAlignBgm(e.target.value)}
           aria-label="选择强拍对齐 BGM"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1.5 text-xs"
+          className="min-w-40 flex-1"
         >
           {bgmTracks.map((t) => (
             <option key={t.filename} value={t.filename}>
               {t.title} — {t.artist}
             </option>
           ))}
-        </select>
+        </Select>
         <button
           type="button"
           disabled={busy}
@@ -560,7 +560,7 @@ export function ShotlistGatePanel({
               setBusy(false);
             }
           }}
-          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] disabled:opacity-35 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-2.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] disabled:opacity-35 cursor-pointer"
         >
           <Save className="size-3" />
           保存
@@ -578,7 +578,7 @@ export function ShotlistGatePanel({
               <button
                 type="button"
                 onClick={() => applyBatchPatch((s) => ({ ...s, mute: true }), '批量静音')}
-                className="inline-flex items-center gap-1 rounded-lg border border-(--accent-rose)/35 bg-(--accent-rose)/10 px-2 py-1 text-micro font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-1 text-micro font-medium cursor-pointer"
               >
                 <VolumeX className="size-3" />
                 批量静音
@@ -586,7 +586,7 @@ export function ShotlistGatePanel({
               <button
                 type="button"
                 onClick={() => applyBatchPatch((s) => ({ ...s, mute: false }), '批量取消静音')}
-                className="inline-flex items-center gap-1 rounded-lg border border-(--accent-emerald)/35 bg-(--accent-emerald)/10 px-2 py-1 text-micro font-medium text-(--accent-emerald-text) hover:bg-(--accent-emerald)/20 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-1 text-micro font-medium cursor-pointer"
               >
                 <Volume2 className="size-3" />
                 取消静音
@@ -602,11 +602,11 @@ export function ShotlistGatePanel({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             <div className="flex items-center gap-1">
-              <select
+              <Select
                 value={batchColor}
                 onChange={(e) => setBatchColor(e.target.value)}
                 aria-label="批量调色预设"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                className="min-w-0 flex-1"
               >
                 <option value="__keep__">批量调色：选择预设…</option>
                 <option value="">自动 · 跟随整期默认</option>
@@ -615,7 +615,7 @@ export function ShotlistGatePanel({
                     {v?.label || v?.name || k}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 disabled={batchColor === '__keep__'}
@@ -630,11 +630,11 @@ export function ShotlistGatePanel({
               </button>
             </div>
             <div className="flex items-center gap-1">
-              <select
+              <Select
                 value={batchAudio}
                 onChange={(e) => setBatchAudio(e.target.value)}
                 aria-label="批量音频分组"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                className="min-w-0 flex-1"
               >
                 <option value="__keep__">批量音频分组：选择…</option>
                 {AUDIO_GROUPS.map(([v, l]) => (
@@ -642,7 +642,7 @@ export function ShotlistGatePanel({
                     {l}
                   </option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 disabled={batchAudio === '__keep__'}
@@ -816,12 +816,12 @@ export function ShotlistGatePanel({
                     aria-label="标记高潮镜"
                     className={cn(
                       'p-0.5 rounded-lg transition cursor-pointer',
-                      shot.is_climax ? 'text-(--accent-amber-text)' : 'text-[var(--text-muted)] hover:text-(--accent-amber-text)/60'
+                      shot.is_climax ? 'text-(--accent-orange-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     )}
                   >
-                    <Star className={cn('size-3.5', shot.is_climax && 'fill-(--accent-amber)')} />
+                    <Star className={cn('size-3.5', shot.is_climax && 'fill-(--accent-orange)')} />
                   </button>
-                  <span className="tabular-nums rounded-lg bg-(--accent-orange)/15 px-1.5 py-0.5 text-xs font-medium text-(--accent-orange-text)">
+                  <span className="shrink-0 tabular-nums rounded-md bg-(--text-primary)/6 px-1.5 py-0.5 text-xs font-medium text-[var(--text-primary)]">
                     {shot.shot_id}
                   </span>
                   {(() => {
@@ -830,15 +830,15 @@ export function ShotlistGatePanel({
                     return style ? (
                       <span
                         title={(cur.reasons || []).join('；')}
-                        className={cn('rounded-full border px-1 py-[1px] text-micro font-medium', style[1])}
+                        className={cn('shrink-0 whitespace-nowrap tabular-nums rounded-full border px-1.5 py-[1px] text-micro font-medium', style[1])}
                       >
                         {style[0]} {cur.score}
                       </span>
                     ) : null;
                   })()}
                   {shot.drop_locked && (
-                    <span className="rounded-full bg-(--accent-amber)/20 border border-(--accent-amber)/35 px-1 py-[1px] text-micro font-medium text-(--accent-amber-text)">
-                      ⚡Drop
+                    <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-[1px] text-micro font-medium text-[var(--text-secondary)]">
+                      <Zap className="size-2.5 text-(--accent-orange-text)" />Drop
                     </span>
                   )}
                   <input
@@ -858,86 +858,66 @@ export function ShotlistGatePanel({
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (splitIdx === idx) {
-                        setSplitIdx(null);
-                      } else {
-                        const mid = (Number(shot.start_sec) + Number(shot.end_sec)) / 2;
-                        setSplitSecInput(mid.toFixed(2));
-                        setSplitIdx(idx);
-                      }
-                    }}
-                    aria-label="拆分镜头"
-                    title="将此镜头按中点或指定时间点拆分为相邻两镜"
-                    className={cn(
-                      'p-1 cursor-pointer',
-                      splitIdx === idx ? 'text-(--accent-orange-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    )}
-                  >
-                    <Scissors className="size-3" />
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setPreviewIdx(previewIdx === idx ? null : idx)}
                     aria-label={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
                     title={previewIdx === idx ? '收起原片预览' : '预览原片并选入出点'}
                     className={cn(
-                      'p-1 cursor-pointer',
-                      previewIdx === idx ? 'text-(--accent-orange-text)' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      'inline-flex size-6 items-center justify-center rounded-md transition cursor-pointer hover:bg-(--text-primary)/8',
+                      previewIdx === idx ? 'text-(--accent-orange-text)' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
-                    {previewIdx === idx ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                    {previewIdx === idx ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => moveShot(idx, -1)}
-                    disabled={idx === 0}
-                    aria-label="上移"
-                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowUp className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveShot(idx, 1)}
-                    disabled={idx === shots.length - 1}
-                    aria-label="下移"
-                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-                  >
-                    <ArrowDown className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!draft) return;
-                      const next = structuredClone(draft);
-                      next.shots.splice(idx, 1);
-                      next.shots = normalizeShotsAfterStructureChange(next.shots);
-                      commitDraft(next);
-                      setPreviewIdx(null);
-                      setSplitIdx(null);
-                      setSelectedIndices(new Set());
-                    }}
-                    aria-label="删除镜头"
-                    className="p-1 text-[var(--text-muted)] hover:text-(--accent-rose-text) cursor-pointer"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
+                  <MoreMenu
+                    label={`镜头 ${shot.shot_id} 的更多操作`}
+                    items={[
+                      {
+                        label: splitIdx === idx ? '取消拆分' : '拆分镜头',
+                        icon: <Scissors />,
+                        onSelect: () => {
+                          if (splitIdx === idx) {
+                            setSplitIdx(null);
+                          } else {
+                            const mid = (Number(shot.start_sec) + Number(shot.end_sec)) / 2;
+                            setSplitSecInput(mid.toFixed(2));
+                            setSplitIdx(idx);
+                          }
+                        },
+                      },
+                      { label: '上移', icon: <ArrowUp />, disabled: idx === 0, onSelect: () => moveShot(idx, -1) },
+                      { label: '下移', icon: <ArrowDown />, disabled: idx === shots.length - 1, onSelect: () => moveShot(idx, 1) },
+                      {
+                        label: '删除镜头（可撤销）',
+                        icon: <Trash2 />,
+                        danger: true,
+                        onSelect: () => {
+                          if (!draft) return;
+                          const next = structuredClone(draft);
+                          next.shots.splice(idx, 1);
+                          next.shots = normalizeShotsAfterStructureChange(next.shots);
+                          commitDraft(next);
+                          setPreviewIdx(null);
+                          setSplitIdx(null);
+                          setSelectedIndices(new Set());
+                        },
+                      },
+                    ]}
+                  />
                 </div>
               </div>
 
-              <div className="grid grid-cols-[1fr_56px_56px] gap-1.5">
-                <select
+              <div className="grid grid-cols-[minmax(0,1fr)_56px_56px] gap-1.5">
+                <Select
                   value={shot.filename}
                   onChange={(e) => updateShot(idx, { filename: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-micro truncate"
+                  className="w-full min-w-0 font-mono truncate"
                 >
                   {Array.from(new Set([shot.filename, ...clips.map((c: any) => c.filename)])).map((fn) => (
                     <option key={fn} value={fn}>
                       {fn}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <input
                   type="number"
                   step="0.1"
@@ -979,7 +959,7 @@ export function ShotlistGatePanel({
                   <button
                     type="button"
                     onClick={() => splitShotAt(idx, Number(splitSecInput))}
-                    className="rounded-md bg-[var(--accent-orange)] px-2 py-0.5 text-micro font-semibold text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+                    className="rounded-md bg-[var(--accent-orange)] px-2 py-0.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
                   >
                     确认拆分
                   </button>
@@ -1018,11 +998,11 @@ export function ShotlistGatePanel({
                 />
               )}
 
-              <div className="grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-1.5">
-                <select
+              <div className="grid grid-cols-[repeat(3,minmax(0,1fr))_auto] items-center gap-1.5">
+                <Select
+                  className="w-full min-w-0"
                   value={shot.transition_in || 'beat_cut'}
                   onChange={(e) => updateShot(idx, { transition_in: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   {TRANSITIONS.map(([v, l]) => (
                     <option key={v} value={v}>
@@ -1032,24 +1012,24 @@ export function ShotlistGatePanel({
                   {shot.transition_in && !TRANSITIONS.some(([v]) => v === shot.transition_in) && (
                     <option value={shot.transition_in}>{shot.transition_in}</option>
                   )}
-                </select>
-                <select
+                </Select>
+                <Select
+                  className="w-full min-w-0"
                   value={shot.audio_group || 'wind'}
                   onChange={(e) => updateShot(idx, { audio_group: e.target.value })}
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   {AUDIO_GROUPS.map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
-                <select
+                </Select>
+                <Select
+                  className="w-full min-w-0"
                   value={shot.color_preset || ''}
                   onChange={(e) => updateShot(idx, { color_preset: e.target.value || undefined })}
                   aria-label="单镜调色"
                   title="单镜调色预设"
-                  className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
                 >
                   <option value="">
                     {(() => {
@@ -1065,7 +1045,7 @@ export function ShotlistGatePanel({
                   {shot.color_preset && !(shot.color_preset in colorPresets) && (
                     <option value={shot.color_preset}>{shot.color_preset}（预设已不存在）</option>
                   )}
-                </select>
+                </Select>
                 <label
                   title={episode.use_hud ? '单镜头 HUD 叠层开关' : '整期 HUD 已关闭（请先开启整期 HUD 总开关）'}
                   className={cn(

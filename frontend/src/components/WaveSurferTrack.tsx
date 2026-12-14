@@ -142,7 +142,7 @@ export function WaveSurferTrack({
                   style={{ left: `${pct}%` }}
                   className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-semibold tabular-nums text-slate-950">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-medium tabular-nums text-slate-950">
                     {Math.round(d)}s
                   </span>
                 </div>

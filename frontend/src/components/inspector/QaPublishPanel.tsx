@@ -3,7 +3,7 @@ import { AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, Download, Sp
 import type { CustomCoverRecord, EpisodeDetail, ExportRecord } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { currentReviewPreview } from '../../review';
-import { cn, StatusPill, StudioDialog } from '../ui';
+import { cn, Select, StatusPill, StudioDialog } from '../ui';
 import { SuggestionBox } from '../SuggestionBox';
 
 const EXPORT_KIND_PRIORITY: Record<string, number> = {
@@ -164,7 +164,7 @@ export function QaPublishPanel({
         <button
           type="button"
           onClick={onOpenTimeline}
-          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
         >
           影院播放审片 →
         </button>
@@ -356,7 +356,7 @@ export function QaPublishPanel({
                     onToast('剪贴板受限，请直接选中下方文案手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-semibold text-[var(--text-primary)] cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer shrink-0"
               >
                 {copiedKit ? <Check className="size-3" /> : <ClipboardCopy className="size-3" />}
                 <span>{copiedKit ? '已复制' : '一键复制文案'}</span>
@@ -383,7 +383,7 @@ export function QaPublishPanel({
               <Camera className="size-3.5" />
               自选帧封面 & 自定义叠字
             </span>
-            <select
+            <Select
               aria-label="选择截取封面的成片"
               value={coverVideo}
               onChange={(e) => {
@@ -391,14 +391,14 @@ export function QaPublishPanel({
                 setCoverTimeSec(0);
                 setCoverDurSec(0);
               }}
-              className="max-w-[165px] rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-micro truncate"
+              className="max-w-[165px] font-mono truncate"
             >
               {sortedCoverExports.map((ex) => (
                 <option key={ex.filename} value={ex.filename}>
                   {ex.filename}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {(() => {
@@ -496,7 +496,7 @@ export function QaPublishPanel({
                   setCoverBusy(false);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-semibold text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
             >
               <Camera className="size-3.5" />
               {coverBusy ? '生成中…' : '生成封面图'}
@@ -701,7 +701,7 @@ export function QaPublishPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-xs font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
             >
               {busy ? '处理中…' : '移到废纸篓'}
             </button>
@@ -815,7 +815,7 @@ export function QaPublishPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-rose) hover:brightness-110 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-xs font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
             >
               {busy ? '清理中…' : '确认永久清理'}
             </button>

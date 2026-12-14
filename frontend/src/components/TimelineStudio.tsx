@@ -42,7 +42,7 @@ import {
   type DraftShot,
 } from '../draft';
 import { useSuggestions } from '../suggestions';
-import { cn } from './ui';
+import { cn, Select } from './ui';
 import { DraftPlayer, type DraftPlayerHandle } from './DraftPlayer';
 import { SuggestionBox } from './SuggestionBox';
 import { MusicWave } from './MusicWave';
@@ -444,14 +444,14 @@ export function TimelineStudio({
                 dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
                 onToast?.('已重新加载服务端最新分镜', 'info');
               }}
-              className="rounded-md bg-(--accent-amber) px-2 py-0.5 text-micro font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+              className="rounded-md bg-(--accent-orange) px-2 py-0.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
             >
               重新加载
             </button>
             <button
               type="button"
               onClick={() => setExternalUpdatePending(false)}
-              className="rounded-md border border-(--accent-amber)/45 bg-[var(--surface-0)] px-2 py-0.5 text-micro text-(--accent-amber-text) hover:bg-(--accent-amber)/15 cursor-pointer"
+              className="rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] px-2 py-0.5 text-micro text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
             >
               保留本地编辑
             </button>
@@ -496,18 +496,17 @@ export function TimelineStudio({
             </div>
             {!isDraft && activeExport ? (
               <div key="exp" className="anim-enter flex items-center gap-1">
-                <select
+                <Select
                   aria-label="选择成片版本"
                   value={activeExport.filename}
                   onChange={(e) => switchSource(e.target.value)}
-                  className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 text-xs text-[var(--text-primary)] cursor-pointer"
                 >
                   {[...exports].reverse().map((ex) => (
                     <option key={ex.filename} value={ex.filename}>
                       {ex.filename.replace(/\.mp4$/, '')}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <a
                   href={mediaUrl(activeExport.rel_path)}
                   download={activeExport.filename}
@@ -556,7 +555,7 @@ export function TimelineStudio({
                     type="button"
                     disabled={saving}
                     onClick={handleSaveDoc}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-semibold text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="size-3" />
                     {saving ? '保存中…' : '保存分镜'}
@@ -907,7 +906,7 @@ export function TimelineStudio({
                         <VolumeX className="size-2.5" />
                       </span>
                     ) : s.volume_db && Math.abs(Number(s.volume_db)) >= 0.1 ? (
-                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-[9px] tabular-nums text-white/90">
+                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-micro tabular-nums text-white/90">
                         {Number(s.volume_db) > 0 ? `+${Number(s.volume_db).toFixed(0)}` : Number(s.volume_db).toFixed(0)}dB
                       </span>
                     ) : null}

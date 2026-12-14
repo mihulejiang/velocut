@@ -1,10 +1,126 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-import { X } from 'lucide-react';
+import { extendTailwindMerge } from 'tailwind-merge';
+import { MoreHorizontal, X } from 'lucide-react';
+
+// Register the custom type scale from index.css (@theme --text-micro/meta/item) as font sizes.
+// Without this, tailwind-merge reads `text-micro` as a text colour and drops it whenever a
+// colour class like `text-[var(--text-secondary)]` sits in the same cn() call.
+const twMerge = extendTailwindMerge({
+  extend: { classGroups: { 'font-size': [{ text: ['micro', 'meta', 'item'] }] } },
+});
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+/**
+ * The one select control (DESIGN.md · Components): native <select> for keyboard
+ * and screen-reader behaviour, styled once by `.studio-select`. Pass only layout
+ * classes (width, flex, truncate, font-mono); size, colours and states come from here.
+ */
+export function Select({ className, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select className={cn('studio-select', className)} {...props} />;
+}
+
+export type MoreMenuItem = {
+  label: string;
+  icon?: React.ReactNode;
+  onSelect: () => void;
+  disabled?: boolean;
+  /** Destructive: shown in the danger text colour, never as a filled red button. */
+  danger?: boolean;
+};
+
+/**
+ * "More" menu for secondary actions (DESIGN.md · Components): a card keeps one
+ * visible primary action and puts the rest here. Arrow keys move, Escape closes
+ * and returns focus to the trigger.
+ */
+export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const enabled = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    const at = enabled.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      enabled[(at + step + enabled.length) % enabled.length]?.focus();
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
+      // Escape closes only this menu, not the drawer or dialog around it.
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      setOpen(false);
+      triggerRef.current?.focus();
+    }
+  };
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          'inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer',
+          open && 'bg-(--text-primary)/8 text-[var(--text-primary)]'
+        )}
+      >
+        <MoreHorizontal className="size-3.5" />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          onKeyDown={onMenuKeyDown}
+          className="anim-enter absolute end-0 top-full z-30 mt-1 min-w-36 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] p-1 shadow-(--shadow-floating)"
+        >
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+                item.onSelect();
+              }}
+              className={cn(
+                'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-start text-xs transition enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 focus-visible:bg-(--text-primary)/8 focus-visible:outline-none disabled:opacity-40',
+                item.danger ? 'text-(--accent-rose-text)' : 'text-[var(--text-primary)]'
+              )}
+            >
+              {item.icon && <span className="shrink-0 text-current [&>svg]:size-3.5">{item.icon}</span>}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function StatusPill({

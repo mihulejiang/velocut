@@ -288,7 +288,7 @@ export function BgmLibraryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-xs font-semibold text-[var(--on-accent-orange)] shrink-0 cursor-pointer"
+              className="rounded-lg bg-[var(--accent-orange)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent-orange)] shrink-0 cursor-pointer"
             >
               分析强拍并绑定
             </button>
@@ -518,7 +518,7 @@ export function BgmLibraryPanel({
                     setBusy(false);
                   }
                 }}
-                className="rounded-lg bg-(--accent-rose) px-3.5 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer disabled:opacity-50"
+                className="rounded-lg border border-(--accent-rose)/45 px-3.5 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
               >
                 {busy ? '删除中…' : '确认删除'}
               </button>
