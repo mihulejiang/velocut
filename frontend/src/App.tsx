@@ -586,7 +586,7 @@ export default function App() {
                     key={step}
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]/80 p-3 space-y-1"
                   >
-                    <div className="tabular-nums text-micro font-medium text-(--accent-orange-text)">STEP {step}</div>
+                    <div className="tabular-nums text-micro font-medium text-[var(--text-muted)]">{step}</div>
                     <div className="text-xs font-medium text-[var(--text-primary)]">{title}</div>
                     <p className="text-micro leading-relaxed text-[var(--text-muted)]">{desc}</p>
                   </li>
@@ -685,6 +685,10 @@ export default function App() {
                   toast(`退回修改失败：${e.message}`, 'err');
                   throw e;
                 }
+              }}
+              onCreateDraft={() => {
+                setViewMode('canvas');
+                setSelectedNode('visual_director');
               }}
               onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
               onGeneratePublishKit={async (exportFilename) => {

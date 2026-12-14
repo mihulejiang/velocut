@@ -65,6 +65,7 @@ export function TimelineStudio({
   onApproveGate2,
   onRejectGate2,
   onToast,
+  onCreateDraft,
 }: {
   episode: EpisodeDetail | null;
   onRefresh?: () => Promise<void>;
@@ -74,6 +75,8 @@ export function TimelineStudio({
   onGeneratePublishKit?: (exportFilename: string) => Promise<void>;
   onOpenLightbox?: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast?: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+  /** Takes the user to the shotlist step when there is no draft yet. */
+  onCreateDraft?: () => void;
 }) {
   const exports = episode?.exports || [];
   const [history, dispatchHistory] = useReducer(shotlistHistoryReducer, INITIAL_SHOTLIST_HISTORY);
@@ -208,6 +211,9 @@ export function TimelineStudio({
 
   const isDraft = source === 'draft';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
+  // First QA frame as the export's poster, so the player is never a blank black box while loading.
+  const exportPosterRel = activeExport?.qa_frames?.[0]?.rel_path || activeExport?.qa_report?.qa_frames?.[0]?.rel_path;
+  const exportPoster = exportPosterRel ? mediaUrl(exportPosterRel) : undefined;
   useEffect(() => {
     if (!isDraft && !activeExport) setSource('draft');
   }, [isDraft, activeExport]);
@@ -427,7 +433,13 @@ export function TimelineStudio({
     return episode?.video_mode_meta?.aspect === '9:16';
   }, [isDraft, videoDims, activeExport, episode?.video_mode_meta?.aspect]);
   const backdropShot = selected || currentShot || shots[0];
-  const backdrop = backdropShot ? thumbStyle(episode, backdropShot.filename, backdropShot.start_sec, 140) : null;
+  // With no draft yet, fall back to the first source clip's opening frame so the empty player still shows footage.
+  const firstClip = episode?.media_inventory?.clips?.[0];
+  const backdrop = backdropShot
+    ? thumbStyle(episode, backdropShot.filename, backdropShot.start_sec, 140)
+    : firstClip
+    ? thumbStyle(episode, firstClip.filename, 0, 140)
+    : null;
 
   return (
     <div className="flex size-full flex-col gap-2 overflow-hidden bg-[var(--canvas-bg)] p-2">
@@ -594,6 +606,7 @@ export function TimelineStudio({
                       onFrame={setProgress}
                       onPlayingChange={setPlaying}
                       onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
+                      onCreateDraft={onCreateDraft}
                     />
                   )
                 : activeExport && (
@@ -601,6 +614,7 @@ export function TimelineStudio({
                       ref={videoRef}
                       key={activeExport.rel_path}
                       src={mediaUrl(activeExport.rel_path)}
+                      poster={exportPoster}
                       playsInline
                       onPlay={() => setPlaying(true)}
                       onPause={() => setPlaying(false)}
