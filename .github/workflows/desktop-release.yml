@@ -51,8 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$BGM_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$BGM_ASSET" --dir "$RUNNER_TEMP"
-          mkdir -p "$RUNNER_TEMP/bgm"
-          unzip -q "$RUNNER_TEMP/$BGM_ASSET" -d "$RUNNER_TEMP/bgm"
+          # Windows Git Bash has no unzip; Python's zipfile works on both runners.
+          uv run --no-project --python 3.13 python -m zipfile -e "$RUNNER_TEMP/$BGM_ASSET" "$RUNNER_TEMP/bgm"
 
       - name: Install Inno Setup (Windows)
         if: runner.os == 'Windows'

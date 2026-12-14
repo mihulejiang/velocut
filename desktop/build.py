@@ -268,6 +268,8 @@ def package_windows(app_dir: Path, icon: Path, app_version: str) -> Path:
 
 
 def main() -> int:
+    # Windows runner 的控制台为 cp1252，构建日志是中文。
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip-frontend", action="store_true", help="沿用已构建的 web/")
     parser.add_argument("--bgm-dir", type=Path, default=ROOT / "assets" / "bgm", help="配乐音频所在目录")
