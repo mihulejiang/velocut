@@ -37,12 +37,14 @@ export function WaveSurferTrack({
     setPlaying(false);
     setErr('');
 
+    // WaveSurfer draws on canvas, so it needs resolved colors rather than var() references.
+    const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     const ws = WaveSurfer.create({
       container: el,
       height,
-      waveColor: 'rgba(148, 163, 184, 0.38)',
-      progressColor: '#ff5a1f',
-      cursorColor: '#38bdf8',
+      waveColor: token('--border-strong'),
+      progressColor: token('--accent-orange'),
+      cursorColor: token('--text-primary'),
       cursorWidth: 1.5,
       barWidth: 2,
       barGap: 1.5,
@@ -102,12 +104,12 @@ export function WaveSurferTrack({
               onClick={togglePlay}
               disabled={!ready}
               aria-label={playing ? '暂停试听' : '播放试听'}
-              className="inline-flex size-7 items-center justify-center rounded-full bg-[var(--accent-orange)] text-slate-950 hover:brightness-110 disabled:opacity-40 transition cursor-pointer"
+              className="inline-flex size-7 items-center justify-center rounded-full bg-[var(--accent-orange)] text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-40 transition cursor-pointer"
             >
               {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 translate-x-[0.5px]" />}
             </button>
             <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-              <Volume2 className="size-3.5 text-[var(--accent-cyan)]" />
+              <Volume2 className="size-3.5 text-[var(--text-secondary)]" />
               <span>{ready ? 'WaveSurfer 实时波形' : err ? err : '波形解码中…'}</span>
             </span>
           </div>
@@ -124,7 +126,7 @@ export function WaveSurferTrack({
             onClick={togglePlay}
             disabled={!ready}
             aria-label={playing ? '暂停音乐' : '试听音乐'}
-            className="absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white border border-white/15 hover:bg-[var(--accent-orange)] hover:text-slate-950 transition cursor-pointer"
+            className="absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white border border-white/15 hover:bg-[var(--accent-orange)] hover:text-[var(--on-accent-orange)] transition cursor-pointer"
           >
             {playing ? <Pause className="size-3" /> : <Play className="size-3 translate-x-[0.5px]" />}
           </button>
@@ -140,7 +142,7 @@ export function WaveSurferTrack({
                   style={{ left: `${pct}%` }}
                   className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-semibold tabular-nums text-slate-950">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-medium tabular-nums text-slate-950">
                     {Math.round(d)}s
                   </span>
                 </div>

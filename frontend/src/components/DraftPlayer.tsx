@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Loader2, VideoOff } from 'lucide-react';
+import { Clapperboard, Loader2, VideoOff } from 'lucide-react';
 import { api, mediaUrl } from '../api';
 import { shotAt, transitionSec, type DraftShot } from '../draft';
 
@@ -34,10 +34,23 @@ export const DraftPlayer = forwardRef<
     onPlayingChange: (playing: boolean) => void;
     /** Offered when the draft can't play, to watch the latest export instead. */
     onShowExport?: () => void;
-    /** A frame of the current shot, shown blurred behind the empty / missing states. */
+    /** A frame of the current shot (contact-sheet tile, 140px high): the poster while the clip
+     *  loads, and blurred behind the empty / missing states. */
     backdrop?: React.CSSProperties | null;
+    /** Offered when there is no draft yet: takes the user to where the shotlist is made. */
+    onCreateDraft?: () => void;
   }
->(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onFrame, onPlayingChange, onShowExport, backdrop }, ref) {
+>(function DraftPlayer({ episodeName, shots, total, bgmUrl, bgmStartSec = 0, onTime, onFrame, onPlayingChange, onShowExport, backdrop, onCreateDraft }, ref) {
+  // The poster is the 140px tile scaled to the player's height (DESIGN.md · Layout: no black block while loading).
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [boxH, setBoxH] = useState(0);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setBoxH(entry.contentRect.height));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const videoRefs = [useRef<HTMLVideoElement | null>(null), useRef<HTMLVideoElement | null>(null)];
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [slots, setSlots] = useState<[SlotState | null, SlotState | null]>([null, null]);
@@ -337,7 +350,15 @@ export const DraftPlayer = forwardRef<
   };
 
   return (
-    <div className="relative size-full overflow-hidden bg-black">
+    <div ref={rootRef} className="relative size-full overflow-hidden bg-black">
+      {shots.length > 0 && status !== 'missing' && backdrop && boxH > 0 && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <span
+            style={{ ...backdrop, transform: `translate(-50%, -50%) scale(${boxH / 140})` }}
+            className="absolute top-1/2 left-1/2 blur-[2px]"
+          />
+        </span>
+      )}
       {[0, 1].map((slot) => (
         <video
           key={slot}
@@ -402,7 +423,20 @@ export const DraftPlayer = forwardRef<
         </div>
       )}
       {!shots.length && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-white/60">还没有剪辑草稿</div>
+        <div className="anim-enter absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
+          <Clapperboard className="size-8 text-white/55" />
+          <p className="text-sm text-white/85">还没有剪辑草稿</p>
+          <p className="text-xs text-white/50">在 02 视觉编导里生成分镜单后，这里就能直接播放草稿。</p>
+          {onCreateDraft && (
+            <button
+              type="button"
+              onClick={onCreateDraft}
+              className="press mt-1 rounded-lg bg-(--accent-orange) px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+            >
+              去生成分镜单
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

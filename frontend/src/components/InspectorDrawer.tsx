@@ -59,13 +59,13 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: str
   input_media: {
     title: '原始素材 & 遥测输入',
     sub: '只读原片、接触表看片与 .fit/.gpx 校时',
-    icon: <Film className="size-4 text-(--accent-cyan-text)" />,
+    icon: <Film className="size-4 text-[var(--text-secondary)]" />,
   },
   media_inspector: {
     title: '01 素材与遥测体检',
     sub: '风噪与双点校时',
     code: 'MediaTelemetryInspector',
-    icon: <Activity className="size-4 text-(--accent-cyan-text)" />,
+    icon: <Activity className="size-4 text-[var(--text-secondary)]" />,
   },
   visual_director: {
     title: '02 视觉编导与分镜单',
@@ -82,7 +82,7 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: str
     title: '03 音乐曲库与节拍对齐',
     sub: 'WaveSurfer 实听与检拍',
     code: 'MusicBeatArchitect',
-    icon: <Music className="size-4 text-(--accent-violet-text)" />,
+    icon: <Music className="size-4 text-[var(--text-secondary)]" />,
   },
   render_engineer: {
     title: '04 HDR 调色 / HUD / 渲染',

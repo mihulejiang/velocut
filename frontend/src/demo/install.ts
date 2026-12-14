@@ -45,12 +45,12 @@ function showBadge(): (notice: string) => void {
     zIndex: '9999',
     padding: '6px 12px',
     borderRadius: '999px',
-    border: '1px solid rgba(255,255,255,0.14)',
-    background: 'rgba(20,20,22,0.92)',
-    color: 'rgba(255,255,255,0.72)',
+    border: '1px solid var(--border-strong)',
+    background: 'var(--surface-glass-strong)',
+    color: 'var(--text-secondary)',
     font: '12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
     textDecoration: 'none',
-    boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
+    boxShadow: 'var(--shadow-floating)',
   });
   document.body.appendChild(badge);
   let timer: number | undefined;

@@ -10,6 +10,7 @@
 ## 标准化工程与 Web 工作台
 - **启动前端工作台**：执行 `./start_studio.sh`（默认 `http://127.0.0.1:8765`）启动 VeloCut Web 工作台，用于可视化多智能体监控、分镜编排审批、BGM 曲库试听、HUD 双事件点同步校准、预览/终版播放与 CC-BY 发布包导出。
 - **核心引擎与固化预设**：统一复用 `pipeline/` 模块与 `presets/` 参数（`color_grades.json`、`audio_profiles.json`、`hud_safa_minimal.json/.xml`），避免手工临时重写参数。
+- **界面设计规范**：改动 `frontend/` 或 `pages/` 的视觉与交互前先读 [DESIGN.md](DESIGN.md)，按其中的 token、禁用清单与改版流程执行；规范里没有依据的改动，先改规范再改代码。
 - **多智能体工作流**：支持 Web 端本地编排器（`pipeline/orchestrator.py`）与 Antigravity 原生 `run_workflow`（[cycling_vlog_workflow.py](workflows/cycling_vlog_workflow.py)）。
 
 ## 不可违背的硬性红线

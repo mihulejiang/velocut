@@ -42,7 +42,7 @@ import {
   type DraftShot,
 } from '../draft';
 import { useSuggestions } from '../suggestions';
-import { cn } from './ui';
+import { cn, Select } from './ui';
 import { DraftPlayer, type DraftPlayerHandle } from './DraftPlayer';
 import { SuggestionBox } from './SuggestionBox';
 import { MusicWave } from './MusicWave';
@@ -65,6 +65,7 @@ export function TimelineStudio({
   onApproveGate2,
   onRejectGate2,
   onToast,
+  onCreateDraft,
 }: {
   episode: EpisodeDetail | null;
   onRefresh?: () => Promise<void>;
@@ -74,6 +75,8 @@ export function TimelineStudio({
   onGeneratePublishKit?: (exportFilename: string) => Promise<void>;
   onOpenLightbox?: (items: Array<{ url: string; title: string; caption?: string }>, index: number) => void;
   onToast?: (msg: string, type?: 'ok' | 'err' | 'info') => void;
+  /** Takes the user to the shotlist step when there is no draft yet. */
+  onCreateDraft?: () => void;
 }) {
   const exports = episode?.exports || [];
   const [history, dispatchHistory] = useReducer(shotlistHistoryReducer, INITIAL_SHOTLIST_HISTORY);
@@ -208,6 +211,9 @@ export function TimelineStudio({
 
   const isDraft = source === 'draft';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
+  // First QA frame as the export's poster, so the player is never a blank black box while loading.
+  const exportPosterRel = activeExport?.qa_frames?.[0]?.rel_path || activeExport?.qa_report?.qa_frames?.[0]?.rel_path;
+  const exportPoster = exportPosterRel ? mediaUrl(exportPosterRel) : undefined;
   useEffect(() => {
     if (!isDraft && !activeExport) setSource('draft');
   }, [isDraft, activeExport]);
@@ -427,7 +433,13 @@ export function TimelineStudio({
     return episode?.video_mode_meta?.aspect === '9:16';
   }, [isDraft, videoDims, activeExport, episode?.video_mode_meta?.aspect]);
   const backdropShot = selected || currentShot || shots[0];
-  const backdrop = backdropShot ? thumbStyle(episode, backdropShot.filename, backdropShot.start_sec, 140) : null;
+  // With no draft yet, fall back to the first source clip's opening frame so the empty player still shows footage.
+  const firstClip = episode?.media_inventory?.clips?.[0];
+  const backdrop = backdropShot
+    ? thumbStyle(episode, backdropShot.filename, backdropShot.start_sec, 140)
+    : firstClip
+    ? thumbStyle(episode, firstClip.filename, 0, 140)
+    : null;
 
   return (
     <div className="flex size-full flex-col gap-2 overflow-hidden bg-[var(--canvas-bg)] p-2">
@@ -444,14 +456,14 @@ export function TimelineStudio({
                 dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
                 onToast?.('已重新加载服务端最新分镜', 'info');
               }}
-              className="rounded-md bg-(--accent-amber) px-2 py-0.5 text-micro font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+              className="rounded-md bg-(--accent-orange) px-2 py-0.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
             >
               重新加载
             </button>
             <button
               type="button"
               onClick={() => setExternalUpdatePending(false)}
-              className="rounded-md border border-(--accent-amber)/45 bg-[var(--surface-0)] px-2 py-0.5 text-micro text-(--accent-amber-text) hover:bg-(--accent-amber)/15 cursor-pointer"
+              className="rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] px-2 py-0.5 text-micro text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
             >
               保留本地编辑
             </button>
@@ -496,18 +508,17 @@ export function TimelineStudio({
             </div>
             {!isDraft && activeExport ? (
               <div key="exp" className="anim-enter flex items-center gap-1">
-                <select
+                <Select
                   aria-label="选择成片版本"
                   value={activeExport.filename}
                   onChange={(e) => switchSource(e.target.value)}
-                  className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 text-xs text-[var(--text-primary)] cursor-pointer"
                 >
                   {[...exports].reverse().map((ex) => (
                     <option key={ex.filename} value={ex.filename}>
                       {ex.filename.replace(/\.mp4$/, '')}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <a
                   href={mediaUrl(activeExport.rel_path)}
                   download={activeExport.filename}
@@ -556,7 +567,7 @@ export function TimelineStudio({
                     type="button"
                     disabled={saving}
                     onClick={handleSaveDoc}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="size-3" />
                     {saving ? '保存中…' : '保存分镜'}
@@ -571,7 +582,7 @@ export function TimelineStudio({
           <div
             ref={stageRef}
             style={{ containerType: 'size' }}
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-[#05060a] p-4"
+            className="relative flex min-h-0 flex-1 items-center justify-center bg-[var(--preview-surround)] p-4"
           >
             <div
               style={
@@ -579,7 +590,7 @@ export function TimelineStudio({
                   ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
                   : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
               }
-              className="relative overflow-hidden rounded-md bg-black shadow-[0_12px_40px_-12px_rgb(0_0_0/0.9)] ring-1 ring-white/5"
+              className="relative overflow-hidden rounded-md bg-black shadow-(--shadow-floating)"
             >
               {isDraft
                 ? episode && (
@@ -595,6 +606,7 @@ export function TimelineStudio({
                       onFrame={setProgress}
                       onPlayingChange={setPlaying}
                       onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
+                      onCreateDraft={onCreateDraft}
                     />
                   )
                 : activeExport && (
@@ -602,6 +614,7 @@ export function TimelineStudio({
                       ref={videoRef}
                       key={activeExport.rel_path}
                       src={mediaUrl(activeExport.rel_path)}
+                      poster={exportPoster}
                       playsInline
                       onPlay={() => setPlaying(true)}
                       onPause={() => setPlaying(false)}
@@ -815,8 +828,8 @@ export function TimelineStudio({
             </div>
             {/* Playhead: a handle in the ruler and a hairline through the tracks */}
             <div style={{ left: 'calc(var(--p, 0) * 100%)' }} className="absolute inset-y-0 -translate-x-1/2">
-              <span className="absolute top-3 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-white shadow-[0_1px_4px_rgb(0_0_0/0.5)]" />
-              <span className="absolute top-6 bottom-0 left-1/2 w-px -translate-x-1/2 bg-white" />
+              <span className="absolute top-3 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-[var(--text-primary)] shadow-sm" />
+              <span className="absolute top-6 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[var(--text-primary)]" />
             </div>
           </div>
 
@@ -907,7 +920,7 @@ export function TimelineStudio({
                         <VolumeX className="size-2.5" />
                       </span>
                     ) : s.volume_db && Math.abs(Number(s.volume_db)) >= 0.1 ? (
-                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-[9px] tabular-nums text-white/90">
+                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-micro tabular-nums text-white/90">
                         {Number(s.volume_db) > 0 ? `+${Number(s.volume_db).toFixed(0)}` : Number(s.volume_db).toFixed(0)}dB
                       </span>
                     ) : null}
@@ -915,7 +928,7 @@ export function TimelineStudio({
                       aria-hidden="true"
                       className={cn(
                         'pointer-events-none absolute inset-0 rounded-md transition-[box-shadow] duration-150',
-                        isSel ? 'shadow-[inset_0_0_0_2px_white]' : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)] group-hover:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.3)]'
+                        isSel ? 'shadow-[inset_0_0_0_2px_var(--accent-orange)]' : 'shadow-[inset_0_0_0_1px_var(--border-subtle)] group-hover:shadow-[inset_0_0_0_1px_var(--border-strong)]'
                       )}
                     />
                   </button>
@@ -1057,7 +1070,7 @@ function ShotCard({
                 value={volDb}
                 onChange={(e) => onVolumeChange(Number(e.target.value))}
                 aria-label="单镜音量 dB"
-                className="min-w-0 flex-1 accent-[var(--accent-cyan)] disabled:opacity-35 cursor-pointer"
+                className="min-w-0 flex-1 accent-[var(--accent-orange)] disabled:opacity-35 cursor-pointer"
               />
               <button
                 type="button"

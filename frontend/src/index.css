@@ -12,8 +12,8 @@
 }
 
 /* ==========================================================================
-   Design Tokens · Cinema Studio palette with VeloTrace's type, radii and
-   frosted-surface language (colors stay VeloCut's own: orange + cool black)
+   Design Tokens · values come from DESIGN.md (VeloTrace's warm charcoal
+   neutrals, VeloCut's own orange). Change DESIGN.md first, then this block.
    ========================================================================== */
 /* VeloCut is dark-only: one token set, no light theme. */
 :root {
@@ -22,52 +22,51 @@
   --font-sans: "Inter Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
 
-  /* Dark (Default Obsidian Cinema Studio) */
-  --canvas-bg: #07080b;
-  --canvas-dot: rgba(255, 255, 255, 0.11);
-  --surface-0: #0b0d12;
-  --surface-1: #11141c;
-  --surface-2: #171b26;
-  --surface-glass: rgba(13, 16, 23, 0.82);
-  --surface-glass-strong: rgba(11, 13, 19, 0.92);
-  --node-bg: rgba(16, 19, 27, 0.92);
+  /* Neutrals: warm charcoal, lighter as surfaces rise (DESIGN.md colors.background … surface-muted). */
+  --canvas-bg: #111311;
+  --canvas-dot: rgba(255, 255, 255, 0.09);
+  --surface-0: #111311;
+  --surface-1: #1c1c1a;
+  --surface-2: #232320;
+  --surface-3: #292926;
+  /* Around the video picture: hue-free gray so the grade is judged without a tint. */
+  --preview-surround: #161616;
+  --surface-glass: rgba(28, 28, 26, 0.84);
+  --surface-glass-strong: rgba(35, 35, 32, 0.94);
+  --node-bg: rgba(28, 28, 26, 0.94);
   --node-header-bg: rgba(255, 255, 255, 0.025);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-default: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --text-primary: #f4f4f6;
-  --text-secondary: #a1a1aa;
-  --text-muted: #9498a6;
-  /* VeloCut brand orange: harmonized with the #FF4D1A blade-V icon. */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #f1efe8;
+  --text-secondary: #a3a199;
+  --text-muted: #a3a199;
+  /* Brand: logo, the one primary action per screen, selection, focus, progress. */
   --accent-orange: #ff5a1f;
   --accent-orange-bright: #ff8552;
   --accent-orange-text: #ff8552;
-  --accent-cyan: #38bdf8;
+  --on-accent-orange: #111311;
+  /* States only: emerald = done / passed · amber = waiting / warning · rose = failed / error. */
   --accent-emerald: #10b981;
   --accent-amber: #f59e0b;
   --accent-rose: #f43f5e;
-  --accent-violet: #8b5cf6;
-  /*
-   * Text in each accent hue, readable on the dark surfaces and on 10–25% tints
-   * of the accent. Data meaning follows VeloTrace (hues stay VeloCut's own):
-   * cyan = speed / distance / info · rose = heart rate / errors ·
-   * emerald = climb / done / passed · amber = effort / waiting / warnings.
-   */
-  --accent-cyan-text: #7dd3fc;
   --accent-emerald-text: #6ee7b7;
   --accent-amber-text: #fcd34d;
   --accent-rose-text: #fda4af;
-  --accent-violet-text: #c4b5fd;
+  /* Telemetry data only (same meaning and hex as VeloTrace): never for chrome. */
+  --data-speed: #378add;
+  --data-heart-rate: #e24b4a;
+  --data-effort: #ef9f27;
+  --data-cadence: #a855f7;
   --shadow-floating: 0 20px 50px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-node: 0 14px 36px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --scrollbar-thumb: #4b5263;
+  --scrollbar-thumb: #4a4945;
   --scrollbar-track: transparent;
   /* Radii, VeloTrace scale: cards 16, inputs and buttons 8, badges pill. */
   --radius-card: 16px;
   --radius-input: 8px;
   /* Frosted surface (VeloTrace "surface"): translucent pane, top sheen, hairline rim, soft drop. */
   --page-glow: rgba(255, 90, 31, 0.065);
-  --page-glow-2: rgba(56, 189, 248, 0.035);
   --surface-sheen: rgba(255, 255, 255, 0.05);
   --surface-sheen-end: rgba(255, 255, 255, 0.01);
   --card-highlight: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
@@ -97,11 +96,9 @@ body,
   font-feature-settings: "ss01" 1;
 }
 
-/* Page light and grain behind every view (VeloTrace's page backdrop, in VeloCut's own hues). */
+/* One faint brand-tinted light plus grain behind every view (VeloTrace's page backdrop). */
 body {
-  background-image:
-    radial-gradient(1100px 620px at 12% -8%, var(--page-glow), transparent 65%),
-    radial-gradient(900px 520px at 100% 0%, var(--page-glow-2), transparent 60%);
+  background-image: radial-gradient(1100px 620px at 12% -8%, var(--page-glow), transparent 65%);
   background-attachment: fixed;
 }
 
@@ -180,6 +177,46 @@ progress.studio-progress::-moz-progress-bar {
   transition: inline-size 0.25s ease;
 }
 
+/* The one select control (ui.tsx Select): 28px high, 12px text, token surface and border. */
+.studio-select {
+  appearance: none;
+  block-size: 28px;
+  padding-block: 0;
+  padding-inline: 8px 24px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-input);
+  background-color: var(--surface-3);
+  /* Chevron stroke is --text-secondary (#a3a199); a data URI cannot read CSS variables. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5 5 6.5 8 3.5' fill='none' stroke='%23a3a199' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color 0.15s var(--ease-out);
+}
+
+.studio-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.studio-select:focus-visible {
+  outline: 2px solid var(--accent-orange);
+  outline-offset: 1px;
+}
+
+.studio-select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.studio-select option {
+  background-color: var(--surface-2);
+  color: var(--text-primary);
+}
+
 /* Native <dialog> light-dismiss backdrop */
 dialog.studio-dialog {
   padding: 0;
@@ -200,7 +237,7 @@ dialog.studio-dialog:modal {
 }
 
 dialog.studio-dialog::backdrop {
-  background: rgba(3, 5, 10, 0.72);
+  background: rgba(8, 9, 8, 0.72);
   backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -228,8 +265,8 @@ dialog.studio-dialog::backdrop {
 
 .react-flow__handle:hover {
   transform: scale(1.25);
-  border-color: var(--accent-cyan) !important;
-  background: var(--accent-cyan) !important;
+  border-color: var(--accent-orange) !important;
+  background: var(--accent-orange) !important;
 }
 
 .react-flow__minimap {
@@ -256,35 +293,44 @@ dialog.studio-dialog::backdrop {
 }
 
 .node-shell {
+  --rim: var(--border-default);
   position: relative;
   border-radius: var(--radius-card);
   padding: 1.5px;
-  background: var(--border-default);
+  background: var(--rim);
   box-shadow: var(--shadow-node);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background-color 0.2s ease;
 }
 
 .node-shell:hover {
-  background: var(--border-strong);
+  --rim: var(--border-strong);
 }
 
 /* Status rims are flat colors (no gradients); the hue alone carries the state. */
 .node-shell[data-status="completed"] {
-  background: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
+  --rim: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
 }
 
 .node-shell[data-status="waiting_gate"] {
-  background: color-mix(in oklab, var(--accent-amber) 70%, transparent);
+  --rim: color-mix(in oklab, var(--accent-amber) 70%, transparent);
 }
 
 .node-shell[data-status="failed"] {
-  background: color-mix(in oklab, var(--accent-rose) 75%, transparent);
+  --rim: color-mix(in oklab, var(--accent-rose) 75%, transparent);
 }
 
 .node-shell[data-status="running"] {
+  --rim: transparent;
   overflow: hidden;
-  background: transparent;
   box-shadow: var(--shadow-node);
+}
+
+/* Gates are where the user decides: a second outer rim sets them apart by shape, not by hue alone. */
+.node-shell[data-kind="gate"] {
+  box-shadow:
+    0 0 0 3px var(--canvas-bg),
+    0 0 0 4.5px var(--rim),
+    var(--shadow-node);
 }
 
 /* Selection is an outer ring, so the rim keeps showing the node's status. Last so it wins over running's shadow. */
@@ -292,6 +338,14 @@ dialog.studio-dialog::backdrop {
   box-shadow:
     0 0 0 2px var(--accent-orange),
     0 0 0 5px color-mix(in oklab, var(--accent-orange) 16%, transparent),
+    var(--shadow-node);
+}
+
+.node-shell[data-kind="gate"][data-selected="true"] {
+  box-shadow:
+    0 0 0 3px var(--canvas-bg),
+    0 0 0 4.5px var(--rim),
+    0 0 0 6.5px var(--accent-orange),
     var(--shadow-node);
 }
 
@@ -306,7 +360,7 @@ dialog.studio-dialog::backdrop {
     from 0deg,
     transparent 0deg,
     transparent 230deg,
-    var(--accent-cyan) 295deg,
+    color-mix(in oklab, var(--accent-orange) 35%, transparent) 295deg,
     var(--accent-orange) 345deg,
     transparent 360deg
   );
@@ -387,9 +441,9 @@ input[type="range"].studio-slider {
   --slider-thumb-size: 16px;
   --slider-track-radius: 999px;
   --slider-thumb-radius: 50%;
-  --slider-track-color: rgba(148, 163, 184, 0.34);
+  --slider-track-color: var(--border-strong);
   --slider-fill-color: var(--accent-orange);
-  --slider-thumb-color: #ffffff;
+  --slider-thumb-color: var(--text-primary);
   --slider-direction: to right;
   --attr-min: 0;
   --attr-max: 100;

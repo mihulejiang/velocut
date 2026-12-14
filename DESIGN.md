@@ -1,0 +1,324 @@
+---
+version: alpha
+name: VeloCut Studio
+description: VeloCut Web / Electron 工作台的视觉与交互规范。基线继承 VeloTrace，品牌色保留 VeloCut 橙。
+colors:
+  background: "#111311"
+  surface: "#1c1c1a"
+  surface-raised: "#232320"
+  surface-muted: "#292926"
+  preview-surround: "#161616"
+  foreground: "#f1efe8"
+  muted-foreground: "#a3a199"
+  border: "rgba(255, 255, 255, 0.07)"
+  border-default: "rgba(255, 255, 255, 0.10)"
+  border-strong: "rgba(255, 255, 255, 0.14)"
+  primary: "#ff5a1f"
+  primary-text: "#ff8552"
+  on-primary: "#111311"
+  state:
+    success: "#6ee7b7"
+    warning: "#fcd34d"
+    danger: "#fda4af"
+  data:
+    speed: "#378add"
+    heart-rate: "#e24b4a"
+    effort: "#ef9f27"
+    cadence: "#a855f7"
+typography:
+  page-title:
+    fontFamily: Inter Variable
+    fontSize: 22px
+    fontWeight: 500
+  card-heading:
+    fontFamily: Inter Variable
+    fontSize: 18px
+    fontWeight: 500
+  section-heading:
+    fontFamily: Inter Variable
+    fontSize: 16px
+    fontWeight: 500
+  item-title:
+    fontFamily: Inter Variable
+    fontSize: 15px
+    fontWeight: 500
+  body:
+    fontFamily: Inter Variable
+    fontSize: 14px
+    fontWeight: 400
+  meta:
+    fontFamily: Inter Variable
+    fontSize: 13px
+    fontWeight: 400
+  hint:
+    fontFamily: Inter Variable
+    fontSize: 12px
+    fontWeight: 400
+  micro:
+    fontFamily: Inter Variable
+    fontSize: 11px
+    fontWeight: 500
+  kpi:
+    fontFamily: Inter Variable
+    fontSize: 34px
+    fontWeight: 600
+    fontFeature: '"tnum" 1'
+  metric:
+    fontFamily: Inter Variable
+    fontSize: 20px
+    fontWeight: 500
+    fontFeature: '"tnum" 1'
+rounded:
+  input: 8px
+  card: 16px
+  badge: 20px
+spacing:
+  xs: 4px
+  sm: 8px
+  md: 12px
+  lg: 16px
+  xl: 24px
+motion:
+  default:
+    duration: 150ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+  popover:
+    duration: 200ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.input}"
+    typography: "{typography.meta}"
+  button-secondary:
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.input}"
+    typography: "{typography.meta}"
+  card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.card}"
+    padding: 12px
+  node-card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.card}"
+    padding: 12px
+    width: 300px
+  inspector-drawer:
+    backgroundColor: "{colors.surface-raised}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.card}"
+  select:
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.foreground}"
+    rounded: "{rounded.input}"
+    height: 28px
+  badge-success:
+    textColor: "{colors.state.success}"
+    rounded: "{rounded.badge}"
+  badge-warning:
+    textColor: "{colors.state.warning}"
+    rounded: "{rounded.badge}"
+  badge-danger:
+    textColor: "{colors.state.danger}"
+    rounded: "{rounded.badge}"
+  preview-stage:
+    backgroundColor: "{colors.preview-surround}"
+---
+
+# VeloCut 设计规范
+
+本文件是 VeloCut 工作台（`frontend/`）视觉与交互的唯一依据，格式遵循 [DESIGN.md 规格](https://github.com/google-labs-code/design.md)：YAML 中的 token 是规范值，正文说明为什么这样定、怎么用。
+
+- **状态**：2026-12-14 建立，基于 `main@fe5b6b0`。第一轮（颜色 token 与页面背景）、第二轮（节点画布布局与节点卡片）、第三轮（检查抽屉组件）、第四轮（空状态与预览区）已在分支 `design/round1-colors` 完成；之后的界面改动按文末「Change Process」执行。
+- **基线**：VeloTrace 的 `docs/developer-guide/brand-and-ux-guidelines.md`。本文件只写 VeloCut 与它的差异和剪辑工具特有的规则；没写到的，按 VeloTrace 执行。
+- **适用范围**：Web 工作台、Electron 外壳与 `pages/` 官网。不管成片里的 HUD 皮肤（见 `docs/HUD_DESIGN_RESEARCH.md`）。
+
+## Overview
+
+VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其中有两道必须由用户拍板的闸门（分镜单、预览片）。界面规则从这一点推出：
+
+1. **画面是主角。** 用户要判断镜头和调色，界面不和画面抢颜色，也不给画面带偏色。
+2. **只有闸门需要用户决定。** 其余时间用户只需要知道“到哪一步了、是否正常”，不需要看到每个节点的全部细节。
+3. **每屏只有一个下一步。** 主操作一眼可见，其余操作按需出现。
+
+风格关键词：沉静、克制、像专业剪辑软件，与 VeloTrace 同属一个家族。VeloCut 只有深色主题（剪辑场景需要暗环境），这是有意的取舍，不是遗漏。
+
+## Colors
+
+颜色分三层，每层只做一件事：
+
+| 层 | Token | 只用于 | 禁止用于 |
+| --- | --- | --- | --- |
+| 中性色 | `background` `surface*` `foreground` `muted-foreground` `border*` | 结构、文字、分隔 | 表达状态或强调 |
+| 品牌色 | `primary` `primary-text` `on-primary` | Logo、每屏唯一的主操作、当前选中、焦点环、进度条 | 装饰、普通标签、数据曲线 |
+| 状态色 | `state.success` `state.warning` `state.danger` | 完成或通过、等待或警告、失败或错误 | 装饰、分类、品牌表达 |
+| 数据色 | `data.*` | 遥测曲线和数值：速度与距离、心率、强度、踏频 | 界面 chrome |
+
+规则：
+
+- **中性色**取自 VeloTrace 深色主题（暖炭灰）。不用纯黑，也不用偏蓝的近黑（原来的 `#07080b`）；VeloTrace 的“禁止做法”里明确排除了冷灰。表面层级逐级提亮（`background` → `surface` → `surface-raised` → `surface-muted`），不靠阴影区分。
+- **预览区周边**用 `preview-surround`（无色相的中性灰），不用暖炭灰，避免影响对画面颜色的判断。这一条是推断，依据是调色监看环境应保持中性的通行做法，具体标准尚未查证。
+- **品牌橙**保留 VeloCut 自己的 `#ff5a1f`，深色底上的文字用 `primary-text`。橙色按钮上的文字用 `on-primary`（深色），不用白字，因为白字对比度不足。
+- **状态色只有三种。** 原来作为通用强调色的青色（`--accent-cyan`，现有引用最多）和紫色（`--accent-violet`）不再作为界面强调色。“已选中 / 激活”改用品牌橙，“信息”改用中性色。状态色数值沿用现有 `--accent-*-text`，迁移时不新增色值。
+- **数据色**与 VeloTrace 的数据含义保持一致（速度和距离为蓝、心率为红、强度为琥珀、踏频为紫），只出现在遥测图表、HUD 同步控件和时间线的数据轨上。它们在 `surface` 上的对比度为：速度 4.75、强度 7.85、心率 4.34、踏频 4.31。用于曲线和色块没有问题（图形只需 3:1）；作为文字时，心率和踏频只能用于 18px 以上的数字，小字改用 `foreground` 并在旁边加一个色块标识。
+- **单个面板或单张图最多 2 组色阶**；颜色带有含义时必须配图例。
+- **组件里不写色值**，一律引用 CSS 变量或 Tailwind token；只有数据可视化代码可以例外。
+- **代码映射**：`index.css` 中 `--canvas-bg` / `--surface-0` = `background`，`--surface-1` = `surface`，`--surface-2` = `surface-raised`，`--surface-3` = `surface-muted`，`--preview-surround`、`--on-accent-orange`、`--data-*` 与同名 token 对应；`--accent-emerald/amber/rose` 是三种状态色（文字用 `-text` 变体）。`--text-secondary` 与 `--text-muted` 目前都等于 `muted-foreground`。
+- **交互元素的颜色**：开关打开、复选框、滑块、焦点环、文字链接、运行中状态都用品牌橙；面板里的次要实心按钮用 `surface-muted` 底加边框，不再用彩色底。
+- **页面背景**沿用 VeloTrace 的做法：只保留一道低透明度的品牌色环境光（不超过 6.5%）和细颗粒；删除第二道青色光晕。
+
+验收：正文对比度至少 4.5:1（用 `npx @google/design.md lint DESIGN.md` 检查 token）；截图转灰度后层级仍然清楚。
+
+## Typography
+
+字体、字号、字重全部继承 VeloTrace：
+
+- 字体用 Inter Variable，中文回落到系统 UI 字体（PingFang SC / Microsoft YaHei / Noto Sans SC）。开启 `ss01`。
+- **字重只用 400 和 500**；600 只给 `kpi` 这类主数字。按钮、标签、标题都不用 600 / 700。
+- **最小字号 11px**，只用于 `micro` 标签；节点卡片和抽屉的正文不小于 12px。
+- 数字一律用等宽数字（`tabular-nums`），包括时间码、帧率、LUFS、镜头时长，避免跳动时左右晃。
+- 单位比数字小一级，颜色用 `muted-foreground`。
+- 标题用句首大写，不用 Title Case 或全大写；句子中间不加粗。
+
+## Layout
+
+**节点画布**
+
+- **节点卡片只放三样东西**：阶段名、一个关键数字、状态徽章。进度条（运行中除外）、次要数字和操作按钮放进悬停态、选中态或检查抽屉。例外：素材节点和成片节点保留画面缩略图，因为画面是主角。
+- 节点标题和关键数字用 14px，其余文字不小于 12px；单独运行按钮只在悬停、键盘聚焦或选中时出现，隐藏时不占位置。
+- **首屏布局**（1440×900，`fitView` 之后）：整张图在画布中占用的高度不少于 60%，缩放比例不低于 0.9。做不到时调整节点排布（例如按阶段分两行、闸门单独一行），**不靠缩小来塞下**。
+  - 改前实测：缩放 0.65～0.69，纵向只占 31%，节点正文 11–12px（屏幕上只有 7–8px）。
+  - 第二轮之后：分成“准备”（素材 → 体检／音乐 → 分镜 → 闸门 1）和“制作交付”（渲染 → QA／闸门 2）两行，缩放约 1.0，纵向占 70%，屏幕上最小字号约 12px。1280×800 下缩放 0.89，略低于目标，本规范暂不对小于 1440×900 的窗口设指标。
+- 已有的 `fitView`、MiniMap、缩放控件保留。MiniMap 只在节点超出一屏时显示；首次加载和“自适应”按钮使用同一个 padding（0.08）。
+- 闸门节点要在视觉上与普通阶段节点区分开（形状或位置不同），不能只靠颜色区分。现在的做法是：两个闸门都在各自那一行的末端，并加一圈外框（`data-kind="gate"`），转成灰度后依然能分辨。
+
+**检查抽屉**
+
+- 抽屉顶部依次是：标题、一行关键指标（每行不超过 4 个）、主操作。其下是列表或表单。
+- **每个镜头卡片只露出一个主操作**，其余操作收进“更多”菜单。用留白分组，少画边框盒子，不出现卡片套卡片。
+- 徽章和标签内容不换行；放不下就截断并给出提示，不能把字挤成竖排。
+
+**影院时间线**
+
+- 保留“左预览、右建议、下轨道”的结构。
+- 预览区没有画面时，显示当前草稿的封面帧或关键帧拼贴，加一句说明和一个主按钮，不显示大黑块。具体做法：
+  - 加载中：草稿播放器在视频下面垫一层当前镜头的接触表帧，按预览框高度放大并轻微模糊；视频画出第一帧后自然盖住它。原先的黑块就出现在视频第一帧到达之前，网络越慢黑得越久。
+  - 成片：`<video>` 的 `poster` 用 QA 抽帧的第一帧。
+  - 还没有草稿：用第一段原片的首帧做模糊背景，叠加“还没有剪辑草稿”的空状态，主按钮“去生成分镜单”会切到节点画布并打开 02 抽屉。
+
+## Elevation & Depth
+
+- 卡片用细边框（`border`）加轻微内高光，不用厚阴影。
+- 浮层（菜单、弹出框、对话框、悬浮工具栏）用 `surface-raised` 加一层浮层阴影；磨砂模糊只用在浮于运动内容之上的浮层。
+- 不用发光、霓虹或渐变描边。
+
+## Shapes
+
+- 圆角：卡片 16px，输入框和按钮 8px，徽章 20px（与 VeloTrace 一致）。
+- 嵌套圆角要同心：外层圆角 = 内层圆角 + 内边距。
+- 图标统一用 Lucide 线性图标，一个按钮只放一个图标；只有图标的按钮必须有 `aria-label`。
+
+## Motion
+
+- 默认 150ms，菜单和弹出框 150–200ms，界面动效不超过 300ms，缓动统一用 `cubic-bezier(0.23, 1, 0.32, 1)`。
+- 按钮按下时缩放到 0.97；可点击卡片悬停时只提亮边框，不上浮。
+- 遵守 `prefers-reduced-motion`。
+- 长任务（渲染、导出）的进度自动更新，不需要用户刷新；极快的请求不显示加载动画，避免闪烁。
+
+## Voice & Content Strategy
+
+- 界面文案用中文，说明结果，不说过程。例如写“已通过 · 10 镜”，不写“Agent 已执行完成并返回结果”。
+- 不用 emoji。
+- 合成数据、演示数据必须明确标注，不能冒充实拍数据或真实遥测。
+
+## Components
+
+- **按钮**：每屏只有一个 `button-primary`；其余用 `button-secondary`、ghost 或图标按钮。破坏性操作用 `state.danger` 文字或描边，不用实心红。状态色（绿、琥珀、红）不做实心按钮底色。
+  - 主按钮：闸门批准、解决当前警告的首选操作（如“按标准平面继续编排”“重新加载”）、HUD 双点校时核验、对话框里的确认。
+  - 次要按钮：面板里的保存预设、检测类操作、警告里的备选操作，以及越过警告继续的操作（“仍然批准”，刻意加一点摩擦）。
+  - 字重统一 500（`font-medium`）。
+- **选择器**：一律使用 `ui.tsx` 的 `Select` 组件，不直接写裸 `<select>`。组件内部仍是原生 select，以保留键盘操作和读屏行为；外观由 `.studio-select` 统一定义（28px 高、12px 字、`surface-muted` 底、8px 圆角、橙色焦点环）。调用处只传布局类（宽度、`flex-1`、`min-w-0`、截断、等宽字体）。放在网格里时，列宽用 `minmax(0,1fr)`，否则长选项会把下拉框撑出容器。选项超过 7 个时提供分组或搜索（尚未实现）。
+- **更多菜单**：卡片只露出一个常驻主操作（镜头卡片是“预览原片”），其余收进 `MoreMenu`。菜单支持方向键移动、Escape 关闭并把焦点还给触发按钮；Escape 只关菜单，不会连带关闭外层抽屉。删除放在菜单最后，用红色文字标明“可撤销”，不弹确认框。
+- **状态徽章**：只有 `badge-success`、`badge-warning`、`badge-danger` 和中性徽章四种；背景用对应颜色 12% 左右的透明度。徽章文字一律不换行（`whitespace-nowrap shrink-0`）。素材评级：高光用成功色，备选用中性，建议跳过用警告色（不用危险色）。
+- **类名合并**：`cn()` 已经登记项目自定义的字号类 `text-micro`、`text-meta`、`text-item`。新增自定义字号时也要登记，否则 tailwind-merge 会把它当成文字颜色删掉；“备选 58”被挤成竖排就是这个原因。
+- **闸门审批**：批准前先汇总本次要放行的内容（镜头数、时长、BGM、HUD 开关）；能撤销的步骤优先提供撤销，不用确认弹窗打断；渲染终版这类不可逆、耗时的操作必须二次确认：终版渲染按钮会先弹出确认框，汇总输出规格、两道闸门的状态和 HUD 设置，默认焦点在“取消”上。
+- **空状态**：首次使用时显示一个大图标、一句话和一个主按钮；筛选后没有结果时只显示一行次要文字。空状态的按钮要把用户直接带到能解决问题的地方（例如没有草稿时打开 02 分镜），而不是只说明原因。首次使用引导里的步骤编号用中性色的数字，不用“STEP”这类全大写的装饰标签。
+
+## Do's and Don'ts
+
+| 不要 | 应该 |
+| --- | --- |
+| 纯黑或偏蓝的近黑底色 | 暖炭灰 `background` / `surface` 逐级提亮 |
+| 青、紫等颜色当作通用强调色 | 选中和激活用品牌橙，信息用中性色 |
+| 引入本文件 token 以外的新颜色 | 先在本文件中增加 token 并写明用途，再使用 |
+| 渐变、发光、霓虹、厚阴影 | 细边框加明度层级；页面只保留一道品牌色环境光 |
+| 卡片套卡片、处处画边框 | 用留白和标题分组 |
+| 一行 6 个图标按钮 | 一个主操作，其余收进“更多”菜单 |
+| 裸 `<select>` | `ui.tsx` 的 `Select` 组件 |
+| 600 / 700 字重用在文字和按钮上 | 400 / 500；600 只给主数字 |
+| 小于 11px 的字号；节点正文小于 12px | 按 Typography 的字号层级 |
+| 预览区空着显示大黑块 | 封面帧或关键帧加一句说明 |
+| emoji、Title Case、句中加粗 | 句首大写的纯文字 |
+| 改版时顺手删除现有功能 | 只改点名的范围，功能保持不变 |
+
+## Audit Baseline
+
+基数于 2026-12-14 在 `main@fe5b6b0` 的 `frontend/src` 上统计（只统计 `.ts` / `.tsx`，不含 `index.css`）。迁移期间这些数字**只降不升**。
+
+| 指标 | 基数 | 第一轮后 | 第三轮后 | 目标 | 统计命令（在 `frontend/src` 下执行） |
+| --- | --- | --- | --- | --- | --- |
+| 组件内硬编码 hex | 24 | 12 | 12 | 只剩例外 | `grep -rEo '#[0-9a-fA-F]{6}\b\|#[0-9a-fA-F]{3}\b' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| 组件内 `rgb()` / `rgba()` | 11 | 0 | 0 | 0 | `grep -rEo 'rgba?\(' --include='*.tsx' . \| wc -l` |
+| `accent-cyan` 引用 | 206 | 0 | 0 | 0（数据色改用 `--data-*`） | `grep -rEo 'accent-cyan' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| `accent-violet` 引用 | 24 | 0 | 0 | 0（踏频改用 `--data-cadence`） | 同上，换成 `accent-violet` |
+| `accent-orange` 引用 | 101 | 174 | 178 | — | 只作对照，不设目标 |
+| `ui.tsx` 以外的裸 `<select>` | 23 | 23 | 0 | 0 | `grep -rE '<select' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
+| 状态色实心按钮 | 15 | 15 | 0 | 0 | 人工核对：`bg-(--accent-emerald\|amber\|rose)` 作为按钮底色 |
+| SVG 小于 11 的 `fontSize` | 3 | 3 | 0 | 0 | `grep -rEo 'fontSize="([0-9]\|10)"' --include='*.tsx' . \| wc -l` |
+| `font-semibold` / `font-bold` | 21 | 21 | 0 | 只留主数字 | `grep -rEo 'font-(semibold\|bold\|extrabold)' --include='*.tsx' . \| wc -l` |
+| 自定义阴影或发光 | 14 | 10 | 10 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
+| 小于 11px 的字号 | 1 | 1 | 0 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
+
+第二轮只改布局和节点卡片，表中各项计数不变（`accent-orange` 引用从 174 降到 167）。
+
+**允许的硬编码色值**：Logo 的品牌色（`App.tsx` 里的 `VeloCutLogo`）和成片 HUD 主题色（`InspectorDrawer.tsx` 的 `accent_hex` 与 `RenderExportPanel.tsx` 的 HUD 颜色回退值）属于产品数据，不是界面配色，不计入目标。
+
+**已知遗留，按轮处理**：
+- 第三轮已处理：实心状态色按钮、HUD 同步图事件点（改为圆形、方形、菱形区分，下方候选标签带同样的形状，充当图例）、8px 刻度文字（改为 11）、9px 时间标签。
+- 选择器：选项超过 7 个时的分组或搜索尚未实现。
+- 中性的次要按钮目前直接写在各处的 className 里，还没有抽成组件。
+
+## Change Process
+
+改动界面时，人和 AI 都按这个流程执行：
+
+1. **先读本文件。** 只有在本文件或 VeloTrace 规范中找得到依据的改动才做；找不到依据时，先改本文件并说明理由，再改代码。
+2. **分轮改，每轮只改点名的范围**，建议顺序：① 颜色 token 与页面背景；② 节点画布布局与节点卡片；③ 检查抽屉组件（选择器、镜头卡片、徽章）；④ 空状态与预览区。每轮都不删除现有功能。
+3. **每轮重跑 Audit Baseline 的命令**，相关数字必须下降、其余不得上升；同时运行 `npx @google/design.md lint DESIGN.md`，不得出现 error。
+4. **截图验收**：固定在 1440×900 下截画布、时间线、检查抽屉、空状态四屏，与改前截图和 VeloTrace 对应页面并排对比；每轮最多返工 3 次，仍不达标就回到第 1 步修改规范。
+5. 规范本身有改动时，在下方「变更记录」中写明日期、改了什么、原因。
+
+## Sources
+
+| 来源 | 用到的结论 | 证据性质 |
+| --- | --- | --- |
+| VeloTrace `docs/developer-guide/brand-and-ux-guidelines.md` | 中性色、字号、圆角、动效、禁止冷灰、MetricPill 每行最多 4 个、空状态 | 姊妹项目正式规范 |
+| [google-labs-code/design.md](https://github.com/google-labs-code/design.md) | 文件格式、lint / diff 命令 | 官方仓库，已核对 README |
+| X @reallychurjan 2026-12-07（拆解 Cursor / Linear / Raycast 的 DESIGN.md） | 品牌色只用于主操作和焦点；中性色、强调色、语义色三层分工 | 第三方整理，色值未核对官方 |
+| X @xulijian1994 2026-12-10（转述 @isaacdsign） | 单一品牌色；深色用深灰不用纯黑；对比度至少 4.5:1；灰度测试 | 二手转述 |
+| X @EXM7777 2026-12-09、@strongeron 2026-12-08 | 先定基线再改；禁用清单；确定性计数只降不升；截图验收 | 个人经验，效果数据未核实 |
+| X @ComfyUI 2026-12-08 | 默认隐藏节点细节，按需展开 | 官方产品发布 |
+| 社区流传的 Claude 组件设计规范（X @ohayou792） | 最小 11px；每图最多 2 组色阶；同一行最多 4 个方框 | 社区流传，未经官方证实 |
+| 2026-12-14 线上演示实测（1440×900） | 画布缩放 0.65～0.69，纵向占 31%，节点正文 11–12px；“备选 58”徽章换行成竖排 | 实测。建立本文件时误记为缩放 1.0、纵向约 40%（当时自适应还没执行），已更正 |
+
+## 变更记录
+
+- 2026-12-14：建立本文件。起因是用户要求参照 VeloTrace 规范化地优化 VeloCut 的设计与交互，而不是无约束地改。
+- 2026-12-14：完成第一轮（颜色 token 与页面背景），分支 `design/round1-colors`。新增 `border-default` token，以对应代码里已有的三级边框；写明 CSS 变量与 token 的对应关系、交互元素统一用品牌橙、允许的硬编码色值和遗留项。
+- 2026-12-14：完成第二轮（节点画布布局与节点卡片）。更正改前的实测数据；节点卡片规则补充“素材和成片节点保留缩略图”这一例外，以及节点字号、运行按钮的显示规则；写明两行布局和闸门双圈外框的做法。
+- 2026-12-14：完成第三轮（检查抽屉组件）。选择器规则由“不用原生 select”改为“统一用 `Select` 组件（内部仍是原生 select）”，理由是原来的问题在于外观不统一，原生控件本身的键盘和读屏行为值得保留；`select` 高度 token 由 32px 改为 28px，与工作台里已有的下拉框保持一致；新增 `MoreMenu`、按钮角色划分、徽章不换行、`cn()` 登记自定义字号、终版渲染确认框等规则。
+- 2026-12-14：完成第四轮（空状态与预览区）。补充预览区加载中、成片和无草稿三种情况的具体做法，以及空状态按钮要直达解决位置的要求。

@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, SlidersHorizontal, Smartphone, Volume2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
-import { cn, StatusPill } from '../ui';
+import { cn, Select, StatusPill, StudioDialog } from '../ui';
 import { SubtitleEditor } from './SubtitleEditor';
 
 function rgbaToHex(rgba: unknown, fallback = '#ff5a1f'): string {
@@ -132,6 +132,16 @@ export function RenderExportPanel({
   const desktopBridge = typeof window !== 'undefined' ? window.velocutDesktop : undefined;
   const gate1Approved = episode.gates?.gate_1_shotlist?.status === 'approved';
   const isVerticalMode = episode.video_mode === 'vertical_sprint';
+  // Final renders are long and costly, so they are confirmed with a summary first (DESIGN.md · Components).
+  const [finalConfirmOpen, setFinalConfirmOpen] = useState(false);
+  const finalLabel = isVerticalMode
+    ? '渲染 9:16 竖屏终版 (vertical-vN)'
+    : `渲染 ${outResolution === 'auto' ? '2K' : outResolution.toUpperCase()} 终版 (final-vN)`;
+  const startFinalRender = () => {
+    setFinalConfirmOpen(false);
+    if (!gate1Approved) onToast('提示：闸门 1 尚未批准，将按当前分镜尝试渲染', 'info');
+    onRunAgent('render_engineer', buildRenderOptions('final'));
+  };
 
   useEffect(() => {
     const mm = episode.video_mode_meta;
@@ -438,7 +448,7 @@ export function RenderExportPanel({
         <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs">
           <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
             <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <SlidersHorizontal className="size-3.5 text-(--accent-cyan-text)" />
+              <SlidersHorizontal className="size-3.5 text-[var(--text-secondary)]" />
               <span>HUD 全局预设（FTP / 心率 / 体重 / 平滑 / 单位 / 字段 / 强调色）</span>
             </span>
             <span className="text-micro text-[var(--text-muted)]">展开编辑</span>
@@ -528,7 +538,7 @@ export function RenderExportPanel({
                         }
                         className={cn(
                           'rounded px-2 py-0.5 text-micro cursor-pointer transition',
-                          active ? 'bg-(--accent-cyan)/20 text-(--accent-cyan-text) font-medium' : 'text-[var(--text-secondary)]'
+                          active ? 'bg-(--accent-orange)/20 text-(--accent-orange-text) font-medium' : 'text-[var(--text-secondary)]'
                         )}
                       >
                         {uLabel}
@@ -599,7 +609,7 @@ export function RenderExportPanel({
                   return (
                     <label key={fk} className="space-y-0.5 text-micro">
                       <span className="text-[var(--text-muted)]">{fl}</span>
-                      <select
+                      <Select
                         value={strVal}
                         onChange={(e) => {
                           const v = e.target.value === 'true' ? true : e.target.value === 'false' ? false : 'auto';
@@ -608,12 +618,12 @@ export function RenderExportPanel({
                             fields: { ...(hudPresetDraft.fields || {}), [fk]: v },
                           });
                         }}
-                        className="w-full rounded border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 text-micro"
+                        className="w-full"
                       >
                         <option value="auto">自动</option>
                         <option value="true">开启</option>
                         <option value="false">关闭</option>
-                      </select>
+                      </Select>
                     </label>
                   );
                 })}
@@ -636,7 +646,7 @@ export function RenderExportPanel({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1 text-xs font-medium text-slate-950 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
               >
                 <Save className="size-3" />
                 保存 HUD 预设
@@ -822,7 +832,7 @@ export function RenderExportPanel({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-(--accent-amber)/90 hover:bg-(--accent-amber) px-3 py-1 text-xs font-medium text-slate-950 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
               >
                 <Save className="size-3" />
                 保存音频预设
@@ -833,11 +843,11 @@ export function RenderExportPanel({
       )}
 
       {/* Dedicated HUD Master Switch & External Transparent HUD Overlay (.mov/.webm) */}
-      <div className="rounded-xl border border-(--accent-cyan)/30 bg-(--accent-cyan)/[0.06] p-3 space-y-2.5">
+      <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <label className="flex flex-1 items-center justify-between gap-2 cursor-pointer select-none">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
-              <Gauge className="size-3.5 text-[var(--accent-cyan)] shrink-0" />
+              <Gauge className="size-3.5 text-[var(--text-secondary)] shrink-0" />
               启用本期 HUD 仪表盘
             </span>
             <span className="relative inline-flex items-center shrink-0">
@@ -851,7 +861,7 @@ export function RenderExportPanel({
                 onChange={(e) => handleToggleHud(e.target.checked)}
                 className="peer sr-only"
               />
-              <span className="h-5 w-9 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-emerald) peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-cyan)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+              <span className="h-5 w-9 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-orange) peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-orange)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
             </span>
           </label>
           <StatusPill
@@ -862,7 +872,7 @@ export function RenderExportPanel({
 
         <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
           <label className="inline-flex items-center gap-1 text-micro font-medium text-[var(--text-secondary)]">
-            <Layers className="size-3 text-(--accent-cyan-text)" />
+            <Layers className="size-3 text-[var(--text-secondary)]" />
             <span>外部透明 HUD 叠层路径 (.mov/.webm，如 Cyclemetry/OVRLEY 导出)</span>
           </label>
           <div className="flex gap-1.5">
@@ -885,7 +895,7 @@ export function RenderExportPanel({
                   });
                   if (picked) setCustomHudMov(picked);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
               >
                 <FolderOpen className="size-3" />
                 浏览…
@@ -895,7 +905,7 @@ export function RenderExportPanel({
               type="button"
               disabled={hudSettingBusy}
               onClick={handleSaveCustomHudMov}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-cyan)] disabled:opacity-50 shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 shrink-0 cursor-pointer"
             >
               <Save className="size-3" />
               保存
@@ -931,10 +941,10 @@ export function RenderExportPanel({
       </div>
 
       {/* Incremental Segment Cache Toggle */}
-      <div className="rounded-xl border border-(--accent-cyan)/25 bg-(--accent-cyan)/[0.06] p-3 space-y-1.5">
+      <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-3 space-y-1.5">
         <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
-          <span className="inline-flex items-center gap-1.5 text-(--accent-cyan-text)">
-            <Zap className="size-3.5 text-(--accent-cyan-text)" />
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)]">
+            <Zap className="size-3.5 text-[var(--text-secondary)]" />
             启用增量分段缓存（未改镜头秒复用）
           </span>
           <input type="checkbox" checked={useCache} onChange={(e) => setUseCache(e.target.checked)} />
@@ -966,21 +976,20 @@ export function RenderExportPanel({
       <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3 space-y-2.5 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium truncate">
-            画面包装与音频策略 · <span className="text-(--accent-cyan-text)">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+            画面包装与音频策略 · <span className="text-[var(--text-primary)]">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
-            <select
+            <Select
               aria-label="渲染 HUD 皮肤"
               value={hudStyle}
               onChange={(e) => onHudStyleChange(e.target.value)}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro"
             >
               {hudThemes.map((t) => (
                 <option key={t.id} value={t.id}>
                   HUD: {t.short_name}
                 </option>
               ))}
-            </select>
+            </Select>
             <button
               type="button"
               disabled={hudSettingBusy}
@@ -1021,7 +1030,7 @@ export function RenderExportPanel({
               <label htmlFor={renderHudOpacityId} className="text-[var(--text-secondary)]">
                 HUD 不透明度
               </label>
-              <span className="tabular-nums font-medium text-(--accent-cyan-text)">{Math.round(hudOpacity * 100)}%</span>
+              <span className="tabular-nums font-medium text-[var(--text-primary)]">{Math.round(hudOpacity * 100)}%</span>
             </div>
             <input
               id={renderHudOpacityId}
@@ -1038,7 +1047,7 @@ export function RenderExportPanel({
                   '--attr-min': 0.3,
                   '--attr-max': 1.0,
                   '--control-value': hudOpacity,
-                  '--slider-fill-color': 'var(--accent-cyan)',
+                  '--slider-fill-color': 'var(--accent-orange)',
                 } as React.CSSProperties
               }
               className="studio-slider"
@@ -1079,7 +1088,7 @@ export function RenderExportPanel({
                   className={cn(
                     'rounded-lg border p-1.5 text-start transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                     active
-                      ? 'border-(--accent-cyan) bg-(--accent-cyan)/15 text-(--accent-cyan-text)'
+                      ? 'border-(--accent-orange) bg-(--accent-orange)/15 text-(--accent-orange-text)'
                       : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
                   )}
                 >
@@ -1141,7 +1150,7 @@ export function RenderExportPanel({
                       className={cn(
                         'rounded px-2 py-0.5 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                         filmPosition === val
-                          ? 'bg-(--accent-cyan)/15 text-(--accent-cyan-text)'
+                          ? 'bg-(--accent-orange)/15 text-(--accent-orange-text)'
                           : 'text-[var(--text-secondary)]'
                       )}
                     >
@@ -1239,7 +1248,7 @@ export function RenderExportPanel({
                 <label htmlFor={outroFadeId} className="text-[var(--text-muted)]">
                   片尾画面 / HUD / 音轨同步渐暗时长
                 </label>
-                <span className="tabular-nums font-medium text-(--accent-cyan-text)">{outroFadeSec.toFixed(1)}s</span>
+                <span className="tabular-nums font-medium text-[var(--text-primary)]">{outroFadeSec.toFixed(1)}s</span>
               </div>
               <input
                 id={outroFadeId}
@@ -1256,7 +1265,7 @@ export function RenderExportPanel({
                     '--attr-min': 0.6,
                     '--attr-max': 4.0,
                     '--control-value': outroFadeSec,
-                    '--slider-fill-color': 'var(--accent-cyan)',
+                    '--slider-fill-color': 'var(--accent-orange)',
                   } as React.CSSProperties
                 }
                 className="studio-slider"
@@ -1375,48 +1384,48 @@ export function RenderExportPanel({
             <div className="grid grid-cols-3 gap-2">
               <label className="space-y-0.5">
                 <span className="text-micro text-[var(--text-muted)]">分辨率</span>
-                <select
+                <Select
                   aria-label="输出分辨率"
                   value={outResolution}
                   onChange={(e) => setOutResolution(e.target.value as 'auto' | '1080p' | '2k' | '4k')}
-                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                  className="w-full"
                 >
                   <option value="auto">默认 (终版2K/预览720p)</option>
                   <option value="1080p">1080p (1920×1080)</option>
                   <option value="2k">2K (2560×1440)</option>
                   <option value="4k">4K (3840×2160)</option>
-                </select>
+                </Select>
               </label>
               <label className="space-y-0.5">
                 <span className="text-micro text-[var(--text-muted)]">帧率 (FPS)</span>
-                <select
+                <Select
                   aria-label="输出帧率"
                   value={outFps}
                   onChange={(e) => setOutFps(e.target.value as 'auto' | '24' | '30' | '60')}
-                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                  className="w-full"
                 >
                   <option value="auto">跟随原片/分镜</option>
                   <option value="24">24 fps</option>
                   <option value="30">30 fps</option>
                   <option value="60">60 fps</option>
-                </select>
+                </Select>
               </label>
               <label className="space-y-0.5">
                 <span className="text-micro text-[var(--text-muted)]">码率档位</span>
-                <select
+                <Select
                   aria-label="输出码率档位"
                   value={outBitrateTier}
                   onChange={(e) =>
                     setOutBitrateTier(e.target.value as 'auto' | 'standard' | 'high' | 'ultra' | 'custom')
                   }
-                  className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 text-micro"
+                  className="w-full"
                 >
                   <option value="auto">默认 (30M/8M)</option>
                   <option value="standard">标准</option>
                   <option value="high">高码率</option>
                   <option value="ultra">极高</option>
                   <option value="custom">自定义 Mbps</option>
-                </select>
+                </Select>
               </label>
             </div>
             {outBitrateTier === 'custom' && (
@@ -1461,62 +1470,97 @@ export function RenderExportPanel({
             if (!gate1Approved) onToast('提示：闸门 1 尚未批准，将按当前分镜尝试渲染', 'info');
             onRunAgent('render_engineer', buildRenderOptions('preview'));
           }}
-          className="rounded-xl bg-[var(--accent-orange)] py-2.5 text-xs font-semibold text-slate-950 hover:brightness-110 cursor-pointer"
+          className="rounded-xl bg-[var(--accent-orange)] py-2.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
         >
           {isVerticalMode ? '渲染 9:16 竖屏预览 (vertical-vN)' : '渲染 720p 预览版 (vN)'}
         </button>
         <button
           type="button"
-          onClick={() => {
-            if (!gate1Approved) onToast('提示：闸门 1 尚未批准，将按当前分镜尝试渲染', 'info');
-            onRunAgent('render_engineer', buildRenderOptions('final'));
-          }}
-          className="rounded-xl border border-(--accent-emerald)/40 bg-(--accent-emerald)/15 py-2.5 text-xs font-medium text-(--accent-emerald-text) hover:bg-(--accent-emerald)/25 cursor-pointer"
+          onClick={() => setFinalConfirmOpen(true)}
+          className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
         >
-          {isVerticalMode
-            ? '渲染 9:16 竖屏终版 (vertical-vN)'
-            : `渲染 ${outResolution === 'auto' ? '2K' : outResolution.toUpperCase()} 终版 (final-vN)`}
+          {finalLabel}
         </button>
       </div>
+      <StudioDialog
+        open={finalConfirmOpen}
+        onClose={() => setFinalConfirmOpen(false)}
+        title="确认渲染终版"
+        subtitle="终版是高码率渲染，耗时较长；会另存为新版本，不覆盖已有版本"
+      >
+        <div className="space-y-4 w-[min(420px,80vw)]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 text-xs">
+            <dt className="text-[var(--text-secondary)]">输出</dt>
+            <dd className="text-[var(--text-primary)]">{finalLabel}</dd>
+            <dt className="text-[var(--text-secondary)]">闸门 1 分镜单</dt>
+            <dd className={gate1Approved ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'}>
+              {gate1Approved ? '已批准' : '未批准，将按当前分镜渲染'}
+            </dd>
+            <dt className="text-[var(--text-secondary)]">闸门 2 预览片</dt>
+            <dd className={episode.gates?.gate_2_preview?.status === 'approved' ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'}>
+              {episode.gates?.gate_2_preview?.status === 'approved' ? '已验收' : '尚未验收'}
+            </dd>
+            <dt className="text-[var(--text-secondary)]">数据仪表 HUD</dt>
+            <dd className="text-[var(--text-primary)]">{episode.use_hud ? '叠加' : '不叠加'}</dd>
+          </dl>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              data-dialog-autofocus
+              onClick={() => setFinalConfirmOpen(false)}
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={startFinalRender}
+              className="rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+            >
+              开始渲染终版
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
 
       {/* P1-4b Lossless Video (-c:v copy) Fast Audio-Only Remux */}
       {episode.exports && episode.exports.length > 0 && (
-        <div className="rounded-xl border border-(--accent-cyan)/30 bg-(--accent-cyan)/[0.06] p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-cyan-text)">
-              <Disc3 className="size-3.5 text-(--accent-cyan-text)" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+              <Disc3 className="size-3.5 text-[var(--text-secondary)]" />
               秒级仅换音轨无损重封装（-c:v copy）
             </span>
-            <span className="rounded-full border border-(--accent-cyan)/30 bg-(--accent-cyan)/15 px-2 py-0.5 text-micro text-(--accent-cyan-text)">
+            <span className="rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2 py-0.5 text-micro text-[var(--text-secondary)]">
               视频流零重编码
             </span>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <select
+            <Select
               aria-label="选择源成片版本"
               value={remuxSource}
               onChange={(e) => setRemuxSource(e.target.value)}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 font-mono text-micro truncate"
+              className="font-mono truncate"
             >
               {episode.exports.map((ex) => (
                 <option key={ex.filename} value={ex.filename}>
                   {ex.filename} ({ex.size_mb}MB)
                 </option>
               ))}
-            </select>
-            <select
+            </Select>
+            <Select
               aria-label="选择替换 BGM 曲目"
               disabled={remuxDisableBgm}
               value={remuxBgm}
               onChange={(e) => setRemuxBgm(e.target.value)}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-micro truncate disabled:opacity-45"
+              className="truncate"
             >
               {bgmTracks.map((t) => (
                 <option key={t.filename} value={t.filename}>
                   {t.title} — {t.artist}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">
@@ -1568,7 +1612,7 @@ export function RenderExportPanel({
                   setRemuxBusy(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-cyan)/90 hover:bg-(--accent-cyan) px-3 py-1.5 text-xs font-medium text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer shrink-0"
             >
               {remuxBusy ? '无损重封装中…' : '秒级无损换曲 (vN+1)'}
             </button>
@@ -1577,13 +1621,13 @@ export function RenderExportPanel({
       )}
 
       {/* One-Click 9:16 Vertical Highlight Derivative */}
-      <div className="rounded-xl border border-(--accent-violet)/30 bg-(--accent-violet)/[0.06] p-3.5 space-y-3">
+      <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-3.5 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-violet-text)">
-            <Smartphone className="size-3.5 text-(--accent-violet-text)" />
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+            <Smartphone className="size-3.5 text-[var(--text-secondary)]" />
             一键派生 9:16 竖屏高光（抖音 / 小红书 / Reels）
           </span>
-          <span className="tabular-nums rounded-full bg-(--accent-violet)/15 border border-(--accent-violet)/30 px-2 py-0.5 text-micro text-(--accent-violet-text)">
+          <span className="tabular-nums rounded-full bg-(--text-primary)/5 border border-[var(--border-default)] px-2 py-0.5 text-micro text-[var(--text-secondary)]">
             1080×1920
           </span>
         </div>
@@ -1599,7 +1643,7 @@ export function RenderExportPanel({
               className={cn(
                 'rounded-lg border p-2 text-start transition cursor-pointer',
                 vertLayout === id
-                  ? 'border-(--accent-violet) bg-(--accent-violet)/15'
+                  ? 'border-(--accent-orange) bg-(--accent-orange)/15'
                   : 'border-[var(--border-subtle)] bg-[var(--surface-0)]/60 hover:border-[var(--border-strong)]'
               )}
             >
@@ -1618,7 +1662,7 @@ export function RenderExportPanel({
                 className={cn(
                   'rounded-lg border px-2 py-1 tabular-nums text-micro cursor-pointer',
                   vertDur === sec
-                    ? 'border-(--accent-violet) bg-(--accent-violet)/20 text-(--accent-violet-text) font-medium'
+                    ? 'border-(--accent-orange) bg-(--accent-orange)/20 text-(--accent-orange-text) font-medium'
                     : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
                 )}
               >
@@ -1641,9 +1685,9 @@ export function RenderExportPanel({
           placeholder="可选副标题（留空使用实测相机或通用骑行高光文案）"
           className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 text-xs"
         />
-        <label className="flex items-center justify-between gap-2 rounded-lg border border-(--accent-violet)/25 bg-[var(--surface-0)]/60 px-2.5 py-1.5 text-xs cursor-pointer select-none">
-          <span className="font-medium text-(--accent-violet-text)">
-            9:16 叠悬浮胶囊 HUD <span className="font-mono text-micro text-(--accent-violet-text)/75">(vertical_pill)</span>
+        <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)]/60 px-2.5 py-1.5 text-xs cursor-pointer select-none">
+          <span className="font-medium text-[var(--text-primary)]">
+            9:16 叠悬浮胶囊 HUD <span className="font-mono text-micro text-[var(--text-secondary)]">(vertical_pill)</span>
           </span>
           <span className="relative inline-flex items-center shrink-0">
             <input
@@ -1655,7 +1699,7 @@ export function RenderExportPanel({
               onChange={(e) => setVertUseHud(e.target.checked)}
               className="peer sr-only"
             />
-            <span className="h-4.5 w-8 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-violet) peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-(--accent-violet) after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-3.5" />
+            <span className="h-4.5 w-8 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-orange) peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-orange)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-3.5" />
           </span>
         </label>
         <button
@@ -1680,7 +1724,7 @@ export function RenderExportPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-(--accent-violet) py-2 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
         >
           <Smartphone className="size-3.5" />
           派生 9:16 竖屏高光 (vertical-vN.mp4)
@@ -1688,13 +1732,13 @@ export function RenderExportPanel({
       </div>
 
       {/* 高光片段 → VeloTrace 路线影片 */}
-      <div className="rounded-xl border border-(--accent-cyan)/30 bg-(--accent-cyan)/[0.05] p-3.5 space-y-2.5">
+      <div className="rounded-xl border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-cyan-text)">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
             <Clapperboard className="size-3.5" />
             高光片段 → VeloTrace 路线影片
           </span>
-          <span className="tabular-nums rounded-full bg-(--accent-cyan)/15 border border-(--accent-cyan)/30 px-2 py-0.5 text-micro text-(--accent-cyan-text)">
+          <span className="tabular-nums rounded-full bg-(--text-primary)/5 border border-[var(--border-default)] px-2 py-0.5 text-micro text-[var(--text-secondary)]">
             1920×1080 · 逐镜头
           </span>
         </div>
@@ -1719,7 +1763,7 @@ export function RenderExportPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-(--accent-cyan)/90 py-2 text-xs font-medium text-slate-950 hover:bg-(--accent-cyan) disabled:opacity-50 cursor-pointer"
+          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
         >
           <Clapperboard className="size-3.5" />
           {episode.gates?.gate_1_shotlist?.status === 'approved' ? '导出高光片段 (highlights-vN)' : '导出高光片段（需先通过闸门 1）'}
