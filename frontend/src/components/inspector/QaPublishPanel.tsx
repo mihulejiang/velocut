@@ -3,7 +3,7 @@ import { AlertTriangle, Camera, Check, CheckCircle2, ClipboardCopy, Download, Sp
 import type { CustomCoverRecord, EpisodeDetail, ExportRecord } from '../../types';
 import { api, mediaUrl } from '../../api';
 import { currentReviewPreview } from '../../review';
-import { cn, Select, StatusPill, StudioDialog } from '../ui';
+import { cn, EXPORT_KIND_GROUP, EXPORT_KIND_ORDER, SecondaryButton, Select, SelectOptions, StatusPill, StudioDialog } from '../ui';
 import { SuggestionBox } from '../SuggestionBox';
 
 const EXPORT_KIND_PRIORITY: Record<string, number> = {
@@ -344,7 +344,7 @@ export function QaPublishPanel({
               <span className="text-micro font-medium text-[var(--text-secondary)]">
                 发布文案预览（publish_kit.md）
               </span>
-              <button
+              <SecondaryButton
                 type="button"
                 onClick={async () => {
                   try {
@@ -356,11 +356,12 @@ export function QaPublishPanel({
                     onToast('剪贴板受限，请直接选中下方文案手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer shrink-0"
+                size="sm"
+                className="shrink-0"
               >
                 {copiedKit ? <Check className="size-3" /> : <ClipboardCopy className="size-3" />}
                 <span>{copiedKit ? '已复制' : '一键复制文案'}</span>
-              </button>
+              </SecondaryButton>
             </div>
             <pre className="studio-scroll max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-micro leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words m-0">
               {kitMdText}
@@ -393,11 +394,13 @@ export function QaPublishPanel({
               }}
               className="max-w-[165px] font-mono truncate"
             >
-              {sortedCoverExports.map((ex) => (
-                <option key={ex.filename} value={ex.filename}>
-                  {ex.filename}
-                </option>
-              ))}
+              <SelectOptions
+                items={sortedCoverExports}
+                getValue={(ex) => ex.filename}
+                getLabel={(ex) => ex.filename}
+                getGroup={(ex) => EXPORT_KIND_GROUP[ex.kind]}
+                groupOrder={EXPORT_KIND_ORDER}
+              />
             </Select>
           </div>
 

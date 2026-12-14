@@ -3,7 +3,7 @@ import { ArrowUp, Check, MessageSquarePlus, RotateCcw, X } from 'lucide-react';
 import { fmtTime } from '../api';
 import type { GateRecord } from '../types';
 import { formatSuggestions, useSuggestions, type Suggestion } from '../suggestions';
-import { cn, HoverInfo, StatusPill, StudioDialog } from './ui';
+import { cn, HoverInfo, SecondaryButton, StatusPill, StudioDialog } from './ui';
 
 export interface SuggestionAnchor {
   time_sec?: number;
@@ -294,17 +294,16 @@ export function SuggestionBox({
             >
               取消
             </button>
-            <button
+            <SecondaryButton
               type="button"
               disabled={busy}
               onClick={async () => {
                 setConfirmApproveOpen(false);
                 await runGate('approve', true);
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               仍然{approveLabel}
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       </StudioDialog>

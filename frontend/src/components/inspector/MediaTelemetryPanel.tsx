@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useState } from 'react';
 import { AlertTriangle, Ban, Crosshair, ExternalLink, Filter, FolderOpen, Gauge, Layers, Play, RefreshCw, RotateCcw, Save, Sparkles } from 'lucide-react';
 import type { EpisodeDetail, HudThemeMeta, VelotraceRecentActivity, VelotraceStatus } from '../../types';
 import { api, mediaUrl } from '../../api';
-import { cn, Select, StatusPill } from '../ui';
+import { cn, monthGroup, SecondaryButton, Select, SelectOptions, StatusPill } from '../ui';
 import { SubtitleEditor } from './SubtitleEditor';
 import { VisualHudSyncWidget } from './VisualHudSyncWidget';
 
@@ -302,14 +302,14 @@ export function MediaTelemetryPanel({
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[var(--text-primary)]">只读原片目录 & 风格备注</span>
-          <button
+          <SecondaryButton
             type="button"
             onClick={() => onRunAgent('media_inspector')}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] shrink-0 cursor-pointer"
+            className="shrink-0"
           >
             <Play className="size-3 fill-current" />
             重新体检
-          </button>
+          </SecondaryButton>
         </div>
 
         <div className="space-y-1">
@@ -410,14 +410,13 @@ export function MediaTelemetryPanel({
             >
               按标准平面继续编排
             </button>
-            <button
+            <SecondaryButton
               type="button"
               disabled={ffBusy}
               onClick={() => handleApplyFreeframePolicy('skip_freeframe')}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               跳过疑似 FreeFrame 片段继续
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       )}
@@ -757,16 +756,17 @@ export function MediaTelemetryPanel({
                     ? 'VeloTrace 暂不可达（可下方手工粘贴）'
                     : '暂无活动'}
                 </option>
-                {vtRecent.map((act) => {
-                  const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
-                  const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
-                  const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
-                  return (
-                    <option key={act.id} value={act.id}>
-                      {dateStr} · {act.name}（{km} km{elev}）
-                    </option>
-                  );
-                })}
+                <SelectOptions
+                  items={vtRecent}
+                  getValue={(act) => act.id}
+                  getLabel={(act) => {
+                    const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
+                    const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
+                    const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
+                    return `${dateStr} · ${act.name}（${km} km${elev}）`;
+                  }}
+                  getGroup={(act) => monthGroup(act.start_time)}
+                />
               </Select>
               <button
                 type="button"
@@ -825,7 +825,7 @@ export function MediaTelemetryPanel({
               浏览…
             </button>
           )}
-          <button
+          <SecondaryButton
             type="button"
             disabled={busy}
             onClick={async () => {
@@ -840,10 +840,10 @@ export function MediaTelemetryPanel({
                 setBusy(false);
               }
             }}
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shrink-0 cursor-pointer"
+            className="shrink-0"
           >
             解析遥测
-          </button>
+          </SecondaryButton>
         </div>
 
         {teleSummary && teleSummary.total_distance_km !== undefined && (
@@ -877,7 +877,7 @@ export function MediaTelemetryPanel({
                 <Crosshair className="size-3 text-[var(--text-secondary)]" />
                 车把码表放大校时 & 自动预估偏移
               </span>
-              <button
+              <SecondaryButton
                 type="button"
                 disabled={busy}
                 onClick={async () => {
@@ -897,10 +897,11 @@ export function MediaTelemetryPanel({
                     setBusy(false);
                   }
                 }}
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2 py-0.5 text-micro font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+                size="xs"
+                className="shrink-0"
               >
                 抽取码表特写并预估
-              </button>
+              </SecondaryButton>
             </div>
             {syncAssist ? (
               <div className="space-y-2">
@@ -1115,11 +1116,12 @@ export function MediaTelemetryPanel({
               value={hudStyle}
               onChange={(e) => onHudStyleChange(e.target.value)}
             >
-              {hudThemes.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.short_name}
-                </option>
-              ))}
+              <SelectOptions
+                items={hudThemes}
+                getValue={(t) => t.id}
+                getLabel={(t) => `${t.short_name}`}
+                getGroup={(t) => t.aspect}
+              />
             </Select>
             <button
               type="button"
@@ -1390,7 +1392,7 @@ export function MediaTelemetryPanel({
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-(--accent-emerald-text)">口播人声活跃段 (VAD)</span>
-            <button
+            <SecondaryButton
               type="button"
               disabled={busy}
               onClick={async () => {
@@ -1408,10 +1410,10 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer"
+              size="sm"
             >
               检测人声段
-            </button>
+            </SecondaryButton>
           </div>
           <label className="flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
             <input type="checkbox" checked={runWhisper} onChange={(e) => setRunWhisper(e.target.checked)} />
@@ -1437,7 +1439,7 @@ export function MediaTelemetryPanel({
         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-(--accent-amber-text)">多机位识别 & FFT 声纹互相关</span>
-            <button
+            <SecondaryButton
               type="button"
               disabled={busy}
               onClick={async () => {
@@ -1452,10 +1454,10 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] cursor-pointer"
+              size="sm"
             >
               识别并同步机位
-            </button>
+            </SecondaryButton>
           </div>
           {episode.multicam_sync ? (
             <div className="space-y-1 text-micro">
@@ -1486,7 +1488,7 @@ export function MediaTelemetryPanel({
             <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
               <div className="flex items-center justify-between gap-2 text-micro">
                 <span className="font-medium text-[var(--text-secondary)]">人工微调机位角色与偏移 (s)</span>
-                <button
+                <SecondaryButton
                   type="button"
                   disabled={mcBusy}
                   onClick={async () => {
@@ -1521,11 +1523,11 @@ export function MediaTelemetryPanel({
                       setMcBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-0.5 text-micro font-medium disabled:opacity-45 cursor-pointer"
+                  size="xs"
                 >
                   <Save className="size-2.5" />
                   {mcBusy ? '保存中…' : '保存微调'}
-                </button>
+                </SecondaryButton>
               </div>
               <div className="max-h-44 space-y-1 overflow-y-auto studio-scroll pr-0.5">
                 {clips.map((c: any) => {

@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Play, Save, Search, Trash2, Upload, VolumeX } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail } from '../../types';
 import { api, fmtTime, mediaUrl } from '../../api';
-import { cn, StudioDialog } from '../ui';
+import { cn, SecondaryButton, StudioDialog } from '../ui';
 import { WaveSurferTrack } from '../WaveSurferTrack';
 
 function extractDropSeconds(raw: unknown): number[] {
@@ -220,13 +220,13 @@ export function BgmLibraryPanel({
             <Upload className="size-3 shrink-0" />
             <span className="truncate">{selectedFile ? selectedFile.name : '点击选择本地音频文件…'}</span>
           </label>
-          <button
+          <SecondaryButton
             type="submit"
             disabled={uploading}
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+            className="shrink-0"
           >
             {uploading ? '导入中…' : '上传入库'}
-          </button>
+          </SecondaryButton>
         </div>
 
         {selectedFile && (
