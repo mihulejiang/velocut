@@ -253,35 +253,44 @@ dialog.studio-dialog::backdrop {
 }
 
 .node-shell {
+  --rim: var(--border-default);
   position: relative;
   border-radius: var(--radius-card);
   padding: 1.5px;
-  background: var(--border-default);
+  background: var(--rim);
   box-shadow: var(--shadow-node);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background-color 0.2s ease;
 }
 
 .node-shell:hover {
-  background: var(--border-strong);
+  --rim: var(--border-strong);
 }
 
 /* Status rims are flat colors (no gradients); the hue alone carries the state. */
 .node-shell[data-status="completed"] {
-  background: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
+  --rim: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
 }
 
 .node-shell[data-status="waiting_gate"] {
-  background: color-mix(in oklab, var(--accent-amber) 70%, transparent);
+  --rim: color-mix(in oklab, var(--accent-amber) 70%, transparent);
 }
 
 .node-shell[data-status="failed"] {
-  background: color-mix(in oklab, var(--accent-rose) 75%, transparent);
+  --rim: color-mix(in oklab, var(--accent-rose) 75%, transparent);
 }
 
 .node-shell[data-status="running"] {
+  --rim: transparent;
   overflow: hidden;
-  background: transparent;
   box-shadow: var(--shadow-node);
+}
+
+/* Gates are where the user decides: a second outer rim sets them apart by shape, not by hue alone. */
+.node-shell[data-kind="gate"] {
+  box-shadow:
+    0 0 0 3px var(--canvas-bg),
+    0 0 0 4.5px var(--rim),
+    var(--shadow-node);
 }
 
 /* Selection is an outer ring, so the rim keeps showing the node's status. Last so it wins over running's shadow. */
@@ -289,6 +298,14 @@ dialog.studio-dialog::backdrop {
   box-shadow:
     0 0 0 2px var(--accent-orange),
     0 0 0 5px color-mix(in oklab, var(--accent-orange) 16%, transparent),
+    var(--shadow-node);
+}
+
+.node-shell[data-kind="gate"][data-selected="true"] {
+  box-shadow:
+    0 0 0 3px var(--canvas-bg),
+    0 0 0 4.5px var(--rim),
+    0 0 0 6.5px var(--accent-orange),
     var(--shadow-node);
 }
 

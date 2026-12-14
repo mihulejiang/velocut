@@ -12,6 +12,8 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStore,
+  useViewport,
   type Edge,
   type Node,
   type NodeChange,
@@ -104,50 +106,85 @@ function AnimatedBeamEdge({
 }
 
 /* ==========================================================================
-   Custom Rich Multimedia Workflow Nodes
+   Workflow nodes (DESIGN.md · Layout): a node shows its stage name, one key
+   figure and its state. Details, secondary figures and actions live in the
+   inspector drawer; the single-run button appears on hover, focus or selection.
+   Source media and the finished preview keep their picture: the footage leads.
    ========================================================================== */
+function NodeHeader({
+  step,
+  icon,
+  title,
+  sub,
+  right,
+}: {
+  step?: string;
+  icon: React.ReactNode;
+  title: string;
+  sub?: string;
+  right: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 px-3.5 pt-3">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="inline-flex size-7 items-center justify-center rounded-lg bg-(--text-primary)/6 text-[var(--text-secondary)] shrink-0">
+          {icon}
+        </span>
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            {step && <span className="tabular-nums text-xs text-[var(--text-muted)]">{step}</span>}
+            <span title={title} className="text-sm font-medium text-[var(--text-primary)] truncate">{title}</span>
+          </div>
+          {sub && <div className="text-xs text-[var(--text-muted)] truncate">{sub}</div>}
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">{right}</div>
+    </div>
+  );
+}
+
+/** One key figure on the left, its qualifier or state on the right. */
+function NodeMetric({ value, aside }: { value: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-2 text-sm">
+      <span className="tabular-nums text-[var(--text-primary)] truncate">{value}</span>
+      {aside && <span className="text-xs shrink-0">{aside}</span>}
+    </div>
+  );
+}
+
 function InputMediaNode({ data, selected }: NodeProps) {
   const ep = data.episode as EpisodeDetail | null;
   const clips = ep?.media_inventory?.clips || [];
   const sheets = (ep?.contact_sheets || []).slice(0, 4);
   const totalSec = ep?.media_inventory?.episode_config?.total_duration_sec || 0;
-  const spec = clips[0] ? `${clips[0].width}×${clips[0].height} · ${String(clips[0].r_frame_rate || '24').split('/')[0]}fps` : '待扫描';
 
   return (
     <div className="node-shell w-[268px]" data-selected={selected ? 'true' : 'false'} data-status={clips.length ? 'completed' : 'idle'}>
       <div className="node-inner">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--node-header-bg)] px-3.5 py-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-(--text-muted)/15 text-[var(--text-primary)]">
-              <Film className="size-3.5" />
+        <NodeHeader
+          icon={<Film className="size-4" />}
+          title="原始素材 & 遥测输入"
+          sub="只读原片"
+          right={
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
+              <Lock className="size-3" />只读
             </span>
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-[var(--text-primary)] truncate">原始素材 & 遥测输入</div>
-              <div className="text-micro font-mono text-[var(--text-muted)] truncate">只读原片</div>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-(--accent-emerald)/10 border border-(--accent-emerald)/20 px-1.5 py-0.5 text-xs text-(--accent-emerald-text)">
-            <Lock className="size-2.5" />只读
-          </span>
-        </div>
-
-        <div className="p-3 space-y-2.5">
+          }
+        />
+        <div className="p-3.5 pt-3 space-y-3">
           {sheets.length > 0 ? (
-            <div className="grid grid-cols-2 gap-1.5 rounded-lg overflow-hidden">
+            <div className="grid grid-cols-2 gap-1.5">
               {sheets.map((s) => (
-                <div key={s.name} className="relative aspect-video bg-black/50 overflow-hidden rounded-lg border border-white/5">
-                  <img
-                    src={mediaUrl(s.rel_path)}
-                    alt={s.name}
-                    width={160}
-                    height={90}
-                    loading="lazy"
-                    className="size-full object-cover"
-                  />
-                  <span className="absolute bottom-1 start-1 rounded-full bg-black/70 px-1 text-micro tabular-nums text-white/90">
-                    {s.name.replace('.jpg', '')}
-                  </span>
-                </div>
+                <img
+                  key={s.name}
+                  src={mediaUrl(s.rel_path)}
+                  alt={s.name}
+                  width={160}
+                  height={90}
+                  loading="lazy"
+                  className="aspect-video w-full rounded-md object-cover bg-[var(--preview-surround)]"
+                />
               ))}
             </div>
           ) : (
@@ -155,25 +192,18 @@ function InputMediaNode({ data, selected }: NodeProps) {
               点击配置素材目录并运行体检
             </div>
           )}
-
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="tabular-nums font-medium text-[var(--text-primary)]">{clips.length} 段 · {fmtTime(totalSec)}</span>
-            <span className="tabular-nums text-xs text-[var(--text-muted)]">{spec}</span>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg bg-[var(--surface-0)]/65 border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-              <Sparkles className="size-3 text-(--accent-orange-text)" />
-              <span>{ep?.video_mode_meta?.short_name || 'SAFA 高光'}</span>
-            </span>
-            <span className={ep?.use_hud ? 'text-(--accent-orange-text) font-medium' : 'text-[var(--text-muted)]'}>
-              {ep?.use_hud
-                ? ep?.hud_sync?.verified
-                  ? `${ep?.video_mode_meta?.hud_style === 'velon_peloton' || ep?.video_mode_meta?.hud_style === 'kom_race' ? 'Velon HUD' : 'HUD'} ✓`
-                  : '待双点校时'
-                : ep?.video_mode_meta?.badge || '16:9'}
-            </span>
-          </div>
+          <NodeMetric
+            value={`${clips.length} 段 · ${fmtTime(totalSec)}`}
+            aside={
+              ep?.use_hud ? (
+                ep?.hud_sync?.verified ? (
+                  <span className="text-(--accent-emerald-text)">HUD 已校时</span>
+                ) : (
+                  <span className="text-(--accent-amber-text)">HUD 待校时</span>
+                )
+              ) : undefined
+            }
+          />
         </div>
       </div>
       <Handle type="source" position={Position.Right} />
@@ -185,197 +215,128 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   const agent = data.agent as AgentRecord;
   const ep = data.episode as EpisodeDetail | null;
   const onRun = data.onRunAgent as (agentId: string) => void;
+  const targetTop = Boolean(data.targetTop);
   const running = agent.status === 'running';
 
-  const metaMap: Record<
-    string,
-    { step: string; icon: React.ReactNode; accent: string; body: React.ReactNode }
-  > = {
+  const metaMap: Record<string, { step: string; icon: React.ReactNode; metric: React.ReactNode }> = {
     media_inspector: {
       step: '01',
-      icon: <Activity className="size-3.5" />,
-      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
-      body: (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--text-secondary)]">接触表 & 风噪窗</span>
-            <span className="tabular-nums text-[var(--text-primary)]">{ep?.contact_sheets?.length || 0} 张</span>
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--text-secondary)]">FreeFrame 核查</span>
-            {!ep?.media_inventory ? (
+      icon: <Activity className="size-4" />,
+      metric: (
+        <NodeMetric
+          value={`接触表 ${ep?.contact_sheets?.length || 0} 张`}
+          aside={
+            !ep?.media_inventory ? (
               <span className="text-[var(--text-muted)]">待体检</span>
             ) : ep.media_inventory.episode_config?.freeframe_detected ? (
               ep.freeframe_policy === 'continue_flat' ? (
-                <span className="text-(--accent-emerald-text)">已放行 · 平面</span>
+                <span className="text-(--accent-emerald-text)">FreeFrame 按平面放行</span>
               ) : ep.freeframe_policy === 'skip_freeframe' ? (
-                <span className="text-(--accent-emerald-text)">已放行 · 跳FF</span>
+                <span className="text-(--accent-emerald-text)">FreeFrame 已跳过</span>
               ) : (
-                <span className="text-(--accent-amber-text)">待选处理策略</span>
+                <span className="text-(--accent-amber-text)">FreeFrame 待选策略</span>
               )
             ) : (
-              <span className="text-(--accent-emerald-text)">机内直出 ✓</span>
-            )}
-          </div>
-        </div>
+              <span className="text-[var(--text-muted)]">机内直出</span>
+            )
+          }
+        />
       ),
     },
     visual_director: {
       step: '02',
-      icon: <Clapperboard className="size-3.5" />,
-      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
-      body: (() => {
-        const shots = ep?.shotlist?.shots || [];
-        const total = shots.reduce((s, x) => s + Math.max(0.5, (x.end_sec || 0) - (x.start_sec || 0)), 0) || 1;
-        // One brand ramp for the acts (DESIGN.md: at most 2 ramps per panel).
-        const colors = [90, 62, 42, 26].map((p) => `color-mix(in oklab, var(--accent-orange) ${p}%, transparent)`);
-        const acts = Array.from(new Set(shots.map((s) => s.act || 'Act')));
-        return (
-          <div className="space-y-2">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-(--text-primary)/5 gap-[1px]">
-              {shots.length > 0 ? (
-                shots.map((s) => {
-                  const pct = (Math.max(0.5, (s.end_sec || 0) - (s.start_sec || 0)) / total) * 100;
-                  const c = colors[Math.max(0, acts.indexOf(s.act || 'Act')) % colors.length];
-                  return <span key={s.shot_id} style={{ width: `${pct}%`, background: c }} className="h-full" />;
-                })
-              ) : (
-                <span className="w-full bg-(--text-muted)/40" />
-              )}
-            </div>
-            <div className="flex items-center justify-between text-xs tabular-nums">
-              <span className="text-[var(--text-primary)]">{shots.length} 镜 · {fmtTime(ep?.shotlist?.actual_total_sec)}</span>
-              <span className="text-(--accent-emerald-text)">1.0x 原速</span>
-            </div>
-          </div>
-        );
-      })(),
+      icon: <Clapperboard className="size-4" />,
+      metric: (
+        <NodeMetric
+          value={`${ep?.shotlist?.shots?.length || 0} 镜 · ${fmtTime(ep?.shotlist?.actual_total_sec)}`}
+          aside={<span className="text-[var(--text-muted)]">1.0x 原速</span>}
+        />
+      ),
     },
     music_architect: {
       step: '03',
-      icon: <Music className="size-3.5" />,
-      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
-      body: (() => {
-        const rms: number[] = (ep?.beats_summary?.rms_1s_db || []).slice(0, 22);
-        const hasRms = rms.length > 0;
-        const bars = hasRms
-          ? rms.map((v) => Math.max(18, Math.min(100, ((v + 38) / 24) * 100)))
-          : [18, 22, 20, 24, 22, 18, 20, 24, 20, 18, 22, 20, 18, 22, 20, 18, 20, 18];
-        return (
-          <div className="space-y-2">
-            <div className="flex items-end gap-[2px] h-7 px-1 rounded-lg bg-[var(--surface-0)]/65 py-1">
-              {bars.map((h, i) => (
-                <span
-                  key={i}
-                  style={{ height: `${h}%` }}
-                  className={cn(
-                    'flex-1 rounded-full',
-                    hasRms
-                      ? i > 12
-                        ? 'bg-(--accent-orange)/80'
-                        : 'bg-(--text-primary)/35'
-                      : 'bg-(--text-muted)/25'
-                  )}
-                />
-              ))}
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="truncate text-[var(--text-primary)] font-medium">
-                {ep?.beats_summary?.track || ep?.shotlist?.bgm?.track || '待匹配曲目'}
-              </span>
-              <span className="tabular-nums text-[var(--text-secondary)] shrink-0 ms-2">
-                {ep?.beats_summary?.bpm ? `${ep.beats_summary.bpm} BPM` : '—'}
-              </span>
-            </div>
-          </div>
-        );
-      })(),
+      icon: <Music className="size-4" />,
+      metric: (
+        <NodeMetric
+          value={ep?.beats_summary?.track || ep?.shotlist?.bgm?.track || '待匹配曲目'}
+          aside={
+            <span className="tabular-nums text-[var(--text-muted)]">
+              {ep?.beats_summary?.bpm ? `${ep.beats_summary.bpm} BPM` : '—'}
+            </span>
+          }
+        />
+      ),
     },
     render_engineer: {
       step: '04',
-      icon: <Sliders className="size-3.5" />,
-      accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
-      body: (
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 flex-1 rounded-full bg-(--accent-orange)/70" />
-            <span className="h-2 flex-1 rounded-full bg-(--accent-orange)/35" />
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[var(--text-secondary)] truncate">
-              {ep?.video_mode === 'kom_descent'
-                ? 'KOM 原声主导 · 剖面 HUD'
-                : ep?.video_mode === 'touring_story'
-                ? `${(ep?.route_intro_sec ?? 6.5).toFixed(1)}s 轨迹开场 · 片尾账单`
-                : ep?.video_mode === 'voiceover_guide'
-                ? '口播闪避 · SRT 压制'
-                : ep?.video_mode === 'vertical_sprint'
-                ? '9:16 竖屏快切'
-                : ep?.video_mode === 'group_multicam'
-                ? '多机位声纹混剪'
-                : '通透 HDR · 零假 ND'}
-            </span>
-            <span className="tabular-nums text-[var(--text-primary)] shrink-0 ms-1">-14 LUFS</span>
-          </div>
-        </div>
+      icon: <Sliders className="size-4" />,
+      metric: (
+        <NodeMetric
+          value={
+            ep?.video_mode === 'kom_descent'
+              ? 'KOM 原声主导 · 剖面 HUD'
+              : ep?.video_mode === 'touring_story'
+              ? `${(ep?.route_intro_sec ?? 6.5).toFixed(1)}s 轨迹开场 · 片尾账单`
+              : ep?.video_mode === 'voiceover_guide'
+              ? '口播闪避 · SRT 压制'
+              : ep?.video_mode === 'vertical_sprint'
+              ? '9:16 竖屏快切'
+              : ep?.video_mode === 'group_multicam'
+              ? '多机位声纹混剪'
+              : '通透 HDR · 零假 ND'
+          }
+          aside={<span className="tabular-nums text-[var(--text-muted)]">-14 LUFS</span>}
+        />
       ),
     },
   };
 
-  const info = metaMap[agent.id] || {
-    step: '00',
-    icon: <Sparkles className="size-3.5" />,
-    accent: 'text-[var(--text-secondary)] bg-(--text-primary)/6',
-    body: null,
-  };
+  const info = metaMap[agent.id] || { step: '00', icon: <Sparkles className="size-4" />, metric: null };
 
   return (
-    <div className="node-shell w-[300px]" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
-      <Handle type="target" position={Position.Left} />
+    <div className="node-shell group w-[320px]" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
+      <Handle type="target" position={targetTop ? Position.Top : Position.Left} />
       <div className="node-inner">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--node-header-bg)] px-3.5 py-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={cn('inline-flex size-6 items-center justify-center rounded-lg shrink-0', info.accent)}>
-              {info.icon}
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="tabular-nums text-xs font-medium text-[var(--text-muted)]">{info.step}</span>
-                <span title={agent.name} className="text-xs font-medium text-[var(--text-primary)] truncate">{agent.title}</span>
-              </div>
-            </div>
-          </div>
-          <StatusPill status={agent.status} />
-        </div>
-
-        <div className="p-3 space-y-2.5">
-          {info.body}
-
+        <NodeHeader
+          step={info.step}
+          icon={info.icon}
+          title={agent.title}
+          right={
+            <>
+              {!running && (
+                <button
+                  type="button"
+                  disabled={!ep}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRun(agent.id);
+                  }}
+                  aria-label={`单独运行 ${agent.title}`}
+                  title="单独运行"
+                  className={cn(
+                    'nodrag nopan inline-flex h-6 items-center justify-center overflow-hidden rounded-md text-[var(--text-secondary)] enabled:hover:border-[var(--border-strong)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer',
+                    'w-0 border-0 group-hover:w-6 group-hover:border focus-visible:w-6 focus-visible:border border-[var(--border-default)]',
+                    selected && 'w-6 border'
+                  )}
+                >
+                  <Play className="size-3 fill-current" />
+                </button>
+              )}
+              <StatusPill status={agent.status} />
+            </>
+          }
+        />
+        <div className="p-3.5 pt-3">
           {running ? (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="truncate text-(--accent-orange-text)">{agent.summary}</span>
-                <span className="tabular-nums text-(--accent-orange-text) ms-2">{agent.percent}%</span>
+                <span className="tabular-nums text-(--accent-orange-text)">{agent.percent}%</span>
               </div>
               <progress className="studio-progress" value={agent.percent} max={100} aria-label={agent.title} />
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-xs text-[var(--text-muted)] truncate">{agent.summary}</span>
-              <button
-                type="button"
-                disabled={!ep}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRun(agent.id);
-                }}
-                aria-label={`单独运行 ${agent.title}`}
-                className="nodrag nopan inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)]/70 px-2 py-1 text-xs font-medium text-[var(--text-primary)] enabled:hover:border-[var(--border-strong)] disabled:opacity-40 transition shrink-0 enabled:cursor-pointer"
-              >
-                <Play className="size-2.5 fill-current" />
-                运行
-              </button>
-            </div>
+            info.metric
           )}
         </div>
       </div>
@@ -393,44 +354,40 @@ function GateFlowNode({ data, selected }: NodeProps) {
 
   return (
     <div
-      className="node-shell w-[220px]"
+      className="node-shell w-[260px]"
+      data-kind="gate"
       data-selected={selected ? 'true' : 'false'}
       data-status={nodeStatus}
+      title="核验分镜叙事、1.0x 原速与强拍对齐后放行渲染"
     >
       <Handle type="target" position={Position.Left} />
-      <div className="node-inner p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-amber-text)">
-            <ShieldCheck className="size-3.5" />
-            闸门 1 · 人工审批
-          </span>
-          <StatusPill status={gate?.status || 'not_started'} />
+      <div className="node-inner">
+        <NodeHeader
+          icon={<ShieldCheck className="size-4" />}
+          title="闸门 1 · 人工审批"
+          right={<StatusPill status={gate?.status || 'not_started'} />}
+        />
+        <div className="p-3.5 pt-3">
+          {!approved ? (
+            <button
+              type="button"
+              disabled={!hasShotlist}
+              title={!hasShotlist ? '请先生成分镜单后再批准' : undefined}
+              onClick={(e) => {
+                e.stopPropagation();
+                onQuickApprove();
+              }}
+              className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 enabled:hover:bg-(--accent-emerald) text-slate-950 py-1.5 text-sm font-medium disabled:opacity-40 transition enabled:cursor-pointer"
+            >
+              <Check className="size-4" />
+              {hasShotlist ? '批准分镜单' : '待生成分镜'}
+            </button>
+          ) : (
+            <NodeMetric value={`${data.shotCount as number} 镜已放行`} aside={<span className="text-[var(--text-muted)]">可进入渲染</span>} />
+          )}
         </div>
-        <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-          核验分镜叙事、1.0x 原速与强拍对齐后放行渲染
-        </p>
-        {!approved ? (
-          <button
-            type="button"
-            disabled={!hasShotlist}
-            title={!hasShotlist ? '请先生成分镜单后再批准' : undefined}
-            onClick={(e) => {
-              e.stopPropagation();
-              onQuickApprove();
-            }}
-            className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-emerald)/90 enabled:hover:bg-(--accent-emerald) text-slate-950 py-1.5 text-xs font-medium disabled:opacity-40 transition enabled:cursor-pointer"
-          >
-            <Check className="size-3.5" />
-            {hasShotlist ? '批准分镜单' : '待生成分镜'}
-          </button>
-        ) : (
-          <div className="flex items-center gap-1.5 text-xs text-(--accent-emerald-text)">
-            <CheckCircle2 className="size-3.5 shrink-0" />
-            <span className="truncate">已授权进入渲染阶段</span>
-          </div>
-        )}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Bottom} />
     </div>
   );
 }
@@ -443,80 +400,55 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
   const latest = currentReviewPreview(ep) ?? exports[exports.length - 1];
   const thumb = latest?.qa_frames?.[0]?.rel_path || latest?.qa_report?.qa_frames?.[0]?.rel_path || '';
   const lufs = latest?.qa_report?.loudness?.integrated_lufs;
-  const vMeta = latest?.qa_report?.video;
   const gate2 = ep?.gates?.gate_2_preview;
 
   return (
-    <div className="node-shell w-[300px]" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
+    <div className="node-shell w-[300px]" data-kind="gate" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
       <Handle type="target" position={Position.Left} />
       <div className="node-inner">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--node-header-bg)] px-3.5 py-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex size-6 items-center justify-center rounded-lg bg-(--accent-emerald)/15 text-(--accent-emerald-text) shrink-0">
-              <CheckCircle2 className="size-3.5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="tabular-nums text-xs font-medium text-[var(--text-muted)]">05</span>
-                <span className="text-xs font-medium text-[var(--text-primary)] truncate">QA 质检 & 成片监看</span>
-              </div>
-              <div className="text-micro font-mono text-[var(--text-muted)] truncate">闸门 2 · 终版交付</div>
-            </div>
-          </div>
-          <StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />
-        </div>
-
-        <div className="p-3 space-y-2.5">
-          <div className="group relative aspect-video w-full overflow-hidden rounded-lg border border-white/10 bg-black">
+        <NodeHeader
+          step="05"
+          icon={<CheckCircle2 className="size-4" />}
+          title="QA 质检 & 成片监看"
+          sub="闸门 2 · 终版交付"
+          right={<StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />}
+        />
+        <div className="p-3.5 pt-3 space-y-3">
+          <div className="group relative aspect-video w-full overflow-hidden rounded-lg bg-[var(--preview-surround)]">
             {thumb ? (
               <img
                 src={mediaUrl(thumb)}
                 alt={latest?.filename || '成片预览'}
                 width={320}
                 height={180}
-                className="size-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                className="size-full object-cover"
               />
             ) : (
-              <div className="flex size-full items-center justify-center text-xs text-(--text-muted)">等待渲染生成预览</div>
+              <div className="flex size-full items-center justify-center text-xs text-[var(--text-muted)]">等待渲染生成预览</div>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
             {latest && (
-              <>
-                <span className="absolute top-2 start-2 rounded-lg bg-black/70 border border-white/15 px-1.5 py-0.5 text-xs font-mono text-white">
-                  {latest.filename}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenTimeline();
-                  }}
-                  className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-(--text-primary)/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
-                  aria-label="进入影院时间线播放"
-                >
-                  <Play className="size-4 fill-current translate-x-[1px]" />
-                </button>
-                <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-xs font-mono text-white/90">
-                  <span>{vMeta?.width ? `${vMeta.width}×${vMeta.height} · ${vMeta.fps || 24}fps` : `${latest.size_mb} MB`}</span>
-                  <span className="text-(--accent-emerald-text)">{lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版本`}</span>
-                </div>
-              </>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTimeline();
+                }}
+                className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-(--text-primary)/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
+                aria-label="进入影院时间线播放"
+                title="在影院时间线中播放"
+              >
+                <Play className="size-4 fill-current translate-x-[1px]" />
+              </button>
             )}
           </div>
-
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-[var(--text-secondary)] truncate">共 {exports.length} 版导出 · 点击展开 QA 与发布包</span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTimeline();
-              }}
-              className="nodrag nopan text-[var(--accent-orange)] hover:underline font-medium shrink-0 cursor-pointer"
-            >
-              影院精剪 →
-            </button>
-          </div>
+          <NodeMetric
+            value={latest ? latest.filename : '尚无导出'}
+            aside={
+              <span className="tabular-nums text-[var(--text-muted)]">
+                {lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版`}
+              </span>
+            }
+          />
         </div>
       </div>
     </div>
@@ -568,7 +500,7 @@ function CanvasDock({
       </button>
       <button
         type="button"
-        onClick={() => fitView({ padding: 0.16, duration: 300 })}
+        onClick={() => fitView({ ...FIT_VIEW, duration: 300 })}
         aria-label="自适应画布"
         className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
@@ -617,6 +549,21 @@ function CanvasDock({
   );
 }
 
+const FIT_VIEW = { padding: 0.08 };
+
+/** True when some node lies outside the visible pane, i.e. the MiniMap is worth showing. */
+function useNodesOverflow(nodes: Node[]) {
+  const { getNodesBounds } = useReactFlow();
+  const { x, y, zoom } = useViewport();
+  const width = useStore((s) => s.width);
+  const height = useStore((s) => s.height);
+  if (!width || !height || !nodes.length) return false;
+  const b = getNodesBounds(nodes);
+  const left = b.x * zoom + x;
+  const top = b.y * zoom + y;
+  return left < 0 || top < 0 || left + b.width * zoom > width || top + b.height * zoom > height;
+}
+
 function WorkflowCanvasInner({
   episode,
   selectedNode,
@@ -658,58 +605,61 @@ function WorkflowCanvasInner({
     return m;
   }, [episode]);
 
+  // Two rows (DESIGN.md · Layout): prepare on top, produce and deliver below,
+  // so the whole flow fits a 1440×900 screen at zoom ≥ 0.9.
   const nodes: Node[] = useMemo(
     () => [
       {
         id: 'input_media',
         type: 'inputMedia',
-        position: { x: 20, y: 155 },
+        position: { x: 0, y: 0 },
         selected: selectedNode === 'input_media',
         data: { episode },
       },
       {
         id: 'media_inspector',
         type: 'agentNode',
-        position: { x: 332, y: 35 },
+        position: { x: 308, y: 0 },
         selected: selectedNode === 'media_inspector',
         data: { agent: agentMap.media_inspector, episode, onRunAgent },
       },
       {
         id: 'music_architect',
         type: 'agentNode',
-        position: { x: 332, y: 265 },
+        position: { x: 308, y: 150 },
         selected: selectedNode === 'music_architect',
         data: { agent: agentMap.music_architect, episode, onRunAgent },
       },
       {
         id: 'visual_director',
         type: 'agentNode',
-        position: { x: 676, y: 150 },
+        position: { x: 668, y: 75 },
         selected: selectedNode === 'visual_director',
         data: { agent: agentMap.visual_director, episode, onRunAgent },
       },
       {
         id: 'gate_1_shotlist',
         type: 'gateNode',
-        position: { x: 1020, y: 170 },
+        position: { x: 1028, y: 75 },
         selected: selectedNode === 'gate_1_shotlist',
         data: {
           gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
           hasShotlist: Boolean(episode?.shotlist?.shots?.length),
+          shotCount: episode?.shotlist?.shots?.length || 0,
           onQuickApprove: onQuickApproveGate1,
         },
       },
       {
         id: 'render_engineer',
         type: 'agentNode',
-        position: { x: 1284, y: 150 },
+        position: { x: 668, y: 400 },
         selected: selectedNode === 'render_engineer',
-        data: { agent: agentMap.render_engineer, episode, onRunAgent },
+        data: { agent: agentMap.render_engineer, episode, onRunAgent, targetTop: true },
       },
       {
         id: 'qa_publisher',
         type: 'outputPreview',
-        position: { x: 1628, y: 100 },
+        position: { x: 1028, y: 330 },
         selected: selectedNode === 'qa_publisher',
         data: { agent: agentMap.qa_publisher, episode, onOpenTimeline },
       },
@@ -735,6 +685,8 @@ function WorkflowCanvasInner({
     () => nodes.map((n) => (measured[n.id] ? { ...n, measured: measured[n.id] } : n)),
     [nodes, measured]
   );
+
+  const overflowing = useNodesOverflow(sizedNodes);
 
   const edges: Edge[] = useMemo(() => {
     const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
@@ -801,7 +753,7 @@ function WorkflowCanvasInner({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         fitView
-        fitViewOptions={{ padding: 0.08 }}
+        fitViewOptions={FIT_VIEW}
         minZoom={0.35}
         maxZoom={1.6}
         nodesDraggable={false}
@@ -811,7 +763,7 @@ function WorkflowCanvasInner({
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.25} color="var(--canvas-dot)" />
-        <MiniMap
+        {overflowing && <MiniMap
           position="bottom-left"
           nodeStrokeWidth={3}
           maskColor="color-mix(in oklab, var(--canvas-bg) 40%, transparent)"
@@ -822,7 +774,7 @@ function WorkflowCanvasInner({
           }}
           nodeStrokeColor="var(--border-strong)"
           style={{ width: 168, height: 100 }}
-        />
+        />}
       </ReactFlow>
 
       <CanvasDock
