@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Clapperboard, Disc3, FolderOpen, Gauge, Layers, Save, ShieldAlert, SlidersHorizontal, Smartphone, Volume2, Zap } from 'lucide-react';
 import type { BgmTrack, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../../types';
 import { api, mediaUrl } from '../../api';
-import { cn, Select, StatusPill, StudioDialog } from '../ui';
+import { cn, EXPORT_KIND_GROUP, EXPORT_KIND_ORDER, SecondaryButton, Select, SelectOptions, StatusPill, StudioDialog } from '../ui';
 import { SubtitleEditor } from './SubtitleEditor';
 
 function rgbaToHex(rgba: unknown, fallback = '#ff5a1f'): string {
@@ -631,7 +631,7 @@ export function RenderExportPanel({
             </div>
 
             <div className="flex justify-end">
-              <button
+              <SecondaryButton
                 type="button"
                 disabled={busy}
                 onClick={async () => {
@@ -646,11 +646,10 @@ export function RenderExportPanel({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
               >
                 <Save className="size-3" />
                 保存 HUD 预设
-              </button>
+              </SecondaryButton>
             </div>
           </div>
         </details>
@@ -817,7 +816,7 @@ export function RenderExportPanel({
             )}
 
             <div className="flex justify-end">
-              <button
+              <SecondaryButton
                 type="button"
                 disabled={busy}
                 onClick={async () => {
@@ -832,11 +831,10 @@ export function RenderExportPanel({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1 text-xs font-medium text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
               >
                 <Save className="size-3" />
                 保存音频预设
-              </button>
+              </SecondaryButton>
             </div>
           </div>
         </details>
@@ -984,11 +982,12 @@ export function RenderExportPanel({
               value={hudStyle}
               onChange={(e) => onHudStyleChange(e.target.value)}
             >
-              {hudThemes.map((t) => (
-                <option key={t.id} value={t.id}>
-                  HUD: {t.short_name}
-                </option>
-              ))}
+              <SelectOptions
+                items={hudThemes}
+                getValue={(t) => t.id}
+                getLabel={(t) => `HUD: ${t.short_name}`}
+                getGroup={(t) => t.aspect}
+              />
             </Select>
             <button
               type="button"
@@ -1474,13 +1473,13 @@ export function RenderExportPanel({
         >
           {isVerticalMode ? '渲染 9:16 竖屏预览 (vertical-vN)' : '渲染 720p 预览版 (vN)'}
         </button>
-        <button
+        <SecondaryButton
           type="button"
           onClick={() => setFinalConfirmOpen(true)}
-          className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+          className="py-2.5"
         >
           {finalLabel}
-        </button>
+        </SecondaryButton>
       </div>
       <StudioDialog
         open={finalConfirmOpen}
@@ -1542,11 +1541,13 @@ export function RenderExportPanel({
               onChange={(e) => setRemuxSource(e.target.value)}
               className="font-mono truncate"
             >
-              {episode.exports.map((ex) => (
-                <option key={ex.filename} value={ex.filename}>
-                  {ex.filename} ({ex.size_mb}MB)
-                </option>
-              ))}
+              <SelectOptions
+                items={episode.exports}
+                getValue={(ex) => ex.filename}
+                getLabel={(ex) => `${ex.filename} (${ex.size_mb}MB)`}
+                getGroup={(ex) => EXPORT_KIND_GROUP[ex.kind]}
+                groupOrder={EXPORT_KIND_ORDER}
+              />
             </Select>
             <Select
               aria-label="选择替换 BGM 曲目"
@@ -1555,11 +1556,12 @@ export function RenderExportPanel({
               onChange={(e) => setRemuxBgm(e.target.value)}
               className="truncate"
             >
-              {bgmTracks.map((t) => (
-                <option key={t.filename} value={t.filename}>
-                  {t.title} — {t.artist}
-                </option>
-              ))}
+              <SelectOptions
+                items={bgmTracks}
+                getValue={(t) => t.filename}
+                getLabel={(t) => `${t.title} — ${t.artist}`}
+                getGroup={(t) => t.scene_name}
+              />
             </Select>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1587,7 +1589,7 @@ export function RenderExportPanel({
                 </label>
               )}
             </div>
-            <button
+            <SecondaryButton
               type="button"
               disabled={remuxBusy || !remuxSource}
               onClick={async () => {
@@ -1612,10 +1614,10 @@ export function RenderExportPanel({
                   setRemuxBusy(false);
                 }
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+              className="shrink-0"
             >
               {remuxBusy ? '无损重封装中…' : '秒级无损换曲 (vN+1)'}
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       )}
@@ -1702,7 +1704,7 @@ export function RenderExportPanel({
             <span className="h-4.5 w-8 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-orange) peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-orange)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-3.5" />
           </span>
         </label>
-        <button
+        <SecondaryButton
           type="button"
           disabled={busy}
           onClick={async () => {
@@ -1724,11 +1726,11 @@ export function RenderExportPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+          className="w-full gap-1.5 py-2"
         >
           <Smartphone className="size-3.5" />
           派生 9:16 竖屏高光 (vertical-vN.mp4)
-        </button>
+        </SecondaryButton>
       </div>
 
       {/* 高光片段 → VeloTrace 路线影片 */}
@@ -1748,7 +1750,7 @@ export function RenderExportPanel({
             ? ` 已按核验偏移 ${Number(episode.hud_sync.offset_sec ?? 0) >= 0 ? '+' : ''}${Number(episode.hud_sync.offset_sec ?? 0).toFixed(1)}s 校正时间。`
             : ' 本期还没完成 HUD 双事件点校时，按相机时钟导出，VeloTrace 里可能需要手动调偏移。'}
         </p>
-        <button
+        <SecondaryButton
           type="button"
           disabled={busy || episode.gates?.gate_1_shotlist?.status !== 'approved'}
           title={episode.gates?.gate_1_shotlist?.status !== 'approved' ? '需先通过闸门 1（分镜审批）' : undefined}
@@ -1763,11 +1765,11 @@ export function RenderExportPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-3)] py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
+          className="w-full gap-1.5 py-2"
         >
           <Clapperboard className="size-3.5" />
           {episode.gates?.gate_1_shotlist?.status === 'approved' ? '导出高光片段 (highlights-vN)' : '导出高光片段（需先通过闸门 1）'}
-        </button>
+        </SecondaryButton>
         {(episode.highlight_exports ?? []).slice(0, 3).map((h) => (
           <div
             key={h.name}

@@ -30,7 +30,7 @@ import {
   shotlistContentSig,
   shotlistHistoryReducer,
 } from '../../shotlistHistory';
-import { cn, MoreMenu, Select } from '../ui';
+import { CLIP_TIER_GROUP, CLIP_TIER_ORDER, cn, MoreMenu, SecondaryButton, Select, SelectOptions } from '../ui';
 import { RawClipPreview } from './RawClipPreview';
 import { SuggestionBox } from '../SuggestionBox';
 
@@ -381,7 +381,7 @@ export function ShotlistGatePanel({
             >
               按标准平面继续编排
             </button>
-            <button
+            <SecondaryButton
               type="button"
               disabled={busy}
               onClick={async () => {
@@ -397,10 +397,9 @@ export function ShotlistGatePanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 cursor-pointer"
             >
               跳过疑似 FreeFrame 片段继续
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       )}
@@ -426,13 +425,13 @@ export function ShotlistGatePanel({
             >
               重新加载
             </button>
-            <button
+            <SecondaryButton
               type="button"
               onClick={() => setExternalUpdatePending(false)}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] px-2 py-1 text-micro text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+              size="sm"
             >
               保留本地编辑
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       )}
@@ -445,11 +444,12 @@ export function ShotlistGatePanel({
           aria-label="选择强拍对齐 BGM"
           className="min-w-40 flex-1"
         >
-          {bgmTracks.map((t) => (
-            <option key={t.filename} value={t.filename}>
-              {t.title} — {t.artist}
-            </option>
-          ))}
+          <SelectOptions
+            items={bgmTracks}
+            getValue={(t) => t.filename}
+            getLabel={(t) => `${t.title} — ${t.artist}`}
+            getGroup={(t) => t.scene_name}
+          />
         </Select>
         <button
           type="button"
@@ -575,22 +575,22 @@ export function ShotlistGatePanel({
               批量编辑已选中的 {selectedIndices.size} 条镜头（单步可撤销）
             </span>
             <div className="flex items-center gap-1.5">
-              <button
+              <SecondaryButton
                 type="button"
                 onClick={() => applyBatchPatch((s) => ({ ...s, mute: true }), '批量静音')}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-1 text-micro font-medium cursor-pointer"
+                size="sm"
               >
                 <VolumeX className="size-3" />
                 批量静音
-              </button>
-              <button
+              </SecondaryButton>
+              <SecondaryButton
                 type="button"
                 onClick={() => applyBatchPatch((s) => ({ ...s, mute: false }), '批量取消静音')}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] px-2 py-1 text-micro font-medium cursor-pointer"
+                size="sm"
               >
                 <Volume2 className="size-3" />
                 取消静音
-              </button>
+              </SecondaryButton>
               <button
                 type="button"
                 onClick={() => setSelectedIndices(new Set())}
@@ -912,11 +912,13 @@ export function ShotlistGatePanel({
                   onChange={(e) => updateShot(idx, { filename: e.target.value })}
                   className="w-full min-w-0 font-mono truncate"
                 >
-                  {Array.from(new Set([shot.filename, ...clips.map((c: any) => c.filename)])).map((fn) => (
-                    <option key={fn} value={fn}>
-                      {fn}
-                    </option>
-                  ))}
+                  <SelectOptions
+                    items={Array.from(new Set<string>([shot.filename, ...clips.map((c: any) => c.filename)]))}
+                    getValue={(fn) => fn}
+                    getLabel={(fn) => fn}
+                    getGroup={(fn) => CLIP_TIER_GROUP[curationByFile.get(fn)?.curation_tier] ?? '未评级'}
+                    groupOrder={CLIP_TIER_ORDER}
+                  />
                 </Select>
                 <input
                   type="number"

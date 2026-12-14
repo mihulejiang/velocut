@@ -606,7 +606,7 @@ function WorkflowCanvasInner({
   }, [episode]);
 
   // Two rows (DESIGN.md · Layout): prepare on top, produce and deliver below,
-  // so the whole flow fits a 1440×900 screen at zoom ≥ 0.9.
+  // so the whole flow fits a 1280×800 screen at zoom ≥ 0.9 (32px column gaps).
   const nodes: Node[] = useMemo(
     () => [
       {
@@ -619,28 +619,28 @@ function WorkflowCanvasInner({
       {
         id: 'media_inspector',
         type: 'agentNode',
-        position: { x: 308, y: 0 },
+        position: { x: 300, y: 0 },
         selected: selectedNode === 'media_inspector',
         data: { agent: agentMap.media_inspector, episode, onRunAgent },
       },
       {
         id: 'music_architect',
         type: 'agentNode',
-        position: { x: 308, y: 150 },
+        position: { x: 300, y: 150 },
         selected: selectedNode === 'music_architect',
         data: { agent: agentMap.music_architect, episode, onRunAgent },
       },
       {
         id: 'visual_director',
         type: 'agentNode',
-        position: { x: 668, y: 75 },
+        position: { x: 652, y: 75 },
         selected: selectedNode === 'visual_director',
         data: { agent: agentMap.visual_director, episode, onRunAgent },
       },
       {
         id: 'gate_1_shotlist',
         type: 'gateNode',
-        position: { x: 1028, y: 75 },
+        position: { x: 1004, y: 75 },
         selected: selectedNode === 'gate_1_shotlist',
         data: {
           gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
@@ -652,14 +652,14 @@ function WorkflowCanvasInner({
       {
         id: 'render_engineer',
         type: 'agentNode',
-        position: { x: 668, y: 400 },
+        position: { x: 652, y: 400 },
         selected: selectedNode === 'render_engineer',
         data: { agent: agentMap.render_engineer, episode, onRunAgent, targetTop: true },
       },
       {
         id: 'qa_publisher',
         type: 'outputPreview',
-        position: { x: 1028, y: 330 },
+        position: { x: 1004, y: 330 },
         selected: selectedNode === 'qa_publisher',
         data: { agent: agentMap.qa_publisher, episode, onOpenTimeline },
       },

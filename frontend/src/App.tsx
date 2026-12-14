@@ -33,7 +33,7 @@ import type {
   VideoModeMeta,
 } from './types';
 import { api } from './api';
-import { cn, Select, StudioDialog } from './components/ui';
+import { cn, monthGroup, Select, SelectOptions, StudioDialog } from './components/ui';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -348,11 +348,12 @@ export default function App() {
             {episodes.length === 0 ? (
               <option value="">暂无期次</option>
             ) : (
-              episodes.map((ep) => (
-                <option key={ep.name} value={ep.name}>
-                  {ep.name} ({ep.clip_count ?? 0}片/{ep.export_count ?? 0}导)
-                </option>
-              ))
+              <SelectOptions
+                items={episodes}
+                getValue={(ep) => ep.name}
+                getLabel={(ep) => `${ep.name} (${ep.clip_count ?? 0}片/${ep.export_count ?? 0}导)`}
+                getGroup={(ep) => monthGroup(ep.name)}
+              />
             )}
           </Select>
 
@@ -972,16 +973,17 @@ export default function App() {
                       ? `VeloTrace 列表暂不可用（可下方手工粘贴 ID/链接）`
                       : '暂无可选择的 VeloTrace 活动'}
                   </option>
-                  {vtRecent.map((act) => {
-                    const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
-                    const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
-                    const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
-                    return (
-                      <option key={act.id} value={act.id}>
-                        {dateStr} · {act.name}（{km} km{elev}）
-                      </option>
-                    );
-                  })}
+                  <SelectOptions
+                    items={vtRecent}
+                    getValue={(act) => act.id}
+                    getLabel={(act) => {
+                      const dateStr = act.start_time ? String(act.start_time).slice(0, 10) : '未知日期';
+                      const km = (Number(act.distance_m || 0) / 1000).toFixed(1);
+                      const elev = act.elevation_gain_m != null ? ` · +${Math.round(act.elevation_gain_m)}m` : '';
+                      return `${dateStr} · ${act.name}（${km} km${elev}）`;
+                    }}
+                    getGroup={(act) => monthGroup(act.start_time)}
+                  />
                 </Select>
                 {vtRecentError && (
                   <div className="text-micro text-[var(--text-muted)] truncate" title={vtRecentError}>

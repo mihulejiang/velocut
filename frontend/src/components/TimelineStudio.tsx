@@ -42,7 +42,7 @@ import {
   type DraftShot,
 } from '../draft';
 import { useSuggestions } from '../suggestions';
-import { cn, Select } from './ui';
+import { cn, EXPORT_KIND_GROUP, EXPORT_KIND_ORDER, SecondaryButton, Select, SelectOptions } from './ui';
 import { DraftPlayer, type DraftPlayerHandle } from './DraftPlayer';
 import { SuggestionBox } from './SuggestionBox';
 import { MusicWave } from './MusicWave';
@@ -460,13 +460,13 @@ export function TimelineStudio({
             >
               重新加载
             </button>
-            <button
+            <SecondaryButton
               type="button"
               onClick={() => setExternalUpdatePending(false)}
-              className="rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] px-2 py-0.5 text-micro text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer"
+              size="xs"
             >
               保留本地编辑
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       )}
@@ -513,11 +513,13 @@ export function TimelineStudio({
                   value={activeExport.filename}
                   onChange={(e) => switchSource(e.target.value)}
                 >
-                  {[...exports].reverse().map((ex) => (
-                    <option key={ex.filename} value={ex.filename}>
-                      {ex.filename.replace(/\.mp4$/, '')}
-                    </option>
-                  ))}
+                  <SelectOptions
+                    items={[...exports].reverse()}
+                    getValue={(ex) => ex.filename}
+                    getLabel={(ex) => ex.filename.replace(/\.mp4$/, '')}
+                    getGroup={(ex) => EXPORT_KIND_GROUP[ex.kind]}
+                    groupOrder={EXPORT_KIND_ORDER}
+                  />
                 </Select>
                 <a
                   href={mediaUrl(activeExport.rel_path)}

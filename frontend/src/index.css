@@ -217,6 +217,12 @@ progress.studio-progress::-moz-progress-bar {
   color: var(--text-primary);
 }
 
+.studio-select optgroup {
+  background-color: var(--surface-2);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
 /* Native <dialog> light-dismiss backdrop */
 dialog.studio-dialog {
   padding: 0;

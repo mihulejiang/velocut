@@ -23,6 +23,103 @@ export function Select({ className, ...props }: React.SelectHTMLAttributes<HTMLS
   return <select className={cn('studio-select', className)} {...props} />;
 }
 
+/** Above this many options a Select groups them (DESIGN.md · Components). */
+export const SELECT_GROUP_THRESHOLD = 7;
+
+/**
+ * Options for a `Select`. With more than SELECT_GROUP_THRESHOLD items and at least two
+ * groups they render as native <optgroup>s (keeps keyboard and screen-reader behaviour);
+ * otherwise as a flat list. Groups keep first-appearance order unless `groupOrder` is given.
+ */
+export function SelectOptions<T>({
+  items,
+  getValue,
+  getLabel,
+  getGroup,
+  groupOrder,
+}: {
+  items: T[];
+  getValue: (item: T) => string;
+  getLabel: (item: T) => React.ReactNode;
+  getGroup: (item: T) => string | null | undefined;
+  groupOrder?: string[];
+}) {
+  const renderOption = (item: T) => {
+    const value = getValue(item);
+    return (
+      <option key={value} value={value}>
+        {getLabel(item)}
+      </option>
+    );
+  };
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const g = getGroup(item) || '其他';
+    const list = groups.get(g);
+    if (list) list.push(item);
+    else groups.set(g, [item]);
+  }
+  if (items.length <= SELECT_GROUP_THRESHOLD || groups.size < 2) return <>{items.map(renderOption)}</>;
+  const keys = [...groups.keys()];
+  if (groupOrder) {
+    const rank = (k: string) => (groupOrder.includes(k) ? groupOrder.indexOf(k) : groupOrder.length);
+    keys.sort((a, b) => rank(a) - rank(b));
+  }
+  return (
+    <>
+      {keys.map((k) => (
+        <optgroup key={k} label={`${k}（${groups.get(k)!.length}）`}>
+          {groups.get(k)!.map(renderOption)}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
+/** Year-month group label ("2026-11") from a date-like string; null when it has none. */
+export function monthGroup(value: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})/.exec(String(value ?? ''));
+  return m ? `${m[1]}-${m[2]}` : null;
+}
+
+/** Group labels for export records (`ExportRecord.kind`), in display order. */
+export const EXPORT_KIND_GROUP: Record<string, string> = { final: '终版', preview: '预览', vertical: '竖版' };
+export const EXPORT_KIND_ORDER = ['终版', '预览', '竖版', '其他'];
+
+/** Group labels for clip curation tiers (`ClipCurationItem.curation_tier`), in display order. */
+export const CLIP_TIER_GROUP: Record<string, string> = { highlight: '高光', candidate: '备选', skip_suggested: '建议跳过' };
+export const CLIP_TIER_ORDER = ['高光', '备选', '建议跳过', '未评级'];
+
+type SecondaryButtonSize = 'md' | 'sm' | 'xs';
+const SECONDARY_SIZE: Record<SecondaryButtonSize, string> = {
+  md: 'px-3 py-1.5 text-xs',
+  sm: 'px-2.5 py-1 text-micro',
+  xs: 'px-2 py-0.5 text-micro rounded-md',
+};
+
+/**
+ * Neutral secondary button (DESIGN.md · Components · button-secondary): surface-muted
+ * fill, default border, primary text, weight 500. Pass only layout classes
+ * (width, shrink, margins, padding tweaks for block buttons).
+ */
+export const SecondaryButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { size?: SecondaryButtonSize }
+>(function SecondaryButton({ size = 'md', className, type = 'button', ...props }, ref) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={cn(
+        'inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45',
+        SECONDARY_SIZE[size],
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
 export type MoreMenuItem = {
   label: string;
   icon?: React.ReactNode;

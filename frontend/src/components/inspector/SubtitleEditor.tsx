@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FileText, Save, Upload } from 'lucide-react';
 import type { EpisodeDetail } from '../../types';
 import { api } from '../../api';
+import { SecondaryButton } from '../ui';
 
 export function SubtitleEditor({
   episode,
@@ -111,15 +112,15 @@ export function SubtitleEditor({
             <Upload className="size-3 shrink-0" />
             <span>上传 .srt 文件</span>
           </label>
-          <button
+          <SecondaryButton
             type="button"
             disabled={saving || (!dirty && Boolean(source === 'subtitles.srt'))}
             onClick={() => handleSave()}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+            size="sm"
           >
             <Save className="size-3" />
             <span>{saving ? '保存中…' : '保存字幕'}</span>
-          </button>
+          </SecondaryButton>
         </div>
 
         <div className="space-y-1">

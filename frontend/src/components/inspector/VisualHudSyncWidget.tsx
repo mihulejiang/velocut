@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Flag, Pause, Play, RefreshCw } from 'lucide-react';
 import type { EpisodeDetail, TelemetrySpeedSeriesResponse } from '../../types';
 import { api, mediaUrl } from '../../api';
-import { cn, Select } from '../ui';
+import { CLIP_TIER_GROUP, CLIP_TIER_ORDER, cn, SecondaryButton, Select, SelectOptions } from '../ui';
 
 function parseIsoEpochSec(iso?: string | null): number | null {
   if (!iso) return null;
@@ -48,6 +48,9 @@ export function VisualHudSyncWidget({
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
   const clips = episode.media_inventory?.clips || [];
+  const curationTierByFile = new Map<string, string>(
+    (episode.clip_curation?.clips || []).map((c) => [String(c.filename), String(c.curation_tier)])
+  );
   const hasTelemetry = Boolean(episode.telemetry_summary || episode.telemetry_file);
 
   const [selectedClip, setSelectedClip] = useState<string>('');
@@ -268,11 +271,13 @@ export function VisualHudSyncWidget({
               onChange={(e) => setSelectedClip(e.target.value)}
               className="min-w-0 flex-1 font-mono truncate"
             >
-              {clips.map((c: any) => (
-                <option key={c.filename} value={c.filename}>
-                  {c.rel_path || c.filename} ({Number(c.duration_sec || 0).toFixed(1)}s)
-                </option>
-              ))}
+              <SelectOptions
+                items={clips}
+                getValue={(c: any) => c.filename}
+                getLabel={(c: any) => `${c.rel_path || c.filename} (${Number(c.duration_sec || 0).toFixed(1)}s)`}
+                getGroup={(c: any) => CLIP_TIER_GROUP[curationTierByFile.get(String(c.filename)) ?? ''] ?? '未评级'}
+                groupOrder={CLIP_TIER_ORDER}
+              />
             </Select>
             <span className="tabular-nums font-mono text-micro text-[var(--text-primary)] shrink-0">
               t = {videoTime.toFixed(2)}s
@@ -344,15 +349,15 @@ export function VisualHudSyncWidget({
                   {label}
                 </button>
               ))}
-              <button
+              <SecondaryButton
                 type="button"
                 onClick={toggleVideoPlay}
                 aria-label={playing ? '暂停对表视频' : '播放对表视频'}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--surface-3)] hover:border-[var(--border-strong)] px-2 py-0.5 font-medium text-[var(--text-primary)] cursor-pointer"
+                size="xs"
               >
                 {playing ? <Pause className="size-3" /> : <Play className="size-3 fill-current" />}
                 {playing ? '暂停' : '播放'}
-              </button>
+              </SecondaryButton>
               {[
                 [0.1, '+0.1s'],
                 [1.0, '+1s'],
@@ -513,7 +518,7 @@ export function VisualHudSyncWidget({
 
         {/* Mark Event 1 / Event 2 Buttons */}
         <div className="grid grid-cols-2 gap-1.5">
-          <button
+          <SecondaryButton
             type="button"
             disabled={!selectedClip}
             onClick={() =>
@@ -525,12 +530,12 @@ export function VisualHudSyncWidget({
                 event_type: selectedEventType,
               })
             }
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] py-1.5 text-micro font-medium disabled:opacity-45 cursor-pointer"
+            size="sm"
           >
             <Flag className="size-3" />
             标记为事件点 1
-          </button>
-          <button
+          </SecondaryButton>
+          <SecondaryButton
             type="button"
             disabled={!selectedClip}
             onClick={() =>
@@ -542,11 +547,11 @@ export function VisualHudSyncWidget({
                 event_type: selectedEventType,
               })
             }
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-3)] text-[var(--text-primary)] hover:border-[var(--border-strong)] py-1.5 text-micro font-medium disabled:opacity-45 cursor-pointer"
+            size="sm"
           >
             <Flag className="size-3" />
             标记为事件点 2
-          </button>
+          </SecondaryButton>
         </div>
       </div>
     </details>
