@@ -610,6 +610,9 @@ input[type="range"].studio-slider:focus-visible {
 
 /* Keep the drawer mounted until opacity finishes so a second click can reverse it. */
 .studio-drawer {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--card-highlight), var(--shadow-floating);
   transition: transform 220ms var(--ease-out), opacity 220ms var(--ease-out);
 }
 

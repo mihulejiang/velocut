@@ -475,8 +475,8 @@ export function TimelineStudio({
     : null;
 
   return (
-    <div className={cn('studio-scroll flex size-full flex-col gap-2 overflow-y-auto bg-[var(--canvas-bg)] p-2',
-      import.meta.env.VITE_DEMO === 'true' && 'pb-12')}>
+    <div className={cn('studio-scroll flex w-full flex-col gap-2 overflow-y-auto bg-[var(--canvas-bg)] p-2',
+      import.meta.env.VITE_DEMO === 'true' ? 'h-[calc(100%-48px)]' : 'h-full')}>
       {externalUpdatePending && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 px-3 py-1.5 text-xs">
           <span className="text-(--accent-amber-text) font-medium">

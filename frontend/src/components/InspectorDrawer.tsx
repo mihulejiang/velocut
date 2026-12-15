@@ -175,7 +175,7 @@ export function InspectorDrawer({
       data-open={Boolean(selected)}
       inert={!selected}
       aria-label={hdr.title}
-      className="studio-drawer glass-panel absolute top-2 right-3 bottom-3 z-30 flex w-[min(470px,calc(100vw-24px))] flex-col rounded-2xl overflow-hidden text-meta tabular-nums"
+      className="studio-drawer absolute top-2 right-3 bottom-3 z-30 flex w-[min(470px,calc(100vw-24px))] flex-col rounded-2xl overflow-hidden text-meta tabular-nums"
     >
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
