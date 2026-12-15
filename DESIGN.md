@@ -34,9 +34,13 @@ typography:
     fontFamily: Inter Variable
     fontSize: 18px
     fontWeight: 500
-  section-heading:
+  panel-heading:
     fontFamily: Inter Variable
     fontSize: 16px
+    fontWeight: 500
+  section-heading:
+    fontFamily: Inter Variable
+    fontSize: 14px
     fontWeight: 500
   item-title:
     fontFamily: Inter Variable
@@ -44,7 +48,7 @@ typography:
     fontWeight: 500
   body:
     fontFamily: Inter Variable
-    fontSize: 14px
+    fontSize: 13px
     fontWeight: 400
   meta:
     fontFamily: Inter Variable
@@ -115,7 +119,7 @@ components:
     backgroundColor: "{colors.surface-muted}"
     textColor: "{colors.foreground}"
     rounded: "{rounded.input}"
-    height: 28px
+    height: 30px
   badge-success:
     textColor: "{colors.state.success}"
     rounded: "{rounded.badge}"
@@ -175,11 +179,22 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 
 ## Typography
 
-字体、字号、字重全部继承 VeloTrace：
+工作台按阅读顺序区分层级，继承 VeloTrace 的字体与数字样式。
+
+| 用途 | 字号与字重 | 实现 |
+| --- | --- | --- |
+| 抽屉、面板标题 | 16px / 500 | `text-base font-medium` |
+| 分区、时间线面板标题 | 14px / 500 | `text-sm font-medium` |
+| 正文、表单标签、按钮、选择器 | 13px / 400，按钮 500 | `text-meta` |
+| 说明、提示、次要信息与紧凑辅助操作 | 12px / 400，按钮 500 | `text-xs` |
+| 徽章、轨内标签、刻度数字 | 11px / 500 | `text-micro font-medium` |
+| 时长、镜头数、LUFS、BPM、拍点误差等关键读数 | 20px / 500 | `text-metric font-medium tabular-nums` |
+
+抽屉可见文字中 11px 占比不超过 25%。轨内读数按轨内标签排版，数值详情使用关键读数。
 
 - 字体用 Inter Variable，中文回落到系统 UI 字体（PingFang SC / Microsoft YaHei / Noto Sans SC）。开启 `ss01`。
 - **字重只用 400 和 500**；600 只给 `kpi` 这类主数字。按钮、标签、标题都不用 600 / 700。
-- **最小字号 11px**，只用于 `micro` 标签；节点卡片和抽屉的正文不小于 12px。
+- **最小字号 11px**，只用于表中最小一档。
 - 数字一律用等宽数字（`tabular-nums`），包括时间码、帧率、LUFS、镜头时长，避免跳动时左右晃。
 - 单位比数字小一级，颜色用 `muted-foreground`。
 - 标题用句首大写，不用 Title Case 或全大写；句子中间不加粗。
@@ -243,11 +258,11 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
   - 主按钮：闸门批准、解决当前警告的首选操作（如“按标准平面继续编排”“重新加载”）、HUD 双点校时核验、对话框里的确认。
   - 次要按钮：面板里的保存预设、检测类操作、警告里的备选操作，以及越过警告继续的操作（“仍然批准”，刻意加一点摩擦）。
   - 字重统一 500（`font-medium`）。
-  - 次要按钮一律用 `ui.tsx` 的 `SecondaryButton`，不在 className 里手写 `surface-muted` 底加边框的组合。尺寸三档：`md`（12px，默认）、`sm`（11px）、`xs`（11px，更紧凑）；调用处只传布局类（`w-full`、`shrink-0`、块状按钮的纵向内边距）。
-- **选择器**：一律使用 `ui.tsx` 的 `Select` 组件，不直接写裸 `<select>`。组件内部仍是原生 select，以保留键盘操作和读屏行为；外观由 `.studio-select` 统一定义（28px 高、12px 字、`surface-muted` 底、8px 圆角、橙色焦点环）。调用处只传布局类（宽度、`flex-1`、`min-w-0`、截断、等宽字体）。放在网格里时，列宽用 `minmax(0,1fr)`，否则长选项会把下拉框撑出容器。选项来自会增长的数据（期次、VeloTrace 活动、BGM、成片、原片、HUD 皮肤）时，用 `SelectOptions` 渲染：超过 7 项且能分出至少两组时自动改成原生 `optgroup` 分组，组名带数量；不满足条件时保持平铺。分组依据：期次和 VeloTrace 活动按年月，BGM 按场景，成片按类型（终版、预览、竖版、其他），原片按素材评级（高光、备选、建议跳过、未评级），HUD 皮肤按画幅。用分组而不加搜索框，是为了保留原生下拉的键盘操作和读屏行为。
+  - 次要按钮一律用 `ui.tsx` 的 `SecondaryButton`，不在 className 里手写 `surface-muted` 底加边框的组合。尺寸三档：`md`（13px，默认高 30px）、`sm`（12px）、`xs`（12px，更紧凑）；调用处只传布局类（`w-full`、`shrink-0`、块状按钮的纵向内边距）。
+- **选择器**：一律使用 `ui.tsx` 的 `Select` 组件，不直接写裸 `<select>`。组件内部仍是原生 select，以保留键盘操作和读屏行为；外观由 `.studio-select` 统一定义（30px 高、13px 字、`surface-muted` 底、8px 圆角、橙色焦点环）。调用处只传布局类（宽度、`flex-1`、`min-w-0`、截断、等宽字体）。放在网格里时，列宽用 `minmax(0,1fr)`，否则长选项会把下拉框撑出容器。选项来自会增长的数据（期次、VeloTrace 活动、BGM、成片、原片、HUD 皮肤）时，用 `SelectOptions` 渲染：超过 7 项且能分出至少两组时自动改成原生 `optgroup` 分组，组名带数量；不满足条件时保持平铺。分组依据：期次和 VeloTrace 活动按年月，BGM 按场景，成片按类型（终版、预览、竖版、其他），原片按素材评级（高光、备选、建议跳过、未评级），HUD 皮肤按画幅。用分组而不加搜索框，是为了保留原生下拉的键盘操作和读屏行为。
 - **更多菜单**：卡片只露出一个常驻主操作（镜头卡片是“预览原片”），其余收进 `MoreMenu`。菜单支持方向键移动、Escape 关闭并把焦点还给触发按钮；Escape 只关菜单，不会连带关闭外层抽屉。删除放在菜单最后，用红色文字标明“可撤销”，不弹确认框。
 - **状态徽章**：只有 `badge-success`、`badge-warning`、`badge-danger` 和中性徽章四种；背景用对应颜色 12% 左右的透明度。徽章文字一律不换行（`whitespace-nowrap shrink-0`）。素材评级：高光用成功色，备选用中性，建议跳过用警告色（不用危险色）。
-- **类名合并**：`cn()` 已经登记项目自定义的字号类 `text-micro`、`text-meta`、`text-item`。新增自定义字号时也要登记，否则 tailwind-merge 会把它当成文字颜色删掉；“备选 58”被挤成竖排就是这个原因。
+- **类名合并**：`cn()` 已经登记项目自定义的字号类 `text-micro`、`text-meta`、`text-item`、`text-metric`。新增自定义字号时也要登记，否则 tailwind-merge 会把它当成文字颜色删掉；“备选 58”被挤成竖排就是这个原因。
 - **闸门审批**：批准前先汇总本次要放行的内容（镜头数、时长、BGM、HUD 开关）；能撤销的步骤优先提供撤销，不用确认弹窗打断；渲染终版这类不可逆、耗时的操作必须二次确认：终版渲染按钮会先弹出确认框，汇总输出规格、两道闸门的状态和 HUD 设置，默认焦点在“取消”上。
 - **空状态**：首次使用时显示一个大图标、一句话和一个主按钮；筛选后没有结果时只显示一行次要文字。空状态的按钮要把用户直接带到能解决问题的地方（例如没有草稿时打开 02 分镜），而不是只说明原因。首次使用引导里的步骤编号用中性色的数字，不用“STEP”这类全大写的装饰标签。
 
@@ -286,6 +301,7 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 | 自定义阴影或发光 | 14 | 10 | 10 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
 | 小于 11px 的字号 | 1 | 1 | 0 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
 | `ui.tsx` 以外手写的次要按钮样式 | — | — | 25 | 0（第五轮后 0） | `grep -rE 'className="[^"]*border-\[var\(--border-default\)\][^"]*bg-\[var\(--surface-3\)\]' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
+| `text-micro` 引用 | 201（第五轮后） | — | — | ≤100 | `grep -rEo 'text-micro' --include='*.tsx' . \| wc -l` |
 
 第二轮只改布局和节点卡片，表中各项计数不变（`accent-orange` 引用从 174 降到 167）。
 
@@ -327,3 +343,4 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 - 2026-12-14：完成第三轮（检查抽屉组件）。选择器规则由“不用原生 select”改为“统一用 `Select` 组件（内部仍是原生 select）”，理由是原来的问题在于外观不统一，原生控件本身的键盘和读屏行为值得保留；`select` 高度 token 由 32px 改为 28px，与工作台里已有的下拉框保持一致；新增 `MoreMenu`、按钮角色划分、徽章不换行、`cn()` 登记自定义字号、终版渲染确认框等规则。
 - 2026-12-14：完成第四轮（空状态与预览区）。补充预览区加载中、成片和无草稿三种情况的具体做法，以及空状态按钮要直达解决位置的要求。
 - 2026-12-14：完成第五轮（第四轮后的三项遗留），分支 `design/round5-leftovers`。选择器“超过 7 项提供分组或搜索”落实为原生 `optgroup` 分组，不做搜索框；新增 `SecondaryButton` 规则和统计项；首屏指标扩展到 1280×800，并写明这一尺寸受宽度限制。
+- 2026-12-14：第6轮，拉开标题、表单和读数层级，减少小字。选择器与默认次要按钮改为 13px 字、30px 高，新增小字计数。

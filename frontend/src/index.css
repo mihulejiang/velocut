@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
-/* VeloTrace type scale: 11 micro · 12 hint (text-xs) · 13 meta · 14 body (text-sm) · 15 item. */
+/* DESIGN.md · Typography */
 @theme {
   --text-micro: 11px;
   --text-micro--line-height: 1.4;
@@ -9,6 +9,8 @@
   --text-meta--line-height: 1.45;
   --text-item: 15px;
   --text-item--line-height: 1.4;
+  --text-metric: 20px;
+  --text-metric--line-height: 1.2;
 }
 
 /* ==========================================================================
@@ -94,6 +96,12 @@ body,
   -webkit-font-smoothing: antialiased;
   /* Inter open digits (ss01) keep 3/6/9 distinct at small sizes, as in VeloTrace. */
   font-feature-settings: "ss01" 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keep the browser's default bold <strong> out of the inspector. */
+strong, b {
+  font-weight: 500;
 }
 
 /* One faint brand-tinted light plus grain behind every view (VeloTrace's page backdrop). */
@@ -177,10 +185,10 @@ progress.studio-progress::-moz-progress-bar {
   transition: inline-size 0.25s ease;
 }
 
-/* The one select control (ui.tsx Select): 28px high, 12px text, token surface and border. */
+/* Native select and the default secondary action share a 30px row. */
 .studio-select {
   appearance: none;
-  block-size: 28px;
+  block-size: 30px;
   padding-block: 0;
   padding-inline: 8px 24px;
   border: 1px solid var(--border-default);
@@ -191,7 +199,7 @@ progress.studio-progress::-moz-progress-bar {
   background-repeat: no-repeat;
   background-position: right 8px center;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-meta);
   line-height: 1.4;
   text-overflow: ellipsis;
   cursor: pointer;

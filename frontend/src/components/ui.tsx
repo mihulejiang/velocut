@@ -3,11 +3,9 @@ import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 import { MoreHorizontal, X } from 'lucide-react';
 
-// Register the custom type scale from index.css (@theme --text-micro/meta/item) as font sizes.
-// Without this, tailwind-merge reads `text-micro` as a text colour and drops it whenever a
-// colour class like `text-[var(--text-secondary)]` sits in the same cn() call.
+// Register custom font sizes so tailwind-merge keeps them alongside text colours.
 const twMerge = extendTailwindMerge({
-  extend: { classGroups: { 'font-size': [{ text: ['micro', 'meta', 'item'] }] } },
+  extend: { classGroups: { 'font-size': [{ text: ['micro', 'meta', 'item', 'metric'] }] } },
 });
 
 export function cn(...inputs: ClassValue[]) {
@@ -92,9 +90,9 @@ export const CLIP_TIER_ORDER = ['高光', '备选', '建议跳过', '未评级']
 
 type SecondaryButtonSize = 'md' | 'sm' | 'xs';
 const SECONDARY_SIZE: Record<SecondaryButtonSize, string> = {
-  md: 'px-3 py-1.5 text-xs',
-  sm: 'px-2.5 py-1 text-micro',
-  xs: 'px-2 py-0.5 text-micro rounded-md',
+  md: 'min-h-[30px] px-3 py-1 text-meta',
+  sm: 'px-2.5 py-1 text-xs',
+  xs: 'px-2 py-0.5 text-xs rounded-md',
 };
 
 /**
@@ -206,7 +204,7 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
                 item.onSelect();
               }}
               className={cn(
-                'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-start text-xs transition enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 focus-visible:bg-(--text-primary)/8 focus-visible:outline-none disabled:opacity-40',
+                'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-start text-meta font-medium transition-colors enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 focus-visible:bg-(--text-primary)/8 focus-visible:outline-none disabled:opacity-40',
                 item.danger ? 'text-(--accent-rose-text)' : 'text-[var(--text-primary)]'
               )}
             >
@@ -310,7 +308,7 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-micro font-medium whitespace-nowrap',
         info.cls,
         className
       )}
