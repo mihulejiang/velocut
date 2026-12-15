@@ -252,18 +252,18 @@ export function VisualHudSyncWidget({
   if (clips.length === 0) return null;
 
   return (
-    <details className="rounded-lg border border-(--accent-orange)/30 bg-(--accent-orange)/[0.04] p-2.5 text-xs" open={Boolean(hasTelemetry && !episode.hud_sync?.verified)}>
+    <details className="text-meta" open={Boolean(hasTelemetry && !episode.hud_sync?.verified)}>
       <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
-        <span className="inline-flex items-center gap-1.5 font-medium text-(--accent-orange-text)">
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium">
           <Activity className="size-3.5 shrink-0" />
           <span>可视化联动对表器（原片逐帧 + GPS 速度曲线）</span>
         </span>
-        <span className="text-micro text-[var(--text-muted)]">展开 / 收起</span>
+        <span className="text-xs shrink-0 text-[var(--text-muted)]">展开 / 收起</span>
       </summary>
 
       <div className="mt-2.5 space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
         {/* Left/Top: Raw Clip Frame Scrubber */}
-        <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2">
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-1.5">
             <Select
               aria-label="选择对表原片"
@@ -279,12 +279,12 @@ export function VisualHudSyncWidget({
                 groupOrder={CLIP_TIER_ORDER}
               />
             </Select>
-            <span className="tabular-nums font-mono text-micro text-[var(--text-primary)] shrink-0">
+            <span className="tabular-nums font-mono text-xs text-[var(--text-primary)] shrink-0">
               t = {videoTime.toFixed(2)}s
             </span>
           </div>
 
-          <div className="relative overflow-hidden rounded-md bg-black">
+          <div className="relative overflow-hidden rounded-md bg-(--preview-surround)">
             {videoSrc && (
               <video
                 ref={videoRef}
@@ -302,16 +302,16 @@ export function VisualHudSyncWidget({
                   setVideoDur(e.currentTarget.duration || 0);
                 }}
                 onTimeUpdate={(e) => setVideoTime(e.currentTarget.currentTime)}
-                className="w-full aspect-video object-contain bg-black"
+                className="w-full aspect-video object-contain bg-(--preview-surround)"
               />
             )}
             {proxyBusy && (
-              <div className="absolute inset-0 grid place-items-center bg-black/70 text-micro text-white/85">
+              <div className="anim-delayed-fade absolute inset-0 grid place-items-center bg-(--preview-surround)/70 text-xs text-(--text-primary)/85">
                 正在生成兼容 H.264 预览代理…
               </div>
             )}
             {videoError && !proxyBusy && (
-              <div className="absolute inset-0 grid place-items-center bg-black/80 px-3 text-center text-micro text-(--accent-rose-text)">
+              <div className="absolute inset-0 grid place-items-center bg-(--preview-surround)/80 px-3 text-center text-xs text-(--accent-rose-text)">
                 {videoError}
               </div>
             )}
@@ -334,7 +334,7 @@ export function VisualHudSyncWidget({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-1 text-micro">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
             <div className="flex items-center gap-1">
               {[
                 [-1.0, '-1s'],
@@ -377,9 +377,9 @@ export function VisualHudSyncWidget({
         </div>
 
         {/* Right/Bottom: Interactive GPS Speed Curve SVG */}
-        <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2">
-          <div className="flex items-center justify-between gap-2 text-micro">
-            <span className="font-medium text-[var(--text-secondary)]">GPS 速度曲线（点击定位拐点）</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-sm font-medium text-[var(--text-secondary)]">GPS 速度曲线（点击定位拐点）</span>
             <button
               type="button"
               disabled={seriesLoading}
@@ -465,12 +465,12 @@ export function VisualHudSyncWidget({
                 </text>
               </svg>
 
-              <div className="flex flex-wrap items-center justify-between gap-1 text-micro tabular-nums text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums text-[var(--text-secondary)]">
                 <span>
-                  遥测 <strong className="text-(--accent-orange-text)">{selectedTelSec.toFixed(1)}s</strong>
+                  遥测 <strong className="font-medium text-(--accent-orange-text)">{selectedTelSec.toFixed(1)}s</strong>
                   {selectedPoint && (
                     <>
-                      {' '}· 速度 <strong className="text-(--data-speed)">{selectedPoint.speed_kmh.toFixed(1)} km/h</strong>
+                      {' '}· 速度 <strong className="font-medium text-(--data-speed)">{selectedPoint.speed_kmh.toFixed(1)} km/h</strong>
                       {' '}· 坡度 {selectedPoint.grade_pct >= 0 ? '+' : ''}{selectedPoint.grade_pct.toFixed(1)}%
                     </>
                   )}
@@ -498,7 +498,7 @@ export function VisualHudSyncWidget({
                             : 'corner_decel'
                         );
                       }}
-                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-0.5 text-micro tabular-nums text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-0.5 text-xs tabular-nums text-[var(--text-primary)] hover:border-[var(--border-strong)] cursor-pointer transition"
                     >
                       <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
                         <EventMark kind={c.event_type} cx={5} cy={5} />
@@ -510,7 +510,7 @@ export function VisualHudSyncWidget({
               )}
             </>
           ) : (
-            <div className="rounded-md border border-dashed border-[var(--border-subtle)] py-4 text-center text-micro text-[var(--text-muted)]">
+            <div className="rounded-md border border-dashed border-[var(--border-subtle)] py-4 text-center text-xs text-[var(--text-muted)]">
               {seriesLoading ? '加载遥测速度曲线中…' : seriesError || '请先点击上方「解析遥测」以加载 GPS 速度曲线'}
             </div>
           )}

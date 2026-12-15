@@ -70,13 +70,13 @@ export function SubtitleEditor({
   };
 
   return (
-    <details className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2 text-xs">
+    <details className="text-meta" open={compact}>
       <summary className="flex items-center justify-between gap-2 cursor-pointer select-none list-none">
-        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-          <FileText className="size-3.5 text-(--accent-emerald-text) shrink-0" />
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]">
+          <FileText className="size-3.5 text-(--text-secondary) shrink-0" />
           <span>SRT 字幕上传与在线编辑</span>
         </span>
-        <span className="tabular-nums text-micro text-[var(--text-muted)]">
+        <span className="tabular-nums text-xs text-[var(--text-muted)]">
           {loading ? '读取中…' : source ? `${source} · ${cueCount} 条` : '未上传'}
         </span>
       </summary>
@@ -107,7 +107,7 @@ export function SubtitleEditor({
           />
           <label
             htmlFor={fileId}
-            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-(--accent-emerald)/45 bg-[var(--surface-1)] px-2.5 py-1 text-micro font-medium text-(--accent-emerald-text) hover:border-(--accent-emerald) cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-(--border-default) bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-(--text-secondary) hover:border-(--border-strong) cursor-pointer"
           >
             <Upload className="size-3 shrink-0" />
             <span>上传 .srt 文件</span>
@@ -137,7 +137,7 @@ export function SubtitleEditor({
               setDirty(true);
             }}
             placeholder={'1\n00:00:01,000 --> 00:00:04,500\n今天晨光很好，出发爬坡！'}
-            className="studio-scroll w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] p-2 font-mono text-micro leading-relaxed text-[var(--text-primary)] resize-y"
+            className="studio-scroll w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] p-2 font-mono text-meta leading-relaxed text-[var(--text-primary)] resize-y"
           />
         </div>
       </div>

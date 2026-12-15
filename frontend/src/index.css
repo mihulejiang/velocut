@@ -621,3 +621,9 @@ input[type="range"].studio-slider:focus-visible {
     transform: none;
   }
 }
+
+.studio-collapse[data-open="false"] {
+  height: 0;
+  opacity: 0;
+  overflow: clip;
+}

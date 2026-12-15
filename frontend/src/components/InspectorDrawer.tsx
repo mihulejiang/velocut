@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, Film, Music, ShieldCheck, Sliders, Sparkles, X } from 'lucide-react';
 import type { BgmTrack, CanvasNodeKey, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../types';
+import { useClosingContent } from './inspector/InspectorControls';
 import { MediaTelemetryPanel } from './inspector/MediaTelemetryPanel';
 import { ShotlistGatePanel } from './inspector/ShotlistGatePanel';
 import { BgmLibraryPanel } from './inspector/BgmLibraryPanel';
@@ -71,12 +72,12 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: str
     title: '02 视觉编导与分镜单',
     sub: '全原速 1.0x 节奏编排',
     code: 'VisualDirector',
-    icon: <Sliders className="size-4 text-(--accent-orange-text)" />,
+    icon: <Sliders className="size-4 text-[var(--text-secondary)]" />,
   },
   gate_1_shotlist: {
     title: '闸门 1 · 分镜人工审批',
     sub: '批准后方可进入批量渲染',
-    icon: <ShieldCheck className="size-4 text-(--accent-amber-text)" />,
+    icon: <ShieldCheck className="size-4 text-[var(--text-secondary)]" />,
   },
   music_architect: {
     title: '03 音乐曲库与节拍对齐',
@@ -88,18 +89,18 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: str
     title: '04 HDR 调色 / HUD / 渲染',
     sub: '固化通透 HDR（零假 ND）',
     code: 'RenderHudEngineer',
-    icon: <Sparkles className="size-4 text-(--accent-amber-text)" />,
+    icon: <Sparkles className="size-4 text-[var(--text-secondary)]" />,
   },
   qa_publisher: {
     title: '05 QA 质检 · 闸门 2 · 发布',
     sub: 'CC-BY 发布包与清理',
     code: 'QualityAssuranceReviewer',
-    icon: <ShieldCheck className="size-4 text-(--accent-emerald-text)" />,
+    icon: <ShieldCheck className="size-4 text-[var(--text-secondary)]" />,
   },
 };
 
 export function InspectorDrawer({
-  nodeKey,
+  nodeKey: selected,
   episode,
   bgmTracks,
   presets,
@@ -127,7 +128,12 @@ export function InspectorDrawer({
   onOpenTimeline: () => void;
   onToast: (msg: string, type?: 'ok' | 'err' | 'info') => void;
 }) {
-  // All React Hooks stay strictly before any conditional return
+  const drawer = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const nodeKey = useClosingContent(drawer, selected, 'opacity');
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [nodeKey]);
   const [hudStyle, setHudStyle] = useState<string>('safa_minimal');
   const [hudScale, setHudScale] = useState<number>(1.0);
   const [hudOpacity, setHudOpacity] = useState<number>(1.0);
@@ -148,7 +154,7 @@ export function InspectorDrawer({
   ]);
 
   useEffect(() => {
-    if (!nodeKey || !episode) return;
+    if (!selected || !episode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (document.querySelector('dialog[open]')) return;
@@ -156,7 +162,7 @@ export function InspectorDrawer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [nodeKey, episode, onClose]);
+  }, [selected, episode, onClose]);
 
   if (!nodeKey || !episode) return null;
 
@@ -165,8 +171,11 @@ export function InspectorDrawer({
 
   return (
     <aside
+      ref={drawer}
+      data-open={Boolean(selected)}
+      inert={!selected}
       aria-label={hdr.title}
-      className="glass-panel fixed top-14 right-3 bottom-3 z-30 flex w-[min(470px,calc(100vw-24px))] flex-col rounded-2xl overflow-hidden"
+      className="studio-drawer glass-panel absolute top-2 right-3 bottom-3 z-30 flex w-[min(470px,calc(100vw-24px))] flex-col rounded-2xl overflow-hidden text-meta tabular-nums"
     >
       {/* Drawer Header */}
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
@@ -190,7 +199,12 @@ export function InspectorDrawer({
       </div>
 
       {/* Drawer Body */}
-      <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+      <div
+        ref={body}
+        className={nodeKey === 'render_engineer'
+          ? 'flex min-h-0 flex-1 flex-col'
+          : 'studio-scroll min-h-0 flex-1 overflow-y-auto p-4 space-y-4'}
+      >
         {(nodeKey === 'input_media' || nodeKey === 'media_inspector') && (
           <MediaTelemetryPanel
             episode={episode}

@@ -12,6 +12,57 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/** Place inside the field's label. The native input remains the keyboard control. */
+export function ScrubLabel({
+  children, value, onChange, onReset, min = -Infinity, max = Infinity, step = 1,
+  disabled = false, className,
+}: {
+  children: React.ReactNode;
+  value: number;
+  onChange: (value: number) => void;
+  onReset: () => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const drag = useRef<{ id: number; x: number; start: number; steps: number } | null>(null);
+  return (
+    <span
+      className={cn('select-none', !disabled && 'touch-none cursor-ew-resize', className)}
+      title={disabled ? undefined : '左右拖动调整，按住 Shift 细调，双击重置'}
+      onDoubleClick={(e) => {
+        if (disabled) return;
+        e.preventDefault();
+        onReset();
+      }}
+      onPointerDown={(e) => {
+        if (disabled || e.button !== 0 || !e.isPrimary || !Number.isFinite(value)) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { id: e.pointerId, x: e.clientX, start: value, steps: 0 };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId || disabled) return;
+        // Accumulate travel so pressing Shift mid-drag does not jump or break integer fields.
+        d.steps += (e.clientX - d.x) / (e.shiftKey ? 40 : 4);
+        d.x = e.clientX;
+        const next = Number((d.start + Math.trunc(d.steps) * step).toFixed(8));
+        const bounded = Math.max(min, Math.min(max, next));
+        if (next !== bounded) d.steps = (bounded - d.start) / step;
+        if (bounded !== value) onChange(bounded);
+      }}
+      onPointerCancel={(e) => {
+        if (drag.current?.id === e.pointerId && !disabled) onChange(drag.current.start);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+    >
+      {children}
+    </span>
+  );
+}
+
 /**
  * The one select control (DESIGN.md · Components): native <select> for keyboard
  * and screen-reader behaviour, styled once by `.studio-select`. Pass only layout

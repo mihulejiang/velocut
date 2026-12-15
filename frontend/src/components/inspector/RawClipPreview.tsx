@@ -69,7 +69,7 @@ export function RawClipPreview({
   const round2 = (x: number) => Math.round(x * 100) / 100;
 
   return (
-    <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-1.5">
+    <div className="space-y-1.5">
       <div className="relative">
         <video
           ref={videoRef}
@@ -94,15 +94,15 @@ export function RawClipPreview({
               stopAtRef.current = null;
             }
           }}
-          className="w-full rounded-lg bg-black aspect-video"
+          className="w-full rounded-lg bg-(--preview-surround) aspect-video"
         />
         {proxyBusy && (
-          <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/60 text-xs text-[var(--text-secondary)]">
+          <div className="anim-delayed-fade absolute inset-0 grid place-items-center rounded-lg bg-(--preview-surround)/60 text-xs text-[var(--text-secondary)]">
             浏览器无法直接解码原片，正在生成预览代理…
           </div>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-micro">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="tabular-nums text-[var(--text-muted)]">
           当前 {now.toFixed(2)}s{usingProxy ? ' · 预览代理' : ' · 原片'}
         </span>
@@ -110,7 +110,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetIn(round2(now))}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-emerald) cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] font-medium px-2 py-0.5 hover:border-(--accent-emerald) cursor-pointer"
         >
           <LogIn className="size-3" />
           设为入点
@@ -118,7 +118,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={() => onSetOut(round2(now))}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-rose) cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] font-medium px-2 py-0.5 hover:border-(--accent-rose) cursor-pointer"
         >
           <LogOut className="size-3" />
           设为出点
@@ -133,7 +133,7 @@ export function RawClipPreview({
                 : `在 ${now.toFixed(2)}s 处拆分为两镜`
             }
             onClick={() => onSplitAt(round2(now))}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-(--accent-orange) disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] font-medium px-2 py-0.5 hover:border-(--accent-orange) disabled:opacity-40 cursor-pointer"
           >
             <Scissors className="size-3" />
             在此拆分
@@ -142,7 +142,7 @@ export function RawClipPreview({
         <button
           type="button"
           onClick={playShot}
-          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2 py-0.5 hover:border-[var(--border-strong)] cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] font-medium px-2 py-0.5 hover:border-[var(--border-strong)] cursor-pointer"
         >
           <Play className="size-3" />
           试看本镜
