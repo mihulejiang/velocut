@@ -74,6 +74,22 @@ export async function installDemo(): Promise<void> {
   const realFetch = window.fetch.bind(window);
   const manifest: Manifest = await realFetch(`${base}manifest.json`).then((r) => r.json());
 
+  // Seed only the synthetic episode, once. Keep user notes and an explicitly cleared list intact.
+  const demo = Object.keys(manifest).find(key => /^GET \/api\/episodes\/[^/?]+$/.test(key));
+  if (demo) {
+    const key = `velocut-suggestions:${decodeURIComponent(demo.slice(demo.lastIndexOf('/') + 1))}`;
+    try {
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, JSON.stringify([{
+          id: 'demo-cut', text: '示例建议：这里再多留一拍原声。', time_sec: 12.8, shot_id: 'C05',
+          version: '剪辑草稿', created_at: '2026-12-04T20:23:00-08:00',
+        }]));
+      }
+    } catch {
+      // Storage may be disabled in an embedded demo. Playback still works.
+    }
+  }
+
   // 录制按「路径+查询」区分；没录到的查询退回同一路径的任一录制结果。
   const byPath = new Map<string, FixtureEntry>();
   for (const [key, entry] of Object.entries(manifest)) {

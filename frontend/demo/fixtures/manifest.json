@@ -38,5 +38,15 @@
 "f": "f9d797933ed07ce7",
 "s": 200,
 "ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/2026-11-29_%E9%A2%90%E5%92%8C%E5%9B%AD%E2%80%94%E5%9C%86%E6%98%8E%E5%9B%AD%E4%BC%91%E9%97%B2%E9%AA%91/telemetry/speed-series?max_points=1200": {
+"f": "synthetic-speed-series",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/2026-11-29_%E9%A2%90%E5%92%8C%E5%9B%AD%E2%80%94%E5%9C%86%E6%98%8E%E5%9B%AD%E4%BC%91%E9%97%B2%E9%AA%91/telemetry/speed-series?max_points=360": {
+"f": "synthetic-speed-series",
+"s": 200,
+"ct": "application/json; charset=utf-8"
 }
 }
