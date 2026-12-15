@@ -559,6 +559,7 @@ export interface DerivativeItem {
   created_at: string;
   source_final: string;
   stale: boolean;
+  request?: { retry_of?: string };
   plan?: { beat_aligned: boolean };
   error?: string;
   layout?: VerticalLayout;

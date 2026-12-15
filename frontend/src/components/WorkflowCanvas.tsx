@@ -5,6 +5,7 @@ import {
   BaseEdge,
   EdgeProps,
   getBezierPath,
+  getSmoothStepPath,
   Handle,
   MiniMap,
   NodeProps,
@@ -21,12 +22,12 @@ import {
 import {
   Activity,
   Check,
-  CheckCircle2,
   Clapperboard,
   Film,
   Gauge,
   Lock,
   Maximize2,
+  MonitorPlay,
   Music,
   Play,
   ShieldCheck,
@@ -38,9 +39,10 @@ import {
 } from 'lucide-react';
 import type { AgentRecord, CanvasNodeKey, EpisodeDetail, WorkflowTemplate } from '../types';
 import { fmtTime, mediaUrl } from '../api';
-import { currentReviewPreview } from '../review';
+import { currentReviewPreview, pendingApproval } from '../review';
+import { CanvasStatus, NodeFailure } from './CanvasStatus';
 import { deriveGraph, DeriveNode, isDeriveNode } from './DeriveCanvas';
-import { cn, StatusPill } from './ui';
+import { cn, SecondaryButton } from './ui';
 
 /* ==========================================================================
    Custom Animated Beam Edge (Tersa / React Flow UI Aesthetic)
@@ -55,15 +57,10 @@ function AnimatedBeamEdge({
   targetPosition,
   data,
 }: EdgeProps) {
-  const [edgePath] = getBezierPath({
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-    curvature: 0.35,
-  });
+  const endpoints = { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition };
+  const [edgePath] = data?.step
+    ? getSmoothStepPath({ ...endpoints, borderRadius: 10, ...data.step })
+    : getBezierPath({ ...endpoints, curvature: 0.35 });
 
   const active = Boolean(data?.active);
   const completed = Boolean(data?.completed);
@@ -74,7 +71,7 @@ function AnimatedBeamEdge({
     : waiting
     ? 'var(--accent-amber)'
     : completed
-    ? 'color-mix(in oklab, var(--accent-emerald) 55%, transparent)'
+    ? 'color-mix(in oklab, var(--text-muted) 55%, transparent)'
     : 'var(--border-strong)';
 
   return (
@@ -87,20 +84,13 @@ function AnimatedBeamEdge({
           strokeWidth: active ? 2.4 : 1.75,
         }}
       />
-      {(active || completed) && (
-        <path
-          d={edgePath}
-          fill="none"
-          stroke={active ? 'var(--accent-orange)' : 'var(--accent-emerald)'}
-          strokeWidth={active ? 2.4 : 1.4}
-          className={active ? 'edge-flow-active' : ''}
-          opacity={active ? 0.95 : 0.45}
-        />
-      )}
       {active && (
-        <circle className="motion-reduce:hidden" r="3.5" fill="var(--accent-orange)">
-          <animateMotion dur="1.4s" repeatCount="indefinite" path={edgePath} />
-        </circle>
+        <>
+          <path d={edgePath} fill="none" stroke={strokeColor} strokeWidth={2.4} className="edge-flow-active" />
+          <circle className="motion-reduce:hidden" r="3.5" fill={strokeColor}>
+            <animateMotion dur="1.4s" repeatCount="indefinite" path={edgePath} />
+          </circle>
+        </>
       )}
     </>
   );
@@ -167,11 +157,11 @@ function InputMediaNode({ data, selected }: NodeProps) {
           icon={<Film className="size-4" />}
           title={data.title as string}
           sub="只读原片"
-          right={
+          right={clips.length ? <CanvasStatus status="completed" /> : (
             <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
               <Lock className="size-3" />只读
             </span>
-          }
+          )}
         />
         <div className="p-3.5 pt-3 space-y-3">
           {sheets.length > 0 ? (
@@ -195,15 +185,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
           )}
           <NodeMetric
             value={`${clips.length} 段 · ${fmtTime(totalSec)}`}
-            aside={
-              ep?.use_hud ? (
-                ep?.hud_sync?.verified ? (
-                  <span className="text-(--accent-emerald-text)">HUD 已校时</span>
-                ) : (
-                  <span className="text-(--accent-amber-text)">HUD 待校时</span>
-                )
-              ) : undefined
-            }
+            aside={ep?.use_hud && <span className="text-(--text-muted)">{ep.hud_sync?.verified ? 'HUD 已校时' : 'HUD 待校时'}</span>}
           />
         </div>
       </div>
@@ -217,7 +199,9 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   const ep = data.episode as EpisodeDetail | null;
   const onRun = data.onRunAgent as (agentId: string) => void;
   const targetTop = Boolean(data.targetTop);
-  const running = agent.status === 'running';
+  // A previously blocked render can retain waiting_gate after the gate is approved.
+  const status = agent.status === 'waiting_gate' ? 'idle' : agent.status;
+  const running = status === 'running';
 
   const metaMap: Record<string, { step: string; icon: React.ReactNode; metric: React.ReactNode }> = {
     media_inspector: {
@@ -226,23 +210,14 @@ function AgentFlowNode({ data, selected }: NodeProps) {
       metric: (
         <NodeMetric
           value={`接触表 ${ep?.contact_sheets?.length || 0} 张`}
-          aside={
-            !ep?.media_inventory ? (
-              <span className="text-[var(--text-muted)]">待体检</span>
-            ) : ep.workflow === 'climb' && !ep.hud_sync?.verified ? (
-              <span className="text-(--accent-amber-text)">{ep.telemetry_file ? '待双点校时' : '待关联遥测'}</span>
-            ) : ep.media_inventory.episode_config?.freeframe_detected ? (
-              ep.freeframe_policy === 'continue_flat' ? (
-                <span className="text-(--accent-emerald-text)">FreeFrame 按平面放行</span>
-              ) : ep.freeframe_policy === 'skip_freeframe' ? (
-                <span className="text-(--accent-emerald-text)">FreeFrame 已跳过</span>
-              ) : (
-                <span className="text-(--accent-amber-text)">FreeFrame 待选策略</span>
-              )
-            ) : (
-              <span className="text-[var(--text-muted)]">机内直出</span>
-            )
-          }
+          aside={<span className="text-(--text-muted)">{
+            !ep?.media_inventory ? '待体检'
+              : ep.workflow === 'climb' && !ep.hud_sync?.verified ? (ep.telemetry_file ? '待双点校时' : '待关联遥测')
+              : !ep.media_inventory.episode_config?.freeframe_detected ? '机内直出'
+              : ep.freeframe_policy === 'continue_flat' ? 'FreeFrame 按平面放行'
+              : ep.freeframe_policy === 'skip_freeframe' ? 'FreeFrame 已跳过'
+              : 'FreeFrame 待选策略'
+          }</span>}
         />
       ),
     },
@@ -305,7 +280,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   const info = metaMap[agent.id] || { step: '00', icon: <Sparkles className="size-4" />, metric: null };
 
   return (
-    <div className="node-shell group w-[320px]" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
+    <div className="node-shell group w-[320px]" data-selected={selected ? 'true' : 'false'} data-status={status}>
       <Handle type="target" position={targetTop ? Position.Top : Position.Left} />
       <div className="node-inner">
         <NodeHeader
@@ -314,7 +289,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           title={agent.title}
           right={
             <>
-              {!running && (
+              {!running && status !== 'failed' && (
                 <button
                   type="button"
                   disabled={!ep}
@@ -333,7 +308,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
                   <Play className="size-3 fill-current" />
                 </button>
               )}
-              <StatusPill status={agent.status} />
+              <CanvasStatus status={status} />
             </>
           }
         />
@@ -346,6 +321,9 @@ function AgentFlowNode({ data, selected }: NodeProps) {
               </div>
               <progress className="studio-progress" value={agent.percent} max={100} aria-label={agent.title} />
             </div>
+          ) : status === 'failed' ? (
+            <NodeFailure title={agent.title} reason={agent.summary}
+              onRetry={ep && !data.isRunning ? () => onRun(agent.id) : undefined} />
           ) : (
             info.metric
           )}
@@ -356,13 +334,18 @@ function AgentFlowNode({ data, selected }: NodeProps) {
   );
 }
 
+function gateStatus(status: string | undefined, waiting: boolean) {
+  if (waiting) return 'waiting_gate';
+  if (status === 'approved') return 'completed';
+  if (status === 'revision_requested' || status === 'changes_requested' || status === 'rejected') return 'returned';
+  return 'not_started';
+}
+
 function GateFlowNode({ data, selected }: NodeProps) {
-  const gate = data.gate as { status: string; comment?: string };
   const climb = (data.episode as EpisodeDetail | null)?.workflow === 'climb';
   const hasShotlist = Boolean(data.hasShotlist);
   const onQuickApprove = data.onQuickApprove as () => void;
-  const approved = gate?.status === 'approved';
-  const nodeStatus = approved ? 'completed' : hasShotlist ? 'waiting_gate' : 'idle';
+  const nodeStatus = data.gateStatus as string;
 
   return (
     <div
@@ -377,23 +360,22 @@ function GateFlowNode({ data, selected }: NodeProps) {
         <NodeHeader
           icon={<ShieldCheck className="size-4" />}
           title={data.title as string}
-          right={<StatusPill status={gate?.status || 'not_started'} />}
+          right={<CanvasStatus status={nodeStatus} />}
         />
         <div className="p-3.5 pt-3">
-          {!approved ? (
-            <button
-              type="button"
+          {nodeStatus !== 'completed' ? (
+            <SecondaryButton
               disabled={!hasShotlist}
               title={hasShotlist ? undefined : climb ? '请先选择赛段' : '请先生成分镜单后再批准'}
               onClick={(e) => {
                 e.stopPropagation();
                 onQuickApprove();
               }}
-              className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-orange) enabled:hover:brightness-110 text-[var(--on-accent-orange)] py-1.5 text-sm font-medium disabled:opacity-40 transition enabled:cursor-pointer"
+              className="nodrag nopan h-8 w-full"
             >
               <Check className="size-4" />
               {climb ? (hasShotlist ? '核对赛段' : '待选赛段') : hasShotlist ? '批准分镜单' : '待生成分镜'}
-            </button>
+            </SecondaryButton>
           ) : (
             <NodeMetric value={`${data.shotCount as number} 镜已放行`} aside={<span className="text-[var(--text-muted)]">可进入渲染</span>} />
           )}
@@ -407,23 +389,24 @@ function GateFlowNode({ data, selected }: NodeProps) {
 function OutputPreviewNode({ data, selected }: NodeProps) {
   const agent = data.agent as AgentRecord;
   const ep = data.episode as EpisodeDetail | null;
+  const onRun = data.onRunAgent as (agentId: string) => void;
   const onOpenTimeline = data.onOpenTimeline as () => void;
   const exports = ep?.exports || [];
   const latest = currentReviewPreview(ep) ?? (ep?.workflow === 'climb' ? undefined : exports[exports.length - 1]);
   const thumb = latest?.qa_frames?.[0]?.rel_path || latest?.qa_report?.qa_frames?.[0]?.rel_path || '';
   const lufs = latest?.qa_report?.loudness?.integrated_lufs;
-  const gate2 = ep?.gates?.gate_2_preview;
+  const status = agent.status === 'running' || agent.status === 'failed' ? agent.status : data.gateStatus as string;
 
   return (
-    <div className="node-shell w-[300px]" data-kind="gate" data-selected={selected ? 'true' : 'false'} data-status={agent.status}>
+    <div className="node-shell w-[300px]" data-kind="gate" data-selected={selected ? 'true' : 'false'} data-status={status}>
       <Handle type="target" position={Position.Left} />
       <div className="node-inner">
         <NodeHeader
           step={ep?.workflow === 'climb' ? '04' : '05'}
-          icon={<CheckCircle2 className="size-4" />}
+          icon={<MonitorPlay className="size-4" />}
           title={data.title as string}
           sub="闸门 2 · 终版交付"
-          right={<StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />}
+          right={<CanvasStatus status={status} />}
         />
         <div className="p-3.5 pt-3 space-y-3">
           <React.ViewTransition name="velocut-picture" enter="none" exit="none">
@@ -455,14 +438,19 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
               )}
             </div>
           </React.ViewTransition>
-          <NodeMetric
-            value={latest ? latest.filename : '尚无导出'}
-            aside={
-              <span className="tabular-nums text-[var(--text-muted)]">
-                {lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版`}
-              </span>
-            }
-          />
+          {status === 'failed' ? (
+            <NodeFailure title={agent.title} reason={agent.summary}
+              onRetry={ep && !data.isRunning ? () => onRun(agent.id) : undefined} />
+          ) : (
+            <NodeMetric
+              value={latest ? latest.filename : '尚无导出'}
+              aside={
+                <span className="tabular-nums text-[var(--text-muted)]">
+                  {lufs !== undefined && lufs !== null ? `${Number(lufs).toFixed(1)} LUFS` : `${exports.length} 版`}
+                </span>
+              }
+            />
+          )}
         </div>
       </div>
     </div>
@@ -601,6 +589,7 @@ function WorkflowCanvasInner({
   selectedNode,
   onSelectNode,
   onRunAgent,
+  onRetryDerive,
   onRunStage,
   onQuickApproveGate1,
   onOpenTimeline,
@@ -614,6 +603,7 @@ function WorkflowCanvasInner({
   selectedNode: CanvasNodeKey | null;
   onSelectNode: (key: CanvasNodeKey | null) => void;
   onRunAgent: (agentId: string) => void;
+  onRetryDerive: (itemId: string) => void;
   onRunStage: (mode: 'stage1' | 'stage2' | 'stage3') => void;
   onQuickApproveGate1: () => void;
   onOpenTimeline: () => void;
@@ -631,8 +621,12 @@ function WorkflowCanvasInner({
   }, [episode, template]);
 
   const derived = useMemo(() => derive && episode
-    ? deriveGraph(episode, selectedNode && isDeriveNode(selectedNode) ? selectedNode : null)
-    : null, [derive, episode, selectedNode]);
+    ? deriveGraph(episode, selectedNode && isDeriveNode(selectedNode) ? selectedNode : null, isRunning ? undefined : onRetryDerive)
+    : null, [derive, episode, selectedNode, isRunning, onRetryDerive]);
+
+  const approval = pendingApproval(episode);
+  const gate1 = gateStatus(episode?.gates?.gate_1_shotlist?.status, approval === 'gate_1_shotlist');
+  const gate2 = gateStatus(episode?.gates?.gate_2_preview?.status, approval === 'qa_publisher');
 
   const nodes: Node[] = useMemo(() => derived?.nodes ?? (template?.nodes || []).map(({ id, type, position, title }) => ({
     id,
@@ -640,14 +634,14 @@ function WorkflowCanvasInner({
     position,
     selected: selectedNode === id,
     data: {
-      episode, title, agent: agentMap[id], onRunAgent, onOpenTimeline,
+      episode, title, agent: agentMap[id], onRunAgent, onOpenTimeline, isRunning,
       targetTop: template?.edges.some(([from, to]) => to === id && from === 'gate_1_shotlist'),
-      gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
+      gateStatus: type === 'gate' ? gate1 : gate2,
       hasShotlist: Boolean(episode?.shotlist?.shots?.length),
       shotCount: episode?.shotlist?.shots?.length || 0,
       onQuickApprove: onQuickApproveGate1,
     },
-  })), [derived, template, episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]);
+  })), [derived, template, episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline, isRunning, gate1, gate2]);
 
   // Nodes are controlled (rebuilt from episode data), so React Flow's measured sizes
   // must be fed back; without them the MiniMap treats every node as unsized and draws none.
@@ -672,8 +666,6 @@ function WorkflowCanvasInner({
 
   const edges: Edge[] = useMemo(() => {
     if (derived) return derived.edges;
-    const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
-    const hasShotlist = Boolean(episode?.shotlist?.shots?.length);
     return (template?.edges || []).map(([source, target]) => {
       const toGate = target === 'gate_1_shotlist';
       const destination = agentMap[target]?.status;
@@ -682,12 +674,13 @@ function WorkflowCanvasInner({
         id: `${source}-${target}`, source, target, type: 'beam',
         data: {
           active: destination === 'running',
-          completed: toGate ? g1Approved : completed === 'completed',
-          waiting: (toGate || source === 'gate_1_shotlist') && hasShotlist && !g1Approved,
+          completed: toGate ? gate1 === 'completed' : completed === 'completed',
+          waiting: ((toGate || source === 'gate_1_shotlist') && gate1 === 'waiting_gate')
+            || (target === 'qa_publisher' && gate2 === 'waiting_gate' && destination !== 'failed'),
         },
       };
     });
-  }, [agentMap, episode, template, derived]);
+  }, [agentMap, gate1, gate2, template, derived]);
 
   return (
     <div className="relative size-full">

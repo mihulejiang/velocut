@@ -317,17 +317,13 @@ dialog.studio-dialog::backdrop {
   --rim: var(--border-strong);
 }
 
-/* Status rims are flat colors (no gradients); the hue alone carries the state. */
-.node-shell[data-status="completed"] {
-  --rim: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
-}
-
+/* Only pending gates, failures and running tasks have a colored rim. */
 .node-shell[data-status="waiting_gate"] {
-  --rim: color-mix(in oklab, var(--accent-amber) 70%, transparent);
+  --rim: color-mix(in oklab, var(--accent-amber-text) 70%, transparent);
 }
 
 .node-shell[data-status="failed"] {
-  --rim: color-mix(in oklab, var(--accent-rose) 75%, transparent);
+  --rim: color-mix(in oklab, var(--accent-rose-text) 75%, transparent);
 }
 
 .node-shell[data-status="running"] {

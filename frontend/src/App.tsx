@@ -36,6 +36,7 @@ import type {
   WorkflowTemplate,
 } from './types';
 import { api } from './api';
+import { pendingApproval } from './review';
 import { isDeriveNode } from './components/DeriveCanvas';
 import { WorkflowPicker } from './components/WorkflowPicker';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
@@ -362,6 +363,20 @@ export default function App() {
   }, [lightbox]);
 
   const isRunning = Boolean(episode?.active_run_id) || Boolean(episode?.agents?.some((a) => a.status === 'running'));
+  const approval = !deriving && !isRunning && episode?.name === currentName ? pendingApproval(episode) : null;
+  const primaryInHeader = viewMode === 'canvas' && currentName && !gate1ConfirmOpen && !climbFinal
+    && (!selectedNode || (deriving && !showDeriveForm));
+
+  const runDerive = useCallback(async (itemId?: string) => {
+    if (!deriving || isRunning) return;
+    try {
+      await api.runDerive(currentName, itemId ? { item_id: itemId } : {});
+      if (!itemId) setSelectedNode('derive_review');
+      await loadEpisodeDetail(currentName);
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  }, [currentName, deriving, isRunning, loadEpisodeDetail, toast]);
 
   const startRun = useCallback(
     async (
@@ -580,21 +595,22 @@ export default function App() {
           {(!showDeriveForm || isRunning) && <button
             type="button"
             disabled={isRunning || !currentName || episode?.name !== currentName}
-            onClick={async () => {
-              if (!deriving) return triggerRun('auto_next_gate');
-              try {
-                await api.runDerive(currentName);
-                setSelectedNode('derive_review');
-                await loadEpisodeDetail(currentName);
-              } catch (e: any) {
-                toast(e.message, 'err');
-              }
+            onClick={() => {
+              if (approval) return switchView('canvas', approval);
+              if (deriving) return runDerive();
+              return triggerRun('auto_next_gate');
             }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
+            className={cn(
+              'press inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-meta font-medium tabular-nums whitespace-nowrap disabled:opacity-45 enabled:cursor-pointer',
+              primaryInHeader
+                ? 'bg-(--accent-orange) text-[var(--on-accent-orange)] enabled:hover:bg-(--accent-orange-bright)'
+                : 'ring-1 ring-inset ring-(--border-default) text-[var(--text-primary)] enabled:hover:ring-(--border-strong)'
+            )}
           >
-            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
+            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : approval ? <Check className="size-3.5" /> : <Play className="size-3 fill-current" />}
             <span>
-              {isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : deriving ? '生成全部派生物' : '跑至下一闸门'}
+              {approval === 'gate_1_shotlist' ? (climb ? '审批赛段' : '审批分镜') : approval === 'qa_publisher' ? '审片'
+                : isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : deriving ? '生成全部派生物' : '跑至下一闸门'}
             </span>
           </button>}
 
@@ -759,6 +775,7 @@ export default function App() {
                       selectedNode={selectedNode}
                       onSelectNode={setSelectedNode}
                       onRunAgent={(aid) => triggerRun('single', aid)}
+                      onRetryDerive={runDerive}
                       onRunStage={(stage) => triggerRun(stage)}
                       onQuickApproveGate1={() => {
                         if (!currentName || !episode?.shotlist?.shots?.length) return;

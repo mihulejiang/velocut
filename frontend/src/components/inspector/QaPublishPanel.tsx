@@ -477,8 +477,7 @@ export function QaPublishPanel({
               />
               <span>叠加骑行数据（里程 / 均速 / 爬升）</span>
             </label>
-            <button
-              type="button"
+            <SecondaryButton
               disabled={coverBusy || !coverVideo}
               onClick={async () => {
                 setCoverBusy(true);
@@ -499,11 +498,11 @@ export function QaPublishPanel({
                   setCoverBusy(false);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) disabled:opacity-45 cursor-pointer shrink-0"
+              className="shrink-0"
             >
               <Camera className="size-3.5" />
               {coverBusy ? '生成中…' : '生成封面图'}
-            </button>
+            </SecondaryButton>
           </div>
 
           {(() => {

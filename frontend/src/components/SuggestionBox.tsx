@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Check, MessageSquarePlus, RotateCcw, X } from 'lucide-react';
 import { fmtTime } from '../api';
+import { isPendingReview } from '../review';
 import type { GateRecord } from '../types';
 import { formatSuggestions, useSuggestions, type Suggestion } from '../suggestions';
 import { cn, HoverInfo, SecondaryButton, StatusPill, StudioDialog } from './ui';
@@ -100,6 +101,7 @@ export function SuggestionBox({
     [s?.time_sec !== undefined ? fmtTime(s.time_sec) : '', s?.shot_id || ''].filter(Boolean).join(' · ');
 
   const submitted = gate?.comment && gate.status !== 'pending' ? gate : null;
+  const approvePrimary = !anchor && isPendingReview(gate?.status) && !items.length && !reviewDisabled && !approveDisabled;
 
   return (
     <section
@@ -273,7 +275,12 @@ export function SuggestionBox({
             disabled={busy || reviewDisabled || approveDisabled}
             title={reviewDisabled || approveDisabled ? approveDisabledTitle : undefined}
             onClick={() => runGate('approve')}
-            className="press inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--border-default)] px-3 text-meta font-medium text-[var(--text-secondary)] enabled:hover:border-(--accent-emerald)/50 enabled:hover:text-(--accent-emerald-text) disabled:opacity-40 enabled:cursor-pointer"
+            className={cn(
+              'press inline-flex h-8 items-center justify-center gap-1 rounded-lg border px-3 text-meta font-medium disabled:opacity-40 enabled:cursor-pointer',
+              approvePrimary
+                ? 'border-transparent bg-(--accent-orange) text-(--on-accent-orange) enabled:hover:bg-(--accent-orange-bright)'
+                : 'border-[var(--border-default)] text-[var(--text-secondary)] enabled:hover:border-(--accent-emerald)/50 enabled:hover:text-(--accent-emerald-text)'
+            )}
           >
             <Check className="size-3.5" />
             {approveLabel}
