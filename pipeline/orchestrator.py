@@ -304,6 +304,9 @@ class MultiAgentOrchestrator:
         options = dict(options or {})
         state = episode_store.get_episode_state(episode_name)
         template = get_template(state.get("workflow", "montage"))
+        if mode == "derive":
+            from .derive import validate_run
+            validate_run(episode_name, options)
         if mode == "single" and agent_id not in {a["id"] for a in template["agents"]}:
             raise ValueError("该工作流没有指定的智能体")
         with self._lock:
@@ -741,7 +744,24 @@ class MultiAgentOrchestrator:
                 self._emit_log(episode_name, run_id, "orchestrator", f"智能路由至 {effective_mode}（闸门1={g1}, 闸门2={g2}）")
 
             batches = template["stages"].get(effective_mode)
-            if effective_mode == "single":
+            if effective_mode == "derive":
+                from .derive import run_derivatives
+
+                def progress(percent: int, message: str) -> None:
+                    if self._is_cancelled(episode_name):
+                        return
+                    self._emit_log(episode_name, run_id, "derive", message)
+                    data = {"episode": episode_name, "run_id": run_id, "agent_id": "derive",
+                            "percent": percent, "message": message}
+                    self.bus.publish("progress", data)
+                    self.bus.publish("episode_updated", {**data, "status": "running"})
+
+                run_derivatives(episode_name, options, progress)
+                self._raise_if_cancelled(episode_name)
+                status = "waiting_gate"
+                summary = "成片派生完成，请逐项审阅。"
+                self._emit_log(episode_name, run_id, "derive", summary, level="success")
+            elif effective_mode == "single":
                 if not agent_id:
                     raise ValueError("single 模式必须提供 agent_id")
                 self._execute_single_agent(episode_name, run_id, agent_id, options)

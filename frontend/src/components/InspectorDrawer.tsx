@@ -1,7 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, Film, Music, ShieldCheck, Sliders, Sparkles, X } from 'lucide-react';
-import type { BgmTrack, CanvasNodeKey, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../types';
+import type { BgmTrack, CanvasNodeKey, MainNodeKey, EpisodeDetail, HudThemeMeta, PresetsBundle } from '../types';
 import { useClosingContent } from './inspector/InspectorControls';
+import { deriveTitles, isDeriveNode } from './DeriveCanvas';
+import { DerivePanel } from './inspector/DerivePanel';
 import { MediaTelemetryPanel } from './inspector/MediaTelemetryPanel';
 import { ShotlistGatePanel } from './inspector/ShotlistGatePanel';
 import { BgmLibraryPanel } from './inspector/BgmLibraryPanel';
@@ -56,7 +58,7 @@ const FALLBACK_HUD_THEMES: HudThemeMeta[] = [
   },
 ];
 
-const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: string; icon: React.ReactNode }> = {
+const TITLE_META: Record<MainNodeKey, { title: string; sub: string; code?: string; icon: React.ReactNode }> = {
   segment_selector: {
     title: '02 选赛段',
     sub: '赛段范围、素材覆盖与片段清单',
@@ -106,6 +108,7 @@ const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: str
 
 export function InspectorDrawer({
   nodeKey: selected,
+  onSelectNode,
   episode,
   bgmTracks,
   presets,
@@ -120,6 +123,7 @@ export function InspectorDrawer({
   onToast,
 }: {
   nodeKey: CanvasNodeKey | null;
+  onSelectNode: (key: CanvasNodeKey) => void;
   episode: EpisodeDetail | null;
   bgmTracks: BgmTrack[];
   presets: PresetsBundle | null;
@@ -171,7 +175,9 @@ export function InspectorDrawer({
 
   if (!nodeKey || !episode) return null;
 
-  const hdr = TITLE_META[nodeKey];
+  const hdr = isDeriveNode(nodeKey)
+    ? { title: deriveTitles[nodeKey], sub: '成片派生 · 版本独立保存', code: undefined, icon: <Film className="size-4" /> }
+    : TITLE_META[nodeKey];
   const hudThemes = presets?.hud_themes?.length ? presets.hud_themes : FALLBACK_HUD_THEMES;
 
   return (
@@ -210,6 +216,10 @@ export function InspectorDrawer({
           ? 'flex min-h-0 flex-1 flex-col'
           : 'studio-scroll min-h-0 flex-1 overflow-y-auto p-4 space-y-4'}
       >
+        {isDeriveNode(nodeKey) && (
+          <DerivePanel key={episode.name} nodeKey={nodeKey} episode={episode}
+            onRefresh={onRefresh} onSelect={onSelectNode} onToast={onToast} />
+        )}
         {(nodeKey === 'input_media' || nodeKey === 'media_inspector') && (
           <MediaTelemetryPanel
             episode={episode}

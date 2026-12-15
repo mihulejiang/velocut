@@ -475,7 +475,7 @@ export interface EpisodeDetail {
   } | null;
 }
 
-export type CanvasNodeKey = MainNodeKey;
+export type CanvasNodeKey = MainNodeKey | DeriveNodeKey;
 export type MainNodeKey =
   | 'segment_selector'
   | 'input_media'
@@ -559,6 +559,7 @@ export interface DerivativeItem {
   created_at: string;
   source_final: string;
   stale: boolean;
+  plan?: { beat_aligned: boolean };
   error?: string;
   layout?: VerticalLayout;
   duration_sec?: number;

@@ -699,8 +699,11 @@ def generate_publish_kit(
     episode_name: str,
     export_filename: str | None = None,
     intro_offset_sec: float | None = None,
+    *,
+    copy_only: bool = False,
+    source_shotlist: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """生成章节时间戳、强制 CC-BY 公开署名文案、遥测摘要与 3 张高光封面图。"""
+    """生成发布包。派生只取文案，避免覆盖主流程的发布包与封面。"""
     ep_dir = get_episode_dir(episode_name)
     export_dir = ep_dir / "03_export"
     state = get_episode_state(episode_name)
@@ -720,7 +723,7 @@ def generate_publish_kit(
                 target_video = max(versions)[1]
                 break
 
-    shotlist, _ = load_shotlist(episode_name)
+    shotlist = source_shotlist if source_shotlist is not None else load_shotlist(episode_name)[0]
     shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
     telemetry = load_json(ep_dir / "01_analysis" / "telemetry_summary.json", default=None)
 
@@ -834,7 +837,7 @@ def generate_publish_kit(
 
     # 3. 抽取 3 张高光封面图至 03_export/covers/
     covers: list[dict[str, Any]] = []
-    if target_video and target_video.is_file():
+    if not copy_only and target_video and target_video.is_file():
         covers_dir = export_dir / "covers"
         assert_not_raw_write(covers_dir, raw_dirs=raw_dirs)
         covers_dir.mkdir(parents=True, exist_ok=True)
@@ -907,10 +910,28 @@ def generate_publish_kit(
         f"1. `{episode_name.replace('_', ' ')} | {pov_suffix}`",
         f"2. `全原速通透 HDR 骑行实录 · {episode_name.replace('_', ' ')}`",
         "",
+        *(["## 简介", f"{episode_name.replace('_', ' ')}。{pov_suffix}，{len(shots)} 个镜头记录沿途变化。", ""]
+          if copy_only else []),
         "## 二、视频章节时间戳（YouTube / B 站简介直贴）",
     ]
     for ch in chapters:
         md_lines.append(f"- `{ch['timestamp']}` {ch['title']}")
+
+    if copy_only:
+        # 本地自有音频、未记录的旧混音与 CC-BY 的要求不同，照录本版的授权和署名。
+        md_lines.extend(["", "## 配乐与署名"])
+        if music_credit.get("note"):
+            md_lines.append(music_credit["note"])
+        if bgm_title:
+            md_lines.append(f"- 曲目　{music_credit['track']}")
+            if music_credit.get("artist"):
+                md_lines.append(f"- 作者　{music_credit['artist']}")
+            md_lines.append(f"- 许可　{music_credit.get('license') or '请核实许可'}")
+            if music_credit.get("source_page"):
+                md_lines.append(f"- 来源　{music_credit['source_page']}")
+        if music_credit.get("attribution_text"):
+            md_lines.extend(["", music_credit["attribution_text"]])
+        return {"markdown_content": "\n".join(md_lines) + "\n", "music_credit": music_credit}
 
     if tel_summary:
         md_lines.extend(
@@ -1077,6 +1098,7 @@ def generate_custom_cover(
     title: str = "",
     subtitle: str = "",
     show_metrics: bool = False,
+    output_path: Path | None = None,
 ) -> dict[str, Any]:
     """从指定成片精确截取目标帧，叠加可选底部渐变 + 标题/副标题/骑行数据，递增存至 03_export/covers/custom_cover-vN.jpg。"""
     if isinstance(time_sec, bool):
@@ -1113,11 +1135,11 @@ def generate_custom_cover(
 
     dur_sec = _probe_video_duration_sec(target_video, episode_name=episode_name)
     ts = min(ts_raw, max(0.0, dur_sec - 0.05)) if dur_sec is not None else ts_raw
-    covers_dir = export_dir / "covers"
+    covers_dir = output_path.parent if output_path else export_dir / "covers"
     assert_not_raw_write(covers_dir, raw_dirs=raw_dirs)
     covers_dir.mkdir(parents=True, exist_ok=True)
 
-    out_jpg = next_version_path(covers_dir, "custom_cover", ".jpg")
+    out_jpg = output_path or next_version_path(covers_dir, "custom_cover", ".jpg")
     assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
     tmp_raw = covers_dir / f".raw_frame_{os.getpid()}_{uuid.uuid4().hex[:6]}.jpg"
     tmp_out = covers_dir / f".tmp_{out_jpg.name}.{uuid.uuid4().hex[:6]}.jpg"
@@ -1277,7 +1299,11 @@ def generate_custom_cover(
             composed = base.convert("RGB")
 
         composed.save(tmp_out, format="JPEG", quality=92)
-        os.replace(tmp_out, out_jpg)
+        if output_path:
+            # 派生版本由调度器统一预留，同名文件出现时不得覆盖。
+            os.link(tmp_out, out_jpg)
+        else:
+            os.replace(tmp_out, out_jpg)
     finally:
         tmp_raw.unlink(missing_ok=True)
         tmp_out.unlink(missing_ok=True)

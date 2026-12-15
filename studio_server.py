@@ -952,6 +952,27 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 ep_name = urllib.parse.unquote(m_ep.group(1))
                 sub = m_ep.group(2)
 
+                if sub == "/derive/run":
+                    res = ORCHESTRATOR.start_run(ep_name, mode="derive", options=body)
+                    self._send_json(res, HTTPStatus.ACCEPTED)
+                    return
+
+                if sub == "/derive/review":
+                    from pipeline.derive import review_derivative
+
+                    reviewed = review_derivative(ep_name, body)
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "derive_review"})
+                    self._send_json({"ok": True, "derivatives": reviewed})
+                    return
+
+                if sub == "/derive/reveal":
+                    from pipeline.derive import package_path
+
+                    target = package_path(ep_name)
+                    _open_in_file_manager(target)
+                    self._send_json({"ok": True, "abs_dir": str(target)})
+                    return
+
                 if sub == "/rename":
                     new_name = str(body.get("new_name") or body.get("name") or "").strip()
                     if not new_name:

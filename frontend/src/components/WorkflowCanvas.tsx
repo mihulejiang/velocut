@@ -39,6 +39,7 @@ import {
 import type { AgentRecord, CanvasNodeKey, EpisodeDetail, WorkflowTemplate } from '../types';
 import { fmtTime, mediaUrl } from '../api';
 import { currentReviewPreview } from '../review';
+import { deriveGraph, DeriveNode, isDeriveNode } from './DeriveCanvas';
 import { cn, StatusPill } from './ui';
 
 /* ==========================================================================
@@ -466,6 +467,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
 }
 
 const nodeTypes = {
+  deriveNode: DeriveNode,
   inputMedia: InputMediaNode,
   agentNode: AgentFlowNode,
   gateNode: GateFlowNode,
@@ -477,6 +479,7 @@ const edgeTypes = {
 };
 
 function CanvasDock({
+  deriveActions,
   onRunStage,
   onToggleLogs,
   logsCount,
@@ -488,6 +491,7 @@ function CanvasDock({
   logsCount: number;
   isRunning: boolean;
   hasEpisode: boolean;
+  deriveActions?: React.ReactNode;
 }) {
   const { fitView, zoomIn, zoomOut } = useReactFlow();
   return (
@@ -529,7 +533,7 @@ function CanvasDock({
 
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
 
-      {([
+      {deriveActions ?? ([
         ['stage1', '阶段 1 · 体检分镜', Clapperboard],
         ['stage2', '阶段 2 · 预览 QA', Film],
         ['stage3', '阶段 3 · 终版发布', ShieldCheck],
@@ -586,6 +590,7 @@ function useNodesOverflow(nodes: Node[]) {
 }
 
 function WorkflowCanvasInner({
+  derive,
   template,
   episode,
   selectedNode,
@@ -598,6 +603,7 @@ function WorkflowCanvasInner({
   logsCount,
   isRunning,
 }: {
+  derive: boolean;
   template?: WorkflowTemplate;
   episode: EpisodeDetail | null;
   selectedNode: CanvasNodeKey | null;
@@ -619,7 +625,11 @@ function WorkflowCanvasInner({
     return m;
   }, [episode, template]);
 
-  const nodes: Node[] = useMemo(() => (template?.nodes || []).map(({ id, type, position, title }) => ({
+  const derived = useMemo(() => derive && episode
+    ? deriveGraph(episode, selectedNode && isDeriveNode(selectedNode) ? selectedNode : null)
+    : null, [derive, episode, selectedNode]);
+
+  const nodes: Node[] = useMemo(() => derived?.nodes ?? (template?.nodes || []).map(({ id, type, position, title }) => ({
     id,
     type: { input: 'inputMedia', agent: 'agentNode', gate: 'gateNode', output: 'outputPreview' }[type],
     position,
@@ -632,7 +642,7 @@ function WorkflowCanvasInner({
       shotCount: episode?.shotlist?.shots?.length || 0,
       onQuickApprove: onQuickApproveGate1,
     },
-  })), [template, episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]);
+  })), [derived, template, episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]);
 
   // Nodes are controlled (rebuilt from episode data), so React Flow's measured sizes
   // must be fed back; without them the MiniMap treats every node as unsized and draws none.
@@ -656,6 +666,7 @@ function WorkflowCanvasInner({
   const overflowing = useNodesOverflow(sizedNodes);
 
   const edges: Edge[] = useMemo(() => {
+    if (derived) return derived.edges;
     const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
     const hasShotlist = Boolean(episode?.shotlist?.shots?.length);
     return (template?.edges || []).map(([source, target]) => {
@@ -671,7 +682,7 @@ function WorkflowCanvasInner({
         },
       };
     });
-  }, [agentMap, episode, template]);
+  }, [agentMap, episode, template, derived]);
 
   return (
     <div className="relative size-full">
@@ -707,6 +718,17 @@ function WorkflowCanvasInner({
       </ReactFlow>
 
       <CanvasDock
+        deriveActions={derive ? (
+          <>
+            {([['derive_source', '批量设置'], ['derive_review', '派生审批'], ['derive_package', '发布包目录']] as const)
+              .map(([id, label]) => (
+                <button type="button" key={id} onClick={() => onSelectNode(id)}
+                  className="cursor-pointer rounded-full px-2 py-1 text-meta text-(--text-secondary) hover:bg-(--text-primary)/8">
+                  {label}
+                </button>
+              ))}
+          </>
+        ) : undefined}
         onRunStage={onRunStage}
         onToggleLogs={onToggleLogs}
         logsCount={logsCount}

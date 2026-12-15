@@ -45,6 +45,7 @@ from pipeline.episode_store import (
     load_shotlist,
     reserve_export_path,
     record_export_music,
+    record_export_plan,
     record_preview_ready,
     update_episode_state,
 )
@@ -926,6 +927,7 @@ def render_episode(
     if not isinstance(shotlist, dict) or not shotlist.get("shots"):
         raise ValueError("未找到有效分镜单（shots 为空），请先完成 Phase 1 分镜单编排")
 
+    beats = load_json(ep_dir / "01_analysis" / "beats.json", default={}) or {}
     shots: list[dict[str, Any]] = shotlist["shots"]
     out_w, out_h, fps, target_bitrate, seg_bitrate = _resolve_render_spec(mode, shotlist, opts)
 
@@ -2109,6 +2111,8 @@ def render_episode(
     def _record_render(latest: dict[str, Any]) -> None:
         latest["last_render_cache_stats"] = {**cache_stats, "export_filename": out_mp4.name, "mode": mode}
         record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
+        record_export_plan(latest, out_mp4.name, shotlist, beats if bgm_file_path else {},
+                           eff_bgm_start_sec, normalized_shots[0]["timeline_in_sec"])
         if use_cache:
             latest.setdefault("export_timeline_keys", {})[out_mp4.name] = timeline_key
         if mode == "preview":

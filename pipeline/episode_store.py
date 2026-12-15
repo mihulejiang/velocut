@@ -381,6 +381,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
         data = load_json(state_path, default={})
         if isinstance(data, dict) and data:
             data.setdefault("workflow", "montage")
+            data.setdefault("derivatives", {"source_final": "", "items": []})
             data.setdefault("name", episode_name)
             data.setdefault("video_mode", "safa_cinema")
             data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
@@ -415,7 +416,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("workflow_runs", [])
             return data
 
-    return {"workflow": "montage", **_infer_legacy_episode_state(ep_dir)}
+    return {"workflow": "montage", "derivatives": {"source_final": "", "items": []}, **_infer_legacy_episode_state(ep_dir)}
 
 
 def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -484,6 +485,7 @@ def create_episode(
         "schema_version": 1,
         "name": name,
         "workflow": workflow,
+        "derivatives": {"source_final": "", "items": []},
         "disable_bgm": workflow == "climb",
         "video_mode": eff_mode,
         "raw_dir": resolved_raw,
@@ -1238,6 +1240,21 @@ def get_export_music(ep_dir: Path, state: dict[str, Any], filename: str) -> dict
     return result
 
 
+def record_export_plan(
+    state: dict[str, Any], filename: str, shotlist: dict[str, Any], beats: dict[str, Any],
+    bgm_start_sec: float, intro_sec: float,
+) -> None:
+    """保留每版实际剪辑依据，重选历史成片时不混入后来的分镜或配乐。"""
+    if (state.get("gates") or {}).get("gate_1_shotlist", {}).get("status") != "approved":
+        return
+    state.setdefault("export_plans", {})[filename] = {
+        "shotlist": copy.deepcopy(shotlist),
+        "beats": {k: v for k, v in beats.items() if k not in ("rms_1s_db", "waveform")},
+        "bgm_start_sec": bgm_start_sec,
+        "intro_sec": intro_sec,
+    }
+
+
 def record_export_music(
     state: dict[str, Any], filename: str, track_path: Path | None, shotlist_bgm: dict[str, Any],
     *, ambient_source: str = "native",
@@ -1531,6 +1548,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
     )
 
     from pipeline.config import get_video_mode
+    from pipeline.derive import get_derivatives
 
     video_mode = str(state.get("video_mode") or "safa_cinema")
     video_mode_meta = get_video_mode(video_mode)
@@ -1577,6 +1595,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "film_position": state.get("film_position") or "intro",
         "film_keep_audio": bool(state.get("film_keep_audio", False)),
         "selected_final": state.get("selected_final") or None,
+        "derivatives": get_derivatives(episode_name, state),
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,
         "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),

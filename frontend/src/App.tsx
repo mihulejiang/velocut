@@ -35,6 +35,7 @@ import type {
   WorkflowTemplate,
 } from './types';
 import { api } from './api';
+import { isDeriveNode } from './components/DeriveCanvas';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -82,7 +83,11 @@ export default function App() {
   const [presets, setPresets] = useState<PresetsBundle | null>(null);
   const [workflows, setWorkflows] = useState<WorkflowTemplate[]>([]);
   const [videoModes, setVideoModes] = useState<VideoModeMeta[]>([]);
+  const [deriveOpen, setDeriveOpen] = useState(false);
+  const canDerive = episode?.name === currentName && Boolean(episode.derivatives?.source_final);
+  const deriving = deriveOpen && canDerive && viewMode === 'canvas';
   const [selectedNode, setSelectedNode] = useState<CanvasNodeKey | null>(null);
+  const showDeriveForm = deriving && selectedNode && !['derive_review', 'derive_package'].includes(selectedNode);
 
   // Set input modality before a control's handler, including Escape outside the drawer.
   useEffect(() => {
@@ -103,7 +108,10 @@ export default function App() {
   const switchView = (next: typeof view, node?: CanvasNodeKey) => {
     const change = () => {
       setView(next);
-      if (node) setSelectedNode(node);
+      if (node) {
+        setDeriveOpen(isDeriveNode(node));
+        setSelectedNode(node);
+      }
     };
     const activate = () => {
       if (document.documentElement.hasAttribute('data-keyboard') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -257,6 +265,8 @@ export default function App() {
 
   useEffect(() => {
     currentNameRef.current = currentName;
+    setDeriveOpen(false);
+    setSelectedNode(null);
     setLogs([]);
     setActiveProgress(null);
     if (currentName) {
@@ -265,6 +275,13 @@ export default function App() {
       setEpisode(null);
     }
   }, [currentName, loadEpisodeDetail]);
+
+  useEffect(() => {
+    if (!canDerive && deriveOpen) {
+      setDeriveOpen(false);
+      setSelectedNode(null);
+    }
+  }, [canDerive, deriveOpen]);
 
   // Persistent single SSE Realtime Subscription (filters by currentNameRef to isolate episodes)
   useEffect(() => {
@@ -519,17 +536,26 @@ export default function App() {
             </button>
           )}
 
-          <button
+          {(!showDeriveForm || isRunning) && <button
             type="button"
-            disabled={isRunning || !currentName}
-            onClick={() => triggerRun('auto_next_gate')}
+            disabled={isRunning || !currentName || episode?.name !== currentName}
+            onClick={async () => {
+              if (!deriving) return triggerRun('auto_next_gate');
+              try {
+                await api.runDerive(currentName);
+                setSelectedNode('derive_review');
+                await loadEpisodeDetail(currentName);
+              } catch (e: any) {
+                toast(e.message, 'err');
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
           >
             {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
             <span>
-              {isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : '跑至下一闸门'}
+              {isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : deriving ? '生成全部派生物' : '跑至下一闸门'}
             </span>
-          </button>
+          </button>}
 
           {isRunning && currentName && (
             <button
@@ -670,8 +696,23 @@ export default function App() {
               <div className="size-full">
                 {viewMode === 'canvas' ? (
                   <>
+                    <div className="absolute left-3 top-2 z-20 flex items-center gap-2">
+                      <div role="group" aria-label="选择画布"
+                        className="flex gap-1 rounded-xl border border-(--border-subtle) bg-(--surface-2) p-1 text-meta">
+                        {(['主流程', '派生'] as const).map((label, i) => (
+                          <button key={label} type="button" disabled={i === 1 && !canDerive}
+                            aria-pressed={deriving === Boolean(i)}
+                            onClick={() => { setDeriveOpen(i === 1); setSelectedNode(null); }}
+                            className="rounded-lg px-3 py-1 text-(--text-secondary) aria-pressed:bg-(--surface-3) aria-pressed:text-(--accent-orange-text) enabled:cursor-pointer disabled:opacity-50">
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {!canDerive && <span className="text-xs text-(--text-secondary)">选定终版或批准预览后可派生</span>}
+                    </div>
                     <WorkflowCanvas
-                      key={episode?.workflow || 'montage'}
+                      derive={deriving}
+                      key={deriving ? 'derive' : episode?.workflow || 'montage'}
                       template={workflows.find((w) => w.id === (episode?.workflow || 'montage'))}
                       episode={episode}
                       selectedNode={selectedNode}
@@ -689,6 +730,7 @@ export default function App() {
                     />
 
                     <InspectorDrawer
+                      onSelectNode={setSelectedNode}
                       nodeKey={selectedNode}
                       episode={episode}
                       bgmTracks={bgmTracks}
