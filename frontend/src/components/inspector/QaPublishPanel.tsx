@@ -154,27 +154,27 @@ export function QaPublishPanel({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="text-xs font-medium">{qaTarget?.filename || '暂无导出'}</div>
+          <div className="text-sm font-medium break-all">{qaTarget?.filename || '暂无导出'}</div>
           <div className="text-xs text-[var(--text-secondary)]">
             共 {exports.length} 个历史版本（严格递增永不覆盖）
           </div>
         </div>
-        <button
+        <SecondaryButton
           type="button"
           onClick={onOpenTimeline}
-          className="rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+          className="shrink-0"
         >
           影院播放审片 →
-        </button>
+        </SecondaryButton>
       </div>
 
       {/* Version-specific QA & Visual Anomaly Summary */}
       {qa && (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2 text-xs">
+        <div className="space-y-2 text-meta">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+            <span className="inline-flex items-center gap-1.5 min-w-0 break-all text-sm font-medium">
               {qa.passed === false ? (
                 <AlertTriangle className="size-3.5 text-(--accent-rose-text)" />
               ) : (
@@ -187,15 +187,15 @@ export function QaPublishPanel({
               label={qa.passed === false ? '未通过' : '全部达标'}
             />
           </div>
-          <div className="flex flex-wrap gap-2 tabular-nums text-micro text-[var(--text-secondary)]">
+          <div className="flex flex-wrap gap-3 tabular-nums text-xs text-(--text-secondary)">
             {qa.loudness?.integrated_lufs != null && (
-              <span>响度 {qa.loudness.integrated_lufs} LUFS</span>
+              <div>响度<div><span className="text-metric font-medium text-(--text-primary)">{qa.loudness.integrated_lufs}</span> <span className="text-meta">LUFS</span></div></div>
             )}
             {qa.loudness?.true_peak_dbfs != null && (
-              <span>· 峰值 {qa.loudness.true_peak_dbfs} dBFS</span>
+              <div>峰值<div><span className="text-metric font-medium text-(--text-primary)">{qa.loudness.true_peak_dbfs}</span> <span className="text-meta">dBFS</span></div></div>
             )}
             {qa.av_diff_sec != null && (
-              <span>· 音画差 {qa.av_diff_sec}s</span>
+              <div>音画差<div><span className="text-metric font-medium text-(--text-primary)">{qa.av_diff_sec}</span> <span className="text-meta">s</span></div></div>
             )}
           </div>
           {Array.isArray(qa.visual_anomalies) && qa.visual_anomalies.length > 0 ? (
@@ -204,7 +204,7 @@ export function QaPublishPanel({
                 <div
                   key={`${an.frame}-${idx}`}
                   className={cn(
-                    'rounded-lg border px-2 py-1.5 text-micro',
+                    'rounded-lg border px-2 py-1.5 text-xs',
                     an.severity === 'error'
                       ? 'border-(--accent-rose)/40 bg-(--accent-rose)/10 text-(--accent-rose-text)'
                       : 'border-(--accent-amber)/35 bg-(--accent-amber)/10 text-(--accent-amber-text)'
@@ -213,12 +213,12 @@ export function QaPublishPanel({
                   <div className="font-medium">
                     [{an.severity === 'error' ? '阻断' : '提示'}] {an.frame} @ {an.time_sec}s
                   </div>
-                  <div className="text-micro opacity-90">{an.message}</div>
+                  <div className="text-xs opacity-90">{an.message}</div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="text-micro text-(--accent-emerald-text)/90">
+            <div className="text-xs text-(--accent-emerald-text)/90">
               视觉异常检测通过：未检出黑帧掉帧、片头缺瓦片黑块或严重过曝。
             </div>
           )}
@@ -269,11 +269,11 @@ export function QaPublishPanel({
       />
 
       {/* Publish Kit */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium">一键发布套件（CC-BY 署名 + 封面 + FCPXML）</span>
+          <span className="text-sm font-medium">一键发布套件（CC-BY 署名 + 封面 + FCPXML）</span>
         </div>
-        <button
+        <SecondaryButton
           type="button"
           disabled={busy}
           onClick={async () => {
@@ -291,16 +291,16 @@ export function QaPublishPanel({
               setBusy(false);
             }
           }}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] py-1.5 text-xs font-medium hover:border-[var(--border-strong)] cursor-pointer"
+          className="w-full"
         >
           <Sparkles className="size-3.5 text-[var(--text-secondary)]" />
           {latestExport ? `生成 / 刷新 ${latestExport.filename} 发布包` : '生成 / 刷新发布包'}
-        </button>
+        </SecondaryButton>
 
         {/* Cover Thumbnails Grid */}
         {Array.isArray(episode.publish_kit?.covers) && episode.publish_kit.covers.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-micro text-[var(--text-muted)]">
+            <div className="text-xs text-[var(--text-muted)]">
               高光封面候选帧（{episode.publish_kit.covers.length} 张 · 点击查看大图）
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -318,7 +318,7 @@ export function QaPublishPanel({
                       idx
                     )
                   }
-                  className="group relative aspect-video overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black cursor-pointer"
+                  className="group relative aspect-video overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-(--preview-surround) cursor-pointer"
                 >
                   <img
                     src={mediaUrl(cov.rel_path)}
@@ -326,9 +326,9 @@ export function QaPublishPanel({
                     width={180}
                     height={101}
                     loading="lazy"
-                    className="size-full object-cover group-hover:scale-105 transition duration-200"
+                    className="size-full object-cover"
                   />
-                  <span className="absolute bottom-1 start-1 rounded bg-black/75 px-1 py-[1px] text-micro font-mono text-white">
+                  <span className="absolute bottom-1 start-1 rounded bg-(--preview-surround)/75 px-1 py-[1px] text-xs font-mono text-(--text-primary)">
                     #{cov.index ?? idx + 1}
                   </span>
                 </button>
@@ -341,7 +341,7 @@ export function QaPublishPanel({
         {kitMdText && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-micro font-medium text-[var(--text-secondary)]">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
                 发布文案预览（publish_kit.md）
               </span>
               <SecondaryButton
@@ -363,7 +363,7 @@ export function QaPublishPanel({
                 <span>{copiedKit ? '已复制' : '一键复制文案'}</span>
               </SecondaryButton>
             </div>
-            <pre className="studio-scroll max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-micro leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words m-0">
+            <pre className="studio-scroll max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2.5 font-mono text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap break-words m-0">
               {kitMdText}
             </pre>
           </div>
@@ -378,9 +378,9 @@ export function QaPublishPanel({
 
       {/* Custom Frame Cover & Text Overlay Generator */}
       {exports.length > 0 && (
-        <div className="rounded-xl border border-(--accent-orange)/30 bg-(--accent-orange)/[0.04] p-3.5 space-y-2.5 text-xs">
+        <div className="space-y-2.5 text-meta">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-medium text-(--accent-orange-text)">
+            <span className="inline-flex items-center gap-1.5 text-sm font-medium">
               <Camera className="size-3.5" />
               自选帧封面 & 自定义叠字
             </span>
@@ -408,7 +408,7 @@ export function QaPublishPanel({
             const activeExp = sortedCoverExports.find((e) => e.filename === coverVideo) || sortedCoverExports[0];
             if (!activeExp) return null;
             return (
-              <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] p-2">
+              <div className="space-y-1.5">
                 <video
                   ref={coverVideoRef}
                   key={activeExp.rel_path}
@@ -418,9 +418,9 @@ export function QaPublishPanel({
                   playsInline
                   onLoadedMetadata={(e) => setCoverDurSec(e.currentTarget.duration || 0)}
                   onTimeUpdate={(e) => setCoverTimeSec(e.currentTarget.currentTime)}
-                  className="w-full rounded-md bg-black aspect-video object-contain"
+                  className="w-full rounded-md bg-(--preview-surround) aspect-video object-contain"
                 />
-                <div className="flex items-center justify-between gap-1 text-micro">
+                <div className="flex items-center justify-between gap-1 text-xs">
                   <span className="tabular-nums font-mono text-[var(--text-primary)]">
                     当前帧 {coverTimeSec.toFixed(2)}s{coverDurSec > 0 ? ` / ${coverDurSec.toFixed(1)}s` : ''}
                   </span>
@@ -440,7 +440,7 @@ export function QaPublishPanel({
                           v.currentTime = next;
                           setCoverTimeSec(next);
                         }}
-                        className="rounded border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums hover:border-[var(--accent-orange)] cursor-pointer"
+                        className="rounded border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums font-medium hover:border-[var(--accent-orange)] cursor-pointer"
                       >
                         {delta > 0 ? `+${delta}s` : `${delta}s`}
                       </button>
@@ -457,19 +457,19 @@ export function QaPublishPanel({
               value={coverTitle}
               onChange={(e) => setCoverTitle(e.target.value)}
               placeholder="封面主标题（留空不叠标题）"
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-meta"
             />
             <input
               type="text"
               value={coverSubtitle}
               onChange={(e) => setCoverSubtitle(e.target.value)}
               placeholder="副标题（如 晨骑刷圈 · 全原速）"
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-meta"
             />
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-meta text-[var(--text-secondary)] cursor-pointer">
               <input
                 type="checkbox"
                 checked={coverShowMetrics}
@@ -477,8 +477,7 @@ export function QaPublishPanel({
               />
               <span>叠加骑行数据（里程 / 均速 / 爬升）</span>
             </label>
-            <button
-              type="button"
+            <SecondaryButton
               disabled={coverBusy || !coverVideo}
               onClick={async () => {
                 setCoverBusy(true);
@@ -499,11 +498,11 @@ export function QaPublishPanel({
                   setCoverBusy(false);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-orange)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+              className="shrink-0"
             >
               <Camera className="size-3.5" />
               {coverBusy ? '生成中…' : '生成封面图'}
-            </button>
+            </SecondaryButton>
           </div>
 
           {(() => {
@@ -514,14 +513,14 @@ export function QaPublishPanel({
             if (!allCustom.length) return null;
             return (
               <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
-                <div className="text-micro text-[var(--text-muted)]">
+                <div className="text-xs text-[var(--text-muted)]">
                   已生成自定义封面（{allCustom.length} 张 · 递增保存不覆盖）
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {allCustom.slice(0, 6).map((cov, idx, arr) => (
                     <div
                       key={cov.name}
-                      className="group relative overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black"
+                      className="group relative overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-(--preview-surround)"
                     >
                       <button
                         type="button"
@@ -542,10 +541,10 @@ export function QaPublishPanel({
                           alt={cov.name}
                           width={240}
                           height={135}
-                          className="size-full object-cover group-hover:scale-105 transition duration-200"
+                          className="size-full object-cover"
                         />
                       </button>
-                      <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1 text-micro">
+                      <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1 text-xs">
                         <span className="font-mono truncate">{cov.name}</span>
                         <a
                           href={mediaUrl(cov.rel_path)}
@@ -566,22 +565,22 @@ export function QaPublishPanel({
       )}
 
       {/* 03_export 版本管理：选定终版 + 旧版本移到废纸篓 */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium">
+          <span className="text-sm font-medium">
             导出版本管理
             <span className="ms-1.5 font-normal text-[var(--text-muted)]">
               选定终版：{episode.selected_final?.filename || '未选定'}
             </span>
           </span>
-          <button
+          <SecondaryButton size="sm"
             type="button"
             disabled={busy}
             onClick={loadExportPlan}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 disabled:opacity-50 cursor-pointer"
+            className="shrink-0"
           >
             {exportPlan ? '刷新' : '查看版本'}
-          </button>
+          </SecondaryButton>
         </div>
         {exportPlan && (
           <div className="space-y-1.5">
@@ -612,7 +611,7 @@ export function QaPublishPanel({
                     <span className="font-mono truncate">{it.filename}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1 text-micro shrink-0',
+                        'rounded-full whitespace-nowrap px-1 text-micro font-medium shrink-0',
                         it.protected
                           ? 'bg-(--accent-emerald)/15 text-(--accent-emerald-text)'
                           : it.recommended
@@ -655,7 +654,7 @@ export function QaPublishPanel({
               type="button"
               disabled={busy || exportSelected.length === 0}
               onClick={() => setTrashConfirmOpen(true)}
-              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
+              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
               把已选 {exportSelected.length} 个版本移到废纸篓…
             </button>
@@ -671,22 +670,21 @@ export function QaPublishPanel({
         subtitle="文件移到系统废纸篓（Windows 为回收站），清空前都能恢复；选定终版与闸门 2 审批版本不会被移动"
       >
         <div className="space-y-4 w-[min(420px,80vw)]">
-          <div className="rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3 font-mono text-xs space-y-1">
+          <div className="font-mono text-xs space-y-1">
             {exportSelected.map((n) => (
               <div key={n}>• 03_export/{n}</div>
             ))}
             <div className="pt-1 text-[var(--text-secondary)]">共 {trashMb.toFixed(2)} MB</div>
           </div>
           <div className="flex justify-end gap-2">
-            <button
+            <SecondaryButton
               type="button"
               data-dialog-autofocus
               disabled={busy}
               onClick={() => setTrashConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
             >
               取消
-            </button>
+            </SecondaryButton>
             <button
               type="button"
               disabled={busy}
@@ -704,7 +702,7 @@ export function QaPublishPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-xs font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-meta font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
             >
               {busy ? '处理中…' : '移到废纸篓'}
             </button>
@@ -713,10 +711,10 @@ export function QaPublishPanel({
       </StudioDialog>
 
       {/* Safe 02_work Cleanup */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 space-y-2.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium">安全清理 02_work 中间缓存</span>
-          <button
+          <span className="text-sm font-medium">安全清理 02_work 中间缓存</span>
+          <SecondaryButton size="sm"
             type="button"
             disabled={busy}
             onClick={async () => {
@@ -731,10 +729,10 @@ export function QaPublishPanel({
                 setBusy(false);
               }
             }}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-xs hover:bg-(--text-primary)/5 disabled:opacity-50 cursor-pointer"
+            className="shrink-0"
           >
             扫描缓存
-          </button>
+          </SecondaryButton>
         </div>
         {cleanupPlan && (
           <div className="space-y-1.5">
@@ -745,7 +743,7 @@ export function QaPublishPanel({
             {cleanupPlan.items.map((it) => (
               <label
                 key={it.name}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-xs cursor-pointer"
+                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--surface-0)] px-2.5 py-1.5 text-meta cursor-pointer"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <input
@@ -759,7 +757,7 @@ export function QaPublishPanel({
                   />
                   <span className="font-mono truncate">{it.name}</span>
                   {!it.safe && (
-                    <span className="rounded-full bg-(--accent-amber)/15 px-1 text-micro text-(--accent-amber-text) shrink-0">建议保留</span>
+                    <span className="rounded-full whitespace-nowrap bg-(--accent-amber)/15 px-1 text-micro font-medium text-(--accent-amber-text) shrink-0">建议保留</span>
                   )}
                 </span>
                 <span className="tabular-nums text-[var(--text-muted)] shrink-0">{it.size_mb} MB</span>
@@ -769,7 +767,7 @@ export function QaPublishPanel({
               type="button"
               disabled={busy || cleanupSelected.length === 0}
               onClick={() => setCleanupConfirmOpen(true)}
-              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
+              className="w-full rounded-lg border border-(--accent-rose)/40 bg-(--accent-rose)/12 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/20 disabled:opacity-35 cursor-pointer"
             >
               清理已选 {cleanupSelected.length} 项缓存…
             </button>
@@ -786,21 +784,20 @@ export function QaPublishPanel({
         subtitle="仅删除勾选的中间切片目录，绝不触碰原片、01_analysis 或 03_export 成片"
       >
         <div className="space-y-4 w-[min(420px,80vw)]">
-          <div className="rounded-xl bg-[var(--surface-1)] border border-[var(--border-subtle)] p-3 font-mono text-xs space-y-1">
+          <div className="font-mono text-xs space-y-1">
             {cleanupSelected.map((n) => (
               <div key={n}>• 02_work/{n}</div>
             ))}
           </div>
           <div className="flex justify-end gap-2">
-            <button
+            <SecondaryButton
               type="button"
               data-dialog-autofocus
               disabled={busy}
               onClick={() => setCleanupConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
             >
               取消
-            </button>
+            </SecondaryButton>
             <button
               type="button"
               disabled={busy}
@@ -818,7 +815,7 @@ export function QaPublishPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-xs font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
+              className="rounded-lg border border-(--accent-rose)/45 hover:bg-(--accent-rose)/12 px-3.5 py-1.5 text-meta font-medium text-(--accent-rose-text) disabled:opacity-50 cursor-pointer"
             >
               {busy ? '清理中…' : '确认永久清理'}
             </button>

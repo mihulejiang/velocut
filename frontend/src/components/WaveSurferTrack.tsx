@@ -8,7 +8,7 @@ export function WaveSurferTrack({
   height = 54,
   syncTimeSec,
   durationOverride,
-  strongBeatSec = 0.8,
+  strongBeatSec,
   dropPoints = [],
   compact = false,
   onSeek,
@@ -91,7 +91,7 @@ export function WaveSurferTrack({
     wsRef.current?.playPause();
   };
 
-  const totalDur = dur || durationOverride || 92;
+  const totalDur = dur || durationOverride || 0;
   const visibleDrops = dropPoints.filter((d) => Number.isFinite(d) && d > 0 && d < totalDur).slice(0, 5);
 
   return (
@@ -104,17 +104,18 @@ export function WaveSurferTrack({
               onClick={togglePlay}
               disabled={!ready}
               aria-label={playing ? '暂停试听' : '播放试听'}
-              className="inline-flex size-7 items-center justify-center rounded-full bg-[var(--accent-orange)] text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-40 transition cursor-pointer"
+              className="press inline-flex size-7 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--surface-0)] disabled:opacity-40 cursor-pointer"
             >
               {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5 translate-x-[0.5px]" />}
             </button>
             <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
               <Volume2 className="size-3.5 text-[var(--text-secondary)]" />
-              <span>{ready ? 'WaveSurfer 实时波形' : err ? err : '波形解码中…'}</span>
+              <span className={!ready && !err ? 'anim-delayed-fade' : ''}>{ready ? 'WaveSurfer 实时波形' : err ? err : '波形解码中…'}</span>
             </span>
           </div>
           <span className="tabular-nums text-xs text-[var(--text-secondary)]">
-            {fmtTime(curTime)} / {fmtTime(totalDur)} · 强拍 {strongBeatSec.toFixed(2)}s
+            {fmtTime(curTime)} / {totalDur ? fmtTime(totalDur) : '—'}
+            {strongBeatSec != null && <> · 强拍 {strongBeatSec.toFixed(2)}s</>}
           </span>
         </div>
       )}
@@ -126,7 +127,7 @@ export function WaveSurferTrack({
             onClick={togglePlay}
             disabled={!ready}
             aria-label={playing ? '暂停音乐' : '试听音乐'}
-            className="absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-black/65 text-white border border-white/15 hover:bg-[var(--accent-orange)] hover:text-[var(--on-accent-orange)] transition cursor-pointer"
+            className="press absolute start-2 top-2 z-20 inline-flex size-6 items-center justify-center rounded-full bg-(--surface-0)/80 border border-[var(--border-strong)] hover:bg-[var(--surface-3)] cursor-pointer"
           >
             {playing ? <Pause className="size-3" /> : <Play className="size-3 translate-x-[0.5px]" />}
           </button>
@@ -142,7 +143,7 @@ export function WaveSurferTrack({
                   style={{ left: `${pct}%` }}
                   className="absolute top-0 bottom-0 w-px bg-(--accent-orange)/55"
                 >
-                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange)/85 px-1 py-[1px] text-micro font-medium tabular-nums text-slate-950">
+                  <span className="absolute top-1 -translate-x-1/2 rounded-full bg-(--accent-orange) px-1 py-[1px] text-micro font-medium tabular-nums text-[var(--on-accent-orange)]">
                     {Math.round(d)}s
                   </span>
                 </div>

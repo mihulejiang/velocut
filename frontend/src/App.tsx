@@ -19,6 +19,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { cn, monthGroup, MoreMenu, SecondaryButton, Select, SelectOptions, StudioDialog } from './components/ui';
 import type {
   BgmTrack,
   CanvasNodeKey,
@@ -31,9 +32,13 @@ import type {
   VelotraceRecentActivity,
   VelotraceStatus,
   VideoModeMeta,
+  WorkflowId,
+  WorkflowTemplate,
 } from './types';
 import { api } from './api';
-import { cn, monthGroup, Select, SelectOptions, StudioDialog } from './components/ui';
+import { pendingApproval } from './review';
+import { isDeriveNode } from './components/DeriveCanvas';
+import { WorkflowPicker } from './components/WorkflowPicker';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -60,6 +65,7 @@ function VeloCutLogo({ className = 'size-7' }: { className?: string }) {
 }
 
 const DEFAULT_NEW_EP_FORM = {
+  workflow: 'montage' as WorkflowId,
   name: '',
   raw_dir: '',
   telemetry_file: '',
@@ -70,7 +76,8 @@ const DEFAULT_NEW_EP_FORM = {
 };
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<'canvas' | 'timeline'>('canvas');
+  const [view, setView] = useState<'canvas' | 'timeline' | 'review'>('canvas');
+  const viewMode = view === 'review' ? 'timeline' : view;
   const [bootstrapped, setBootstrapped] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeListItem[]>([]);
@@ -78,8 +85,53 @@ export default function App() {
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
   const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
   const [presets, setPresets] = useState<PresetsBundle | null>(null);
+  const [workflows, setWorkflows] = useState<WorkflowTemplate[]>([]);
   const [videoModes, setVideoModes] = useState<VideoModeMeta[]>([]);
+  const [deriveOpen, setDeriveOpen] = useState(false);
+  const canDerive = episode?.name === currentName && Boolean(episode.derivatives?.source_final);
+  const deriving = deriveOpen && canDerive && viewMode === 'canvas';
   const [selectedNode, setSelectedNode] = useState<CanvasNodeKey | null>(null);
+  const showDeriveForm = deriving && selectedNode && !['derive_review', 'derive_package'].includes(selectedNode);
+
+  // Set input modality before a control's handler, including Escape outside the drawer.
+  useEffect(() => {
+    const root = document.documentElement;
+    const keyboard = () => root.setAttribute('data-keyboard', '');
+    const pointer = () => root.removeAttribute('data-keyboard');
+    window.addEventListener('keydown', keyboard, true);
+    window.addEventListener('pointerdown', pointer, true);
+    return () => {
+      window.removeEventListener('keydown', keyboard, true);
+      window.removeEventListener('pointerdown', pointer, true);
+      pointer();
+    };
+  }, []);
+
+  const timelineEdits = useRef<{ dirty: boolean; saving: boolean }>(null);
+  const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
+  const switchView = (next: typeof view, node?: CanvasNodeKey) => {
+    const change = () => {
+      setView(next);
+      if (node) {
+        setDeriveOpen(isDeriveNode(node));
+        setSelectedNode(node);
+      }
+    };
+    const activate = () => {
+      if (document.documentElement.hasAttribute('data-keyboard') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        change();
+      } else {
+        React.startTransition(change);
+      }
+    };
+    if (next === 'canvas' && timelineEdits.current?.saving) {
+      toast('分镜正在保存，请稍后切换');
+    } else if (next === 'canvas' && timelineEdits.current?.dirty) {
+      setPendingExit(() => activate);
+    } else {
+      activate();
+    }
+  };
 
   // Realtime SSE + Logs
   const [sseConnected, setSseConnected] = useState(false);
@@ -95,6 +147,7 @@ export default function App() {
   const [modeModalOpen, setModeModalOpen] = useState(false);
   const [applyModeHud, setApplyModeHud] = useState(false);
   const [handoffText, setHandoffText] = useState<string | null>(null);
+  const [climbFinal, setClimbFinal] = useState('');
   const [gate1ConfirmOpen, setGate1ConfirmOpen] = useState(false);
   const [gate1Approving, setGate1Approving] = useState(false);
   const [newEpOpen, setNewEpOpen] = useState(false);
@@ -136,14 +189,16 @@ export default function App() {
 
   const bootstrap = useCallback(async () => {
     try {
-      const [h, eps, bgm, pre, modesRes] = await Promise.all([
+      const [h, eps, bgm, pre, modesRes, templates] = await Promise.all([
         api.getHealth(),
         api.listEpisodes(),
         api.getBgmCatalog(),
         api.getPresets(),
         api.getModes(),
+        api.getWorkflows(),
       ]);
       setHealth(h);
+      setWorkflows(templates.workflows);
       const list = eps.episodes || [];
       setEpisodes(list);
       setBgmTracks(bgm.tracks || []);
@@ -215,6 +270,9 @@ export default function App() {
 
   useEffect(() => {
     currentNameRef.current = currentName;
+    setDeriveOpen(false);
+    setClimbFinal('');
+    setSelectedNode(null);
     setLogs([]);
     setActiveProgress(null);
     if (currentName) {
@@ -223,6 +281,13 @@ export default function App() {
       setEpisode(null);
     }
   }, [currentName, loadEpisodeDetail]);
+
+  useEffect(() => {
+    if (!canDerive && deriveOpen) {
+      setDeriveOpen(false);
+      setSelectedNode(null);
+    }
+  }, [canDerive, deriveOpen]);
 
   // Persistent single SSE Realtime Subscription (filters by currentNameRef to isolate episodes)
   useEffect(() => {
@@ -280,7 +345,7 @@ export default function App() {
   }, [loadEpisodeDetail]);
 
   useEffect(() => {
-    if (logsOpen) logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (logsOpen) logEndRef.current?.scrollIntoView({ block: 'nearest' });
   }, [logs, logsOpen]);
 
   // Keyboard navigation in lightbox
@@ -298,8 +363,22 @@ export default function App() {
   }, [lightbox]);
 
   const isRunning = Boolean(episode?.active_run_id) || Boolean(episode?.agents?.some((a) => a.status === 'running'));
+  const approval = !deriving && !isRunning && episode?.name === currentName ? pendingApproval(episode) : null;
+  const primaryInHeader = viewMode === 'canvas' && currentName && !gate1ConfirmOpen && !climbFinal
+    && (!selectedNode || (deriving && !showDeriveForm));
 
-  const triggerRun = useCallback(
+  const runDerive = useCallback(async (itemId?: string) => {
+    if (!deriving || isRunning) return;
+    try {
+      await api.runDerive(currentName, itemId ? { item_id: itemId } : {});
+      if (!itemId) setSelectedNode('derive_review');
+      await loadEpisodeDetail(currentName);
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  }, [currentName, deriving, isRunning, loadEpisodeDetail, toast]);
+
+  const startRun = useCallback(
     async (
       mode: 'auto_next_gate' | 'stage1' | 'stage2' | 'stage3' | 'single',
       agentId?: string,
@@ -318,6 +397,40 @@ export default function App() {
     [currentName, loadEpisodeDetail, toast]
   );
 
+  const climb = episode?.workflow === 'climb';
+  const preview = episode?.gates.gate_2_preview;
+  const canFinishClimb = climb && episode.gates.gate_1_shotlist.status === 'approved'
+    && preview?.status === 'approved' && preview.version && preview.version === episode.segment?.preview_version;
+  const triggerRun: typeof startRun = async (mode, agentId, options) => {
+    if (!episode || episode.name !== currentName) return;
+    if (climb) {
+      if (agentId === 'segment_selector') return switchView('canvas', 'segment_selector');
+      if (agentId === 'render_engineer') mode = 'stage2';
+      if (mode !== 'stage1' && mode !== 'single' && episode.media_inventory) {
+        if (!episode.hud_sync?.verified) return switchView('canvas', 'media_inspector');
+        if (episode.segment && (episode.segment.source_id !== episode.hud_sync.source_id
+          || episode.segment.offset_sec !== episode.hud_sync.offset_sec)) {
+          return switchView('canvas', 'segment_selector');
+        }
+      }
+      if (mode === 'auto_next_gate') {
+        if (episode.gates.gate_1_shotlist.status === 'approved') {
+          mode = preview?.status === 'approved' ? 'stage3' : 'stage2';
+        } else if (episode.media_inventory) {
+          return switchView('canvas', episode.segment ? 'gate_1_shotlist' : 'segment_selector');
+        } else mode = 'stage1';
+      }
+      if (mode === 'stage2' && episode.gates.gate_1_shotlist.status !== 'approved') {
+        return switchView('canvas', episode.segment ? 'gate_1_shotlist' : 'segment_selector');
+      }
+      if (mode === 'stage3') {
+        if (!canFinishClimb || !preview?.version) return toast('请先通过本赛段的两道审批', 'info');
+        return setClimbFinal(preview.version);
+      }
+    }
+    await startRun(mode, agentId, options);
+  };
+
   const env = health?.environment || {};
 
   return (
@@ -325,12 +438,12 @@ export default function App() {
       {/* ====================================================================
           Ultra-clean Floating Top Bar (48px)
           ==================================================================== */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3 backdrop-blur-xl">
+      <header className="z-40 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3 backdrop-blur-xl sm:h-12 max-sm:grid-cols-1 max-sm:gap-1 max-sm:py-1">
         {/* Left: Brand & Episode Picker */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <VeloCutLogo className="size-7 shrink-0 rounded-lg" />
-            <h1 className="text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
+            <h1 className="max-xl:sr-only text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
           </div>
 
           <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
@@ -343,7 +456,8 @@ export default function App() {
               setSelectedNode(null);
               setCurrentName(e.target.value);
             }}
-            className="max-w-[190px] whitespace-nowrap truncate"
+            title={currentName}
+            className="min-w-0 max-w-[190px] flex-1 truncate"
           >
             {episodes.length === 0 ? (
               <option value="">暂无期次</option>
@@ -357,53 +471,53 @@ export default function App() {
             )}
           </Select>
 
-          <button
-            type="button"
-            onClick={() => setNewEpOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] transition cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <Plus className="size-3.5 text-[var(--accent-orange)]" />
-            新建
-          </button>
-
           {currentName && (
-            <>
-              <button
-                type="button"
-                disabled={isRunning}
-                aria-label="重命名当前期次"
-                title={isRunning ? '任务运行中，暂不可重命名' : '重命名当前期次'}
-                onClick={() => {
-                  setRenameValue(currentName);
-                  setRenameEpOpen(true);
-                }}
-                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-[var(--border-strong)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
-              >
-                <Pencil className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={isRunning}
-                aria-label="删除当前期次"
-                title={isRunning ? '任务运行中，暂不可删除' : '删除期次（移至系统废纸篓，绝不删除原始素材）'}
-                onClick={() => setDeleteEpOpen(true)}
-                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-(--accent-rose)/60 enabled:hover:text-(--accent-rose-text) disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </>
+            <MoreMenu
+              label="期次更多操作"
+              items={[
+                {
+                  label: '重命名当前期次',
+                  icon: <Pencil />,
+                  disabled: isRunning,
+                  onSelect: () => {
+                    setRenameValue(currentName);
+                    setRenameEpOpen(true);
+                  },
+                },
+                {
+                  label: '删除期次（移至废纸篓）',
+                  icon: <Trash2 />,
+                  danger: true,
+                  disabled: isRunning,
+                  onSelect: () => setDeleteEpOpen(true),
+                },
+              ]}
+            />
           )}
 
-          {episode && (
+          <SecondaryButton
+            aria-label="新建期次"
+            title="新建期次"
+            onClick={() => setNewEpOpen(true)}
+            className="shrink-0 whitespace-nowrap px-2"
+          >
+            <Plus className="size-3.5" />
+            <span className="hidden lg:inline">新建</span>
+          </SecondaryButton>
+
+          {climb ? (
+            <span className="hidden shrink-0 text-meta text-(--text-secondary) lg:inline">爬坡挑战</span>
+          ) : episode && (
             <button
               type="button"
               onClick={() => setModeModalOpen(true)}
-              title="切换本期骑行视频模式（6 大模式）"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/5 transition cursor-pointer shrink-0 whitespace-nowrap"
+              aria-label="切换本期骑行视频模式"
+              title={`切换本期骑行视频模式（${episode.video_mode_meta?.short_name || 'SAFA 高光'}）`}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 max-w-36 shrink-0 whitespace-nowrap px-2 py-1 text-meta font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
               <Sparkles className="size-3 text-[var(--text-secondary)] shrink-0" />
-              <span>{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
-              <span className="hidden 2xl:inline text-micro text-[var(--text-secondary)]">
+              <span className="hidden truncate lg:inline">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+              <span className="hidden 2xl:inline text-xs tabular-nums text-[var(--text-secondary)]">
                 · {episode.video_mode_meta?.aspect || '16:9'}
               </span>
             </button>
@@ -413,41 +527,45 @@ export default function App() {
         {/* Center: View Mode Segmented Switch */}
         <nav
           aria-label="工作台主视图"
-          className="flex items-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5 shrink-0"
+          className="flex items-center justify-self-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5"
         >
           <button
             type="button"
-            onClick={() => setViewMode('canvas')}
+            onClick={() => switchView('canvas')}
+            aria-label="节点画布"
+            title="节点画布"
             aria-pressed={viewMode === 'canvas'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-meta font-medium whitespace-nowrap transition-colors cursor-pointer',
               viewMode === 'canvas'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
-            <Workflow className="size-3.5 text-[var(--text-secondary)] shrink-0" />
-            节点画布
+            <Workflow className="size-3.5 shrink-0" />
+            <span className="sm:max-lg:hidden">节点画布</span>
           </button>
           <button
             type="button"
             disabled={!currentName}
-            onClick={() => setViewMode('timeline')}
+            onClick={() => switchView('timeline')}
+            aria-label="影院时间线"
+            title="影院时间线"
             aria-pressed={viewMode === 'timeline'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition enabled:cursor-pointer disabled:opacity-40',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-meta font-medium whitespace-nowrap transition-colors enabled:cursor-pointer disabled:opacity-40',
               viewMode === 'timeline'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
             )}
           >
-            <Layers className="size-3.5 text-[var(--accent-orange)] shrink-0" />
-            影院时间线
+            <Layers className="size-3.5 shrink-0" />
+            <span className="sm:max-lg:hidden">影院时间线</span>
           </button>
         </nav>
 
         {/* Right: Primary Orchestrator CTA + AI Handoff + Engine Pill */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex min-w-0 items-center justify-self-end gap-1.5 max-sm:justify-self-center">
           {currentName && (
             <button
               type="button"
@@ -465,25 +583,36 @@ export default function App() {
                   toast(e.message, 'err');
                 }
               }}
+              aria-label="AI 编导交接包"
               title="一键生成并复制 AI 编导交接包，可粘贴进 Antigravity / Claude / ChatGPT 继续审片剪辑"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1.5 text-meta font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
             >
               <ClipboardCopy className="size-3 text-[var(--text-secondary)] shrink-0" />
-              <span className="hidden lg:inline">AI 交接包</span>
+              <span className="hidden xl:inline">AI 交接包</span>
             </button>
           )}
 
-          <button
+          {(!showDeriveForm || isRunning) && <button
             type="button"
-            disabled={isRunning || !currentName}
-            onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
+            disabled={isRunning || !currentName || episode?.name !== currentName}
+            onClick={() => {
+              if (approval) return switchView('canvas', approval);
+              if (deriving) return runDerive();
+              return triggerRun('auto_next_gate');
+            }}
+            className={cn(
+              'press inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-meta font-medium tabular-nums whitespace-nowrap disabled:opacity-45 enabled:cursor-pointer',
+              primaryInHeader
+                ? 'bg-(--accent-orange) text-[var(--on-accent-orange)] enabled:hover:bg-(--accent-orange-bright)'
+                : 'ring-1 ring-inset ring-(--border-default) text-[var(--text-primary)] enabled:hover:ring-(--border-strong)'
+            )}
           >
-            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
+            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : approval ? <Check className="size-3.5" /> : <Play className="size-3 fill-current" />}
             <span>
-              {isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : '跑至下一闸门'}
+              {approval === 'gate_1_shotlist' ? (climb ? '审批赛段' : '审批分镜') : approval === 'qa_publisher' ? '审片'
+                : isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : deriving ? '生成全部派生物' : '跑至下一闸门'}
             </span>
-          </button>
+          </button>}
 
           {isRunning && currentName && (
             <button
@@ -502,39 +631,40 @@ export default function App() {
                   setCancelling(false);
                 }
               }}
+              aria-label="中止当前任务"
               title="中止当前运行中的多智能体任务"
-              className="inline-flex items-center gap-1 rounded-full border border-(--accent-rose)/45 bg-(--accent-rose)/15 px-2.5 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-(--accent-rose)/45 bg-(--accent-rose)/15 px-2 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/25 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Square className="size-3 fill-current" />
-              <span>中止</span>
+              <span className="hidden lg:inline">中止</span>
             </button>
           )}
 
           {/* Engine Status Popover */}
           <button
             type="button"
-            {...({ popovertarget: 'velocut-env-popover' } as any)}
-            className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+            popoverTarget="velocut-env-popover"
+            aria-label="关于 / 环境"
+            title="关于 / 环境"
+            className="relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
-            <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
-            <Cpu className="size-3" />
-            <span className="tabular-nums">
-              FFmpeg {env.ffmpeg_version || '—'} · Py {env.python_version || '—'}
-            </span>
+            <Cpu className="size-3.5" />
+            <span className={cn('absolute right-0.5 top-0.5 size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
           </button>
           <div
             id="velocut-env-popover"
-            {...({ popover: 'auto' } as any)}
-            className="glass-panel rounded-2xl p-4 text-xs text-[var(--text-primary)] w-80 m-auto"
+            popover="auto"
+            aria-label="关于 / 环境"
+            className="glass-panel m-auto w-80 max-w-[92vw] rounded-2xl p-4 text-[var(--text-primary)]"
           >
-            <div className="font-medium mb-2.5">本地渲染引擎 & 红线策略</div>
-            <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-xs">
+            <h2 className="mb-2.5 text-base font-medium">本地渲染引擎与红线策略</h2>
+            <dl className="grid grid-cols-[90px_minmax(0,1fr)] gap-y-1.5 break-words text-meta">
               <dt className="text-[var(--text-muted)]">FFmpeg</dt>
               <dd className="tabular-nums">{env.ffmpeg_version || '—'}</dd>
               <dt className="text-[var(--text-muted)]">Python</dt>
               <dd className="tabular-nums">{env.python_version || '—'}</dd>
               <dt className="text-[var(--text-muted)]">硬件编码</dt>
-              <dd className="tabular-nums truncate">{(env.encoders || []).join(', ') || '—'}</dd>
+              <dd className="tabular-nums">{(env.encoders || []).join(', ') || '—'}</dd>
               <dt className="text-[var(--text-muted)]">SSE 状态</dt>
               <dd className={sseConnected ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'}>{sseConnected ? '实时已连接' : '重连中'}</dd>
               <dt className="text-[var(--text-muted)]">假 ND 策略</dt>
@@ -547,7 +677,8 @@ export default function App() {
             disabled={!currentName}
             onClick={() => currentName && loadEpisodeDetail(currentName)}
             aria-label="刷新数据"
-            className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
+            title="刷新数据"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors enabled:cursor-pointer"
           >
             <RefreshCw className="size-3.5" />
           </button>
@@ -571,7 +702,7 @@ export default function App() {
                   <h2 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     欢迎使用 VeloCut 骑行剪辑工作台
                   </h2>
-                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <p className="text-meta leading-relaxed text-[var(--text-secondary)]">
                     本地只读引用骑行原片，不复制、不改动源文件；全程锁定 1.0x 原速、通透 HDR 与真实遥测 HUD。
                   </p>
                 </div>
@@ -587,9 +718,9 @@ export default function App() {
                     key={step}
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]/80 p-3 space-y-1"
                   >
-                    <div className="tabular-nums text-micro font-medium text-[var(--text-muted)]">{step}</div>
-                    <div className="text-xs font-medium text-[var(--text-primary)]">{title}</div>
-                    <p className="text-micro leading-relaxed text-[var(--text-muted)]">{desc}</p>
+                    <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">{step}</div>
+                    <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">{desc}</p>
                   </li>
                 ))}
               </ol>
@@ -598,114 +729,141 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNewEpOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-sm font-medium text-[var(--on-accent-orange)] hover:brightness-110 transition cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) transition-colors cursor-pointer"
                 >
                   <Plus className="size-4" />
                   新建第一期骑行 Vlog
                 </button>
-                <span className="tabular-nums text-micro text-[var(--text-muted)]">
+                <span className="tabular-nums text-xs text-[var(--text-muted)]">
                   FFmpeg {env.ffmpeg_version || '检测中'} · Python {env.python_version || '检测中'} · {sseConnected ? '本地引擎就绪' : '正在连接本地引擎'}
                 </span>
               </div>
             </div>
           </section>
-        ) : viewMode === 'canvas' ? (
-          <>
-            <WorkflowCanvas
-              episode={episode}
-              selectedNode={selectedNode}
-              onSelectNode={setSelectedNode}
-              onRunAgent={(aid) => triggerRun('single', aid)}
-              onRunStage={(stage) => triggerRun(stage)}
-              onQuickApproveGate1={() => {
-                if (!currentName || !episode?.shotlist?.shots?.length) return;
-                setGate1ConfirmOpen(true);
-              }}
-              onOpenTimeline={() => setViewMode('timeline')}
-              onToggleLogs={() => setLogsOpen((v) => !v)}
-              logsCount={logs.length}
-              isRunning={isRunning}
-            />
-
-            <InspectorDrawer
-              nodeKey={selectedNode}
-              episode={episode}
-              bgmTracks={bgmTracks}
-              presets={presets}
-              onClose={() => setSelectedNode(null)}
-              onRefresh={async () => {
-                if (currentName) await loadEpisodeDetail(currentName);
-              }}
-              onRefreshBgm={async () => {
-                const bgm = await api.getBgmCatalog();
-                setBgmTracks(bgm.tracks || []);
-              }}
-              onRefreshPresets={async () => {
-                const pre = await api.getPresets();
-                setPresets(pre);
-              }}
-              onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
-              onRunStage={(stage, opts) => triggerRun(stage, undefined, opts)}
-              onOpenLightbox={(items, index) => setLightbox({ items, index })}
-              onOpenTimeline={() => setViewMode('timeline')}
-              onToast={toast}
-            />
-          </>
         ) : (
           <Suspense
             fallback={
-              <div className="flex size-full items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+              <div className="anim-delayed-fade flex size-full items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
                 <Loader2 className="size-4 animate-spin text-[var(--accent-orange)]" />
                 <span>加载影院时间线工作台…</span>
               </div>
             }
           >
-            <TimelineStudio
-              episode={episode}
-              onRefresh={async () => {
-                if (currentName) await loadEpisodeDetail(currentName);
-              }}
-              onApproveGate2={async (ver, comment) => {
-                if (!currentName) return;
-                try {
-                  await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
-                  toast('闸门 2 预览验收已通过', 'ok');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`闸门 2 通过失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onRejectGate2={async (ver, comment) => {
-                if (!currentName) return;
-                try {
-                  await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
-                  toast('已记录退回修改意见', 'info');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`退回修改失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onCreateDraft={() => {
-                setViewMode('canvas');
-                setSelectedNode('visual_director');
-              }}
-              onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
-              onGeneratePublishKit={async (exportFilename) => {
-                if (!currentName) return;
-                try {
-                  await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
-                  toast('发布文案、封面与 FCPXML 已生成', 'ok');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`生成发布包失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onOpenLightbox={(items, index) => setLightbox({ items, index })}
-              onToast={toast}
-            />
+            <React.ViewTransition name="velocut-workspace">
+              <div className="size-full">
+                {viewMode === 'canvas' ? (
+                  <>
+                    <div className="absolute left-3 top-2 z-20 flex items-center gap-2">
+                      <div role="group" aria-label="选择画布"
+                        className="flex gap-1 rounded-xl border border-(--border-subtle) bg-(--surface-2) p-1 text-meta">
+                        {(['主流程', '派生'] as const).map((label, i) => (
+                          <button key={label} type="button" disabled={i === 1 && !canDerive}
+                            aria-pressed={deriving === Boolean(i)}
+                            onClick={() => { setDeriveOpen(i === 1); setSelectedNode(null); }}
+                            className="rounded-lg px-3 py-1 text-(--text-secondary) aria-pressed:bg-(--surface-3) aria-pressed:text-(--accent-orange-text) enabled:cursor-pointer disabled:opacity-50">
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {!canDerive && <span className="text-xs text-(--text-secondary)">选定终版或批准预览后可派生</span>}
+                    </div>
+                    <WorkflowCanvas
+                      derive={deriving}
+                      key={deriving ? 'derive' : episode?.workflow || 'montage'}
+                      template={workflows.find((w) => w.id === (episode?.workflow || 'montage'))}
+                      episode={episode}
+                      selectedNode={selectedNode}
+                      onSelectNode={setSelectedNode}
+                      onRunAgent={(aid) => triggerRun('single', aid)}
+                      onRetryDerive={runDerive}
+                      onRunStage={(stage) => triggerRun(stage)}
+                      onQuickApproveGate1={() => {
+                        if (!currentName || !episode?.shotlist?.shots?.length) return;
+                        if (climb) return setSelectedNode('gate_1_shotlist');
+                        setGate1ConfirmOpen(true);
+                      }}
+                      onOpenTimeline={() => switchView('review')}
+                      onToggleLogs={() => setLogsOpen((v) => !v)}
+                      logsCount={logs.length}
+                      isRunning={isRunning}
+                    />
+
+                    <InspectorDrawer
+                      onSelectNode={setSelectedNode}
+                      nodeKey={selectedNode}
+                      episode={episode}
+                      bgmTracks={bgmTracks}
+                      presets={presets}
+                      onClose={() => setSelectedNode(null)}
+                      onRefresh={async () => {
+                        if (currentName) await loadEpisodeDetail(currentName);
+                      }}
+                      onRefreshBgm={async () => {
+                        const bgm = await api.getBgmCatalog();
+                        setBgmTracks(bgm.tracks || []);
+                      }}
+                      onRefreshPresets={async () => {
+                        const pre = await api.getPresets();
+                        setPresets(pre);
+                      }}
+                      onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
+                      onRunStage={(stage, opts) => triggerRun(stage, undefined, opts)}
+                      onOpenLightbox={(items, index) => setLightbox({ items, index })}
+                      onOpenTimeline={() => switchView('review')}
+                      onToast={toast}
+                    />
+                  </>
+                ) : (
+                  <TimelineStudio
+                    openReview={view === 'review'}
+                    editStateRef={timelineEdits}
+                    episode={episode}
+                    onRefresh={async () => {
+                      if (currentName) await loadEpisodeDetail(currentName);
+                    }}
+                    onApproveGate2={async (ver, comment) => {
+                      if (!currentName) return;
+                      try {
+                        await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
+                        toast('闸门 2 预览验收已通过', 'ok');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`闸门 2 通过失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onRejectGate2={async (ver, comment) => {
+                      if (!currentName) return;
+                      try {
+                        await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
+                        toast('已记录退回修改意见', 'info');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`退回修改失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onCreateDraft={() => {
+                      switchView('canvas', climb ? 'segment_selector' : 'visual_director');
+                    }}
+                    onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
+                    onGeneratePublishKit={async (exportFilename) => {
+                      if (!currentName) return;
+                      try {
+                        await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
+                        toast('发布文案、封面与 FCPXML 已生成', 'ok');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`生成发布包失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onOpenLightbox={(items, index) => setLightbox({ items, index })}
+                    onToast={toast}
+                  />
+                )}
+              </div>
+            </React.ViewTransition>
           </Suspense>
         )}
 
@@ -716,10 +874,10 @@ export default function App() {
             className="glass-panel fixed bottom-16 left-4 z-30 flex h-64 w-[min(560px,calc(100vw-32px))] flex-col rounded-2xl overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2">
-              <div className="flex items-center gap-2 text-xs font-medium">
+              <div className="flex items-center gap-2 text-base font-medium">
                 <Terminal className="size-3.5 text-[var(--text-secondary)]" />
                 <span>多智能体实时日志流 (SSE)</span>
-                <span className="tabular-nums text-micro text-[var(--text-muted)]">{logs.length} 条</span>
+                <span className="tabular-nums text-xs text-[var(--text-muted)]">{logs.length} 条</span>
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -744,7 +902,7 @@ export default function App() {
               role="region"
               aria-label="执行日志内容"
               tabIndex={0}
-              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed m-0"
+              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-xs tabular-nums leading-relaxed m-0"
             >
               <code>
                 {logs.length === 0 ? (
@@ -782,6 +940,29 @@ export default function App() {
           Dialogs: Gate 1 Confirm + Create Episode + High-res Media Lightbox
           ==================================================================== */}
       <StudioDialog
+        open={pendingExit !== null}
+        onClose={() => setPendingExit(null)}
+        title="时间线分镜尚未保存"
+      >
+        <div className="w-[min(360px,78vw)] space-y-4 text-meta">
+          <p>切回画布会丢弃本地改动和撤销记录。要保留改动，请先在「剪辑草稿」中保存分镜。</p>
+          <div className="flex justify-end gap-3">
+            <SecondaryButton data-dialog-autofocus onClick={() => setPendingExit(null)}>继续编辑</SecondaryButton>
+            <button
+              type="button"
+              className="cursor-pointer font-medium text-(--accent-rose-text) hover:underline"
+              onClick={() => {
+                setPendingExit(null);
+                pendingExit?.();
+              }}
+            >
+              放弃改动并切换
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
+
+      <StudioDialog
         open={gate1ConfirmOpen}
         preventClose={gate1Approving}
         onClose={() => setGate1ConfirmOpen(false)}
@@ -803,7 +984,7 @@ export default function App() {
               data-dialog-autofocus
               disabled={gate1Approving}
               onClick={() => setGate1ConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
@@ -827,10 +1008,27 @@ export default function App() {
                   setGate1Approving(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) disabled:opacity-50 cursor-pointer"
             >
               {gate1Approving ? '批准中…' : '确认批准分镜单'}
             </button>
+          </div>
+        </div>
+      </StudioDialog>
+
+      <StudioDialog
+        open={Boolean(climbFinal)}
+        onClose={() => setClimbFinal('')}
+        title="确认渲染爬坡终版"
+        subtitle="按已批准的赛段另存新版本，并执行质检和发布包生成"
+      >
+        <div className="space-y-3 text-meta">
+          <p>{episode?.segment?.name} · {climbFinal} · {episode?.segment?.bgm_filename || '原声'}</p>
+          <div className="flex justify-end gap-2">
+            <SecondaryButton data-dialog-autofocus onClick={() => setClimbFinal('')}>取消</SecondaryButton>
+            <button type="button" disabled={!canFinishClimb || isRunning || preview?.version !== climbFinal}
+              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 font-medium text-(--on-accent-orange) enabled:cursor-pointer disabled:opacity-50"
+              onClick={() => { setClimbFinal(''); void startRun('stage3'); }}>渲染终版</button>
           </div>
         </div>
       </StudioDialog>
@@ -850,6 +1048,9 @@ export default function App() {
             setCreatingEp(true);
             try {
               const { velotrace_activity: vtRaw, ...createPayload } = newEpForm;
+              if (createPayload.workflow === 'climb') {
+                Object.assign(createPayload, { video_mode: 'safa_cinema', use_hud: true, style_note: '' });
+              }
               const createdName = createPayload.name.trim();
               const vtRef = velotraceStatus?.import_configured ? vtRaw.trim() : '';
               await api.createEpisode(
@@ -879,7 +1080,8 @@ export default function App() {
             }
           }}
         >
-          <label className="block space-y-1 text-xs">
+          <WorkflowPicker value={newEpForm.workflow} onChange={workflow => setNewEpForm(f => ({ ...f, workflow }))} />
+          <label className="block space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">期次名称 *</span>
             <input
               required
@@ -887,10 +1089,10 @@ export default function App() {
               value={newEpForm.name}
               onChange={(e) => setNewEpForm({ ...newEpForm, name: e.target.value })}
               placeholder="2026-11-28_山路拉练"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta"
             />
           </label>
-          <div className="space-y-1 text-xs">
+          <div className="space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">只读原片目录绝对路径 *</span>
             <div className="flex gap-1.5">
               <input
@@ -900,7 +1102,7 @@ export default function App() {
                 value={newEpForm.raw_dir}
                 onChange={(e) => setNewEpForm({ ...newEpForm, raw_dir: e.target.value })}
                 placeholder="/Users/.../Bike Video/20261128/原片"
-                className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+                className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
               />
               {desktopBridge?.pickDirectory && (
                 <button
@@ -912,7 +1114,7 @@ export default function App() {
                     });
                     if (picked) setNewEpForm((f) => ({ ...f, raw_dir: picked }));
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
                 >
                   <FolderOpen className="size-3.5" />
                   浏览…
@@ -920,7 +1122,7 @@ export default function App() {
               )}
             </div>
           </div>
-          <div className="space-y-1.5 text-xs">
+          <div className="space-y-1.5 text-meta">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-secondary)]">
                 可选：VeloTrace 骑行活动
@@ -933,7 +1135,7 @@ export default function App() {
                   type="button"
                   disabled={vtRecentLoading}
                   onClick={() => void loadVelotraceRecent()}
-                  className="inline-flex items-center gap-1 text-micro text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-meta font-medium text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={cn('size-3', vtRecentLoading && 'animate-spin')} />
                   刷新活动列表
@@ -986,7 +1188,7 @@ export default function App() {
                   />
                 </Select>
                 {vtRecentError && (
-                  <div className="text-micro text-[var(--text-muted)] truncate" title={vtRecentError}>
+                  <div className="text-xs text-[var(--text-muted)] truncate" title={vtRecentError}>
                     提示：{vtRecentError}
                   </div>
                 )}
@@ -1001,7 +1203,7 @@ export default function App() {
                 setNewEpForm({ ...newEpForm, velotrace_activity: e.target.value });
               }}
               placeholder="或手工粘贴活动 ID / http://localhost:8080/activity/…"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
             />
             {velotracePreview && (
               <span className="block text-xs text-[var(--text-muted)]">
@@ -1012,7 +1214,7 @@ export default function App() {
             )}
           </div>
           {!(newEpForm.velotrace_activity.trim() && velotraceStatus?.import_configured) && (
-            <div className="space-y-1 text-xs">
+            <div className="space-y-1 text-meta">
               <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>
               <div className="flex gap-1.5">
                 <input
@@ -1021,7 +1223,7 @@ export default function App() {
                   value={newEpForm.telemetry_file}
                   onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
                   placeholder="/Users/.../ride.fit"
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
                 />
                 {desktopBridge?.pickFile && (
                   <button
@@ -1034,7 +1236,7 @@ export default function App() {
                       });
                       if (picked) setNewEpForm((f) => ({ ...f, telemetry_file: picked }));
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
                   >
                     <FolderOpen className="size-3.5" />
                     浏览…
@@ -1043,7 +1245,8 @@ export default function App() {
               </div>
             </div>
           )}
-          <div className="space-y-1.5 text-xs">
+          {newEpForm.workflow === 'montage' && <>
+          <div className="space-y-1.5 text-meta">
             <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
             <div className="grid grid-cols-2 gap-1.5">
               {videoModes.map((m) => {
@@ -1061,25 +1264,25 @@ export default function App() {
                       })
                     }
                     className={cn(
-                      'rounded-xl border p-2 text-start transition cursor-pointer',
+                      'rounded-xl border p-2 text-start transition-colors cursor-pointer',
                       active
                         ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12'
                         : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
-                      <span className="rounded-full bg-(--text-primary)/5 px-1.5 py-[1px] text-micro text-[var(--text-muted)] shrink-0">
+                      <span className="text-meta font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
+                      <span className="rounded-full bg-(--text-primary)/5 px-1.5 py-[1px] text-micro font-medium tabular-nums text-[var(--text-muted)] shrink-0">
                         {m.aspect}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-micro text-[var(--text-muted)] truncate">{m.badge}</div>
+                    <div className="mt-0.5 text-xs text-[var(--text-muted)] truncate">{m.badge}</div>
                   </button>
                 );
               })}
             </div>
           </div>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
+          <label className="flex items-center gap-2 text-meta cursor-pointer">
             <input
               type="checkbox"
               checked={newEpForm.use_hud}
@@ -1087,19 +1290,20 @@ export default function App() {
             />
             <span>启用骑行 HUD 仪表盘（需完成 ≥2 事件点同步核验）</span>
           </label>
+          </>}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               disabled={creatingEp}
               onClick={() => setNewEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={creatingEp}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {creatingEp ? '创建中…' : '创建期次'}
             </button>
@@ -1140,7 +1344,7 @@ export default function App() {
             }
           }}
         >
-          <label className="block space-y-1 text-xs">
+          <label className="block space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">新期次名称 *</span>
             <input
               required
@@ -1149,7 +1353,7 @@ export default function App() {
               value={renameValue}
               onChange={(e) => setRenameValue(e.target.value)}
               placeholder="2026-12-10_新期次名"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta"
             />
           </label>
           <div className="flex justify-end gap-2">
@@ -1157,14 +1361,14 @@ export default function App() {
               type="button"
               disabled={epActionBusy}
               onClick={() => setRenameEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={epActionBusy || !renameValue.trim() || renameValue.trim() === currentName}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '重命名中…' : '确认重命名'}
             </button>
@@ -1185,7 +1389,7 @@ export default function App() {
             <div className="font-medium text-(--accent-rose-text)">将移至系统废纸篓的目录：</div>
             <div className="font-mono text-[var(--text-primary)] break-all">episodes/{currentName}</div>
             {episode?.raw_dir && (
-              <div className="pt-1 text-micro text-[var(--text-secondary)]">
+              <div className="pt-1 text-xs text-[var(--text-secondary)]">
                 受保护外部原片目录（绝不触碰）：<span className="font-mono">{episode.raw_dir}</span>
               </div>
             )}
@@ -1196,7 +1400,7 @@ export default function App() {
               data-dialog-autofocus
               disabled={epActionBusy}
               onClick={() => setDeleteEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
@@ -1221,7 +1425,7 @@ export default function App() {
                   setEpActionBusy(false);
                 }
               }}
-              className="rounded-lg border border-(--accent-rose)/45 px-4 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-(--accent-rose)/45 px-4 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '移入废纸篓中…' : '确认移至废纸篓'}
             </button>
@@ -1257,7 +1461,7 @@ export default function App() {
                     }
                   }}
                   className={cn(
-                    'rounded-xl border p-3 text-start transition cursor-pointer space-y-1.5',
+                    'rounded-xl border p-3 text-start transition-colors cursor-pointer space-y-1.5',
                     isCurrent
                       ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12 ring-1 ring-(--accent-orange)/40'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
@@ -1265,15 +1469,15 @@ export default function App() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.name}</span>
+                      <span className="text-meta font-medium text-[var(--text-primary)] truncate">{m.name}</span>
                       {isCurrent && <Check className="size-3.5 text-(--accent-orange-text) shrink-0" />}
                     </div>
-                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro text-[var(--text-secondary)] shrink-0">
+                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro font-medium whitespace-nowrap text-[var(--text-secondary)] shrink-0">
                       {m.badge}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
-                  <div className="flex flex-wrap gap-1.5 text-micro font-mono text-[var(--text-muted)] pt-0.5">
+                  <div className="flex flex-wrap gap-1.5 text-xs tabular-nums font-mono text-[var(--text-muted)] pt-0.5">
                     <span>默认 {m.default_duration_sec}s</span>
                     <span>· HUD: {m.hud_style}</span>
                     <span>· BGM {m.bgm_base_db}dB</span>
@@ -1285,7 +1489,7 @@ export default function App() {
               );
             })}
           </div>
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+          <label className="flex items-center gap-2 text-meta text-[var(--text-secondary)] cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={applyModeHud}
@@ -1323,7 +1527,7 @@ export default function App() {
                     toast('请全选上方文本框手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer"
               >
                 <ClipboardCopy className="size-3.5" />
                 再次复制
@@ -1331,7 +1535,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setHandoffText(null)}
-                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer"
               >
                 关闭
               </button>
@@ -1349,7 +1553,7 @@ export default function App() {
       >
         {lightbox && (
           <div className="space-y-3">
-            <div className="relative flex items-center justify-center rounded-xl bg-black overflow-hidden">
+            <div className="relative flex items-center justify-center rounded-xl bg-[var(--preview-surround)] overflow-hidden">
               <img
                 src={lightbox.items[lightbox.index].url}
                 alt={lightbox.items[lightbox.index].title}
@@ -1365,7 +1569,7 @@ export default function App() {
                   onClick={() =>
                     setLightbox({ ...lightbox, index: (lightbox.index - 1 + lightbox.items.length) % lightbox.items.length })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-meta font-medium cursor-pointer"
                 >
                   <ChevronLeft className="size-4" />
                   上一张
@@ -1376,7 +1580,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setLightbox({ ...lightbox, index: (lightbox.index + 1) % lightbox.items.length })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-meta font-medium cursor-pointer"
                 >
                   下一张
                   <ChevronRight className="size-4" />
@@ -1397,7 +1601,7 @@ export default function App() {
           <div
             key={t.id}
             className={cn(
-              'glass-panel rounded-full px-4 py-1.5 text-xs font-medium shadow-xl',
+              'glass-panel rounded-full px-4 py-1.5 text-meta font-medium',
               t.type === 'ok'
                 ? 'border-(--accent-emerald)/40 text-(--accent-emerald-text)'
                 : t.type === 'err'

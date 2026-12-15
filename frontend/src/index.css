@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
 
-/* VeloTrace type scale: 11 micro · 12 hint (text-xs) · 13 meta · 14 body (text-sm) · 15 item. */
+/* DESIGN.md · Typography */
 @theme {
   --text-micro: 11px;
   --text-micro--line-height: 1.4;
@@ -9,6 +9,8 @@
   --text-meta--line-height: 1.45;
   --text-item: 15px;
   --text-item--line-height: 1.4;
+  --text-metric: 20px;
+  --text-metric--line-height: 1.2;
 }
 
 /* ==========================================================================
@@ -94,6 +96,12 @@ body,
   -webkit-font-smoothing: antialiased;
   /* Inter open digits (ss01) keep 3/6/9 distinct at small sizes, as in VeloTrace. */
   font-feature-settings: "ss01" 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keep the browser's default bold <strong> out of the inspector. */
+strong, b {
+  font-weight: 500;
 }
 
 /* One faint brand-tinted light plus grain behind every view (VeloTrace's page backdrop). */
@@ -168,19 +176,17 @@ progress.studio-progress::-webkit-progress-bar {
 progress.studio-progress::-webkit-progress-value {
   background: var(--accent-orange);
   border-radius: 999px;
-  transition: inline-size 0.25s ease;
 }
 
 progress.studio-progress::-moz-progress-bar {
   background: var(--accent-orange);
   border-radius: 999px;
-  transition: inline-size 0.25s ease;
 }
 
-/* The one select control (ui.tsx Select): 28px high, 12px text, token surface and border. */
+/* Native select and the default secondary action share a 30px row. */
 .studio-select {
   appearance: none;
-  block-size: 28px;
+  block-size: 30px;
   padding-block: 0;
   padding-inline: 8px 24px;
   border: 1px solid var(--border-default);
@@ -191,7 +197,7 @@ progress.studio-progress::-moz-progress-bar {
   background-repeat: no-repeat;
   background-position: right 8px center;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-meta);
   line-height: 1.4;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -266,11 +272,10 @@ dialog.studio-dialog::backdrop {
   border-radius: 999px !important;
   background: var(--surface-2) !important;
   border: 2px solid var(--border-strong) !important;
-  transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
 .react-flow__handle:hover {
-  transform: scale(1.25);
   border-color: var(--accent-orange) !important;
   background: var(--accent-orange) !important;
 }
@@ -305,24 +310,20 @@ dialog.studio-dialog::backdrop {
   padding: 1.5px;
   background: var(--rim);
   box-shadow: var(--shadow-node);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, background-color 0.2s ease;
+  transition: background-color 150ms var(--ease-out);
 }
 
 .node-shell:hover {
   --rim: var(--border-strong);
 }
 
-/* Status rims are flat colors (no gradients); the hue alone carries the state. */
-.node-shell[data-status="completed"] {
-  --rim: color-mix(in oklab, var(--accent-emerald) 38%, var(--border-default));
-}
-
+/* Only pending gates, failures and running tasks have a colored rim. */
 .node-shell[data-status="waiting_gate"] {
-  --rim: color-mix(in oklab, var(--accent-amber) 70%, transparent);
+  --rim: color-mix(in oklab, var(--accent-amber-text) 70%, transparent);
 }
 
 .node-shell[data-status="failed"] {
-  --rim: color-mix(in oklab, var(--accent-rose) 75%, transparent);
+  --rim: color-mix(in oklab, var(--accent-rose-text) 75%, transparent);
 }
 
 .node-shell[data-status="running"] {
@@ -375,8 +376,11 @@ dialog.studio-dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .node-shell[data-status="running"] {
+    --rim: var(--accent-orange);
+  }
   .node-shell[data-status="running"]::before {
-    animation-duration: 12s;
+    display: none;
   }
 }
 
@@ -571,9 +575,9 @@ input[type="range"].studio-slider:focus-visible {
   }
 }
 
-/* Content swapping in (panel switch, new list item). */
+/* Low-frequency panel and popover entry. */
 .anim-enter {
-  animation: vc-enter 0.24s var(--ease-out) both;
+  animation: vc-enter 0.18s var(--ease-out) both;
 }
 
 /* Small things appearing (marker, badge, icon toggle). */
@@ -593,8 +597,6 @@ input[type="range"].studio-slider:focus-visible {
     background-color 0.15s var(--ease-out),
     color 0.15s var(--ease-out),
     border-color 0.15s var(--ease-out),
-    box-shadow 0.15s var(--ease-out),
-    filter 0.15s var(--ease-out),
     opacity 0.15s var(--ease-out);
 }
 
@@ -602,11 +604,84 @@ input[type="range"].studio-slider:focus-visible {
   transform: scale(0.97);
 }
 
+/* Keep the drawer mounted until opacity finishes so a second click can reverse it. */
+.studio-drawer {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--card-highlight), var(--shadow-floating);
+  transition: transform 220ms var(--ease-out), opacity 220ms var(--ease-out);
+}
+
+.studio-drawer[data-open="false"] {
+  transform: translateX(24px);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 150ms;
+}
+
+@starting-style {
+  .studio-drawer[data-open="true"] {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+.studio-tab-indicator {
+  transition: transform 180ms var(--ease-out);
+}
+
+.studio-collapse[data-open="false"] {
+  height: 0;
+  opacity: 0;
+  overflow: clip;
+}
+
+@supports (interpolate-size: allow-keywords) {
+  .studio-collapse {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    transition: height 180ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+}
+
+/* Keyboard users get an immediate state change, including a direct Escape close. */
+:root[data-keyboard] *::before,
+:root[data-keyboard] *::after,
+:root[data-keyboard] :is(.studio-drawer, .studio-tab-indicator, .studio-collapse, .press, .transition, .transition-colors) {
+  transition: none;
+}
+
+:root[data-keyboard] :is(.anim-enter, .anim-pop) {
+  animation-duration: 0s;
+}
+
+:root[data-keyboard] .press:active:not(:disabled) {
+  transform: none;
+}
+
+::view-transition-group(velocut-picture),
+::view-transition-old(velocut-picture),
+::view-transition-new(velocut-picture) {
+  animation-duration: 250ms;
+  animation-timing-function: var(--ease-out);
+}
+
+::view-transition-group(velocut-workspace),
+::view-transition-old(velocut-workspace),
+::view-transition-new(velocut-workspace) {
+  animation-duration: 150ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .anim-enter,
-  .anim-pop,
-  .anim-delayed-fade {
-    animation: none;
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 
   .press:active:not(:disabled) {

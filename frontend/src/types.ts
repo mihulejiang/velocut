@@ -20,7 +20,7 @@ export interface GateRecord {
 }
 
 export interface AgentRecord {
-  id: 'media_inspector' | 'visual_director' | 'music_architect' | 'render_engineer' | 'qa_publisher';
+  id: 'media_inspector' | 'segment_selector' | 'visual_director' | 'music_architect' | 'render_engineer' | 'qa_publisher';
   name: string;
   title: string;
   phase: string;
@@ -56,6 +56,7 @@ export interface VideoModeMeta {
 }
 
 export interface EpisodeListItem {
+  workflow?: WorkflowId;
   name: string;
   video_mode?: string;
   video_mode_short?: string;
@@ -388,6 +389,9 @@ export interface VelotraceFilm {
 }
 
 export interface EpisodeDetail {
+  workflow?: WorkflowId;
+  segment?: SegmentSelection | null;
+  derivatives?: Derivatives;
   name: string;
   video_mode?: string;
   video_mode_meta?: VideoModeMeta;
@@ -471,7 +475,9 @@ export interface EpisodeDetail {
   } | null;
 }
 
-export type CanvasNodeKey =
+export type CanvasNodeKey = MainNodeKey | DeriveNodeKey;
+export type MainNodeKey =
+  | 'segment_selector'
   | 'input_media'
   | 'media_inspector'
   | 'visual_director'
@@ -516,4 +522,93 @@ export interface SubtitlesResponse {
   rel_path: string | null;
   content: string;
   cue_count: number;
+}
+
+export type WorkflowId = 'montage' | 'climb';
+export interface WorkflowTemplate {
+  id: WorkflowId;
+  title: string;
+  nodes: Array<{
+    id: MainNodeKey;
+    type: 'input' | 'agent' | 'gate' | 'output';
+    title: string;
+    position: { x: number; y: number };
+  }>;
+  edges: [MainNodeKey, MainNodeKey][];
+  gates: Array<{ id: keyof EpisodeDetail['gates']; node: MainNodeKey; subject: 'shotlist' | 'segment' | 'preview' }>;
+  agents: Pick<AgentRecord, 'id' | 'name' | 'title' | 'phase' | 'description'>[];
+  stages: Record<'stage1' | 'stage2' | 'stage3', AgentRecord['id'][][]>;
+}
+
+export type DeriveKind = 'vertical' | 'teaser' | 'cover' | 'copy';
+export type DeriveNodeKey = 'derive_source' | 'derive_review' | 'derive_package' | DeriveKind;
+export type VerticalLayout = 'cinema_blur' | 'crop_fill';
+export interface DeriveOptions {
+  kind?: DeriveKind;
+  item_id?: string;
+  count?: number;
+  duration_sec?: number;
+  layouts?: VerticalLayout[];
+}
+export interface DerivativeItem {
+  id: string;
+  kind: DeriveKind;
+  file: string;
+  status: 'pending' | 'running' | 'ready' | 'approved' | 'rejected' | 'failed';
+  comment: string;
+  created_at: string;
+  source_final: string;
+  stale: boolean;
+  request?: { retry_of?: string };
+  plan?: { beat_aligned: boolean };
+  error?: string;
+  layout?: VerticalLayout;
+  duration_sec?: number;
+}
+export interface Derivatives {
+  source_final: string;
+  items: DerivativeItem[];
+  package_dir?: string;
+}
+
+export interface SegmentStats {
+  duration_sec: number;
+  distance_km: number;
+  ascent_m: number;
+  avg_grade_pct: number;
+  avg_speed_kmh: number;
+  avg_hr?: number | null;
+  avg_power?: number | null;
+  vam: number;
+  start_elevation_m: number;
+  end_elevation_m: number;
+}
+export interface SegmentRange {
+  start_t: number;
+  end_t: number;
+  stats: SegmentStats;
+}
+export interface SegmentSelection extends SegmentRange {
+  shotlist_sha256?: string;
+  preview_version?: string;
+  source_id?: string;
+  offset_sec?: number;
+  source: 'auto' | 'manual';
+  name: string;
+  coverage_ratio: number;
+  clips: Array<{ filename: string; start_sec: number; end_sec: number; tel_start_t: number; excluded: boolean }>;
+  bgm_filename?: string;
+}
+export interface SegmentRequest {
+  source: 'auto' | 'manual';
+  start_t: number;
+  end_t: number;
+  name?: string;
+  excluded?: string[];
+  bgm_filename?: string;
+  preview_only?: boolean;
+}
+export interface SegmentCandidates {
+  candidates: SegmentRange[];
+  profile: Array<{ t: number; elevation_m: number; distance_km: number }>;
 }

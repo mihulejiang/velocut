@@ -1,6 +1,7 @@
 import { currentReviewPreview } from '../review';
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  Check,
   Download,
   Film,
   Maximize2,
@@ -14,6 +15,7 @@ import {
   SkipBack,
   SkipForward,
   Star,
+  TriangleAlert,
   Undo2,
   Volume2,
   VolumeX,
@@ -46,6 +48,8 @@ import { cn, EXPORT_KIND_GROUP, EXPORT_KIND_ORDER, SecondaryButton, Select, Sele
 import { DraftPlayer, type DraftPlayerHandle } from './DraftPlayer';
 import { SuggestionBox } from './SuggestionBox';
 import { MusicWave } from './MusicWave';
+import { SpeedTrack } from './timeline/SpeedTrack';
+import { visibleStart } from './timeline/speed';
 
 const TRACK_H = 52;
 const THUMB_W = Math.round((320 * TRACK_H) / 140);
@@ -61,6 +65,8 @@ const panel = 'rounded-xl border border-[var(--border-subtle)] bg-[var(--surface
  */
 export function TimelineStudio({
   episode,
+  openReview = false,
+  editStateRef,
   onRefresh,
   onApproveGate2,
   onRejectGate2,
@@ -68,6 +74,8 @@ export function TimelineStudio({
   onCreateDraft,
 }: {
   episode: EpisodeDetail | null;
+  openReview?: boolean;
+  editStateRef?: React.Ref<{ dirty: boolean; saving: boolean }>;
   onRefresh?: () => Promise<void>;
   onApproveGate2: (version: string, comment: string) => Promise<void> | void;
   onRejectGate2: (version: string, comment: string) => Promise<void> | void;
@@ -83,6 +91,7 @@ export function TimelineStudio({
   const { doc: localDoc, past, future, dirty } = history;
   const [externalUpdatePending, setExternalUpdatePending] = useState(false);
   const [saving, setSaving] = useState(false);
+  React.useImperativeHandle(editStateRef, () => ({ dirty, saving }), [dirty, saving]);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<{ idx: number; pos: 'before' | 'after' } | null>(null);
   const lastContextKeyRef = useRef<string>('');
@@ -158,10 +167,19 @@ export function TimelineStudio({
     const rel = bgmRelPath(episode);
     return rel ? mediaUrl(rel) : '';
   }, [episode]);
-  const bgmStart = Number(episode?.bgm_start_sec ?? episode?.shotlist?.bgm?.bgm_start_sec ?? 0);
+  const bgm = episode?.shotlist?.bgm;
+  const bgmStart = episode?.bgm_start_sec ?? bgm?.bgm_start_sec;
+  const startChanged = episode?.bgm_start_sec != null && episode.bgm_start_sec !== bgm?.bgm_start_sec;
+  const analysis = episode?.beats_summary;
+  const beats = bgm?.file && analysis?.file && bgm.file.split(/[\\/]/).pop() !== analysis.file.split(/[\\/]/).pop()
+    ? undefined : analysis;
 
   // 'draft' plays the shotlist live; otherwise the filename of an export.
-  const [source, setSource] = useState<string>('draft');
+  const [source, setSource] = useState(() => {
+    const preview = openReview && (currentReviewPreview(episode) ?? exports.at(-1));
+    return preview ? preview.filename : 'draft';
+  });
+  const sourceEpisode = useRef(episode?.name);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [exportDur, setExportDur] = useState(0);
@@ -185,21 +203,28 @@ export function TimelineStudio({
   const hoverRef = useRef<HTMLDivElement | null>(null);
   const hoverLabelRef = useRef<HTMLSpanElement | null>(null);
   const totalRef = useRef(0);
+  const speedRef = useRef<((time: number) => void) | null>(null);
   const { items: suggestions } = useSuggestions(episode?.name);
+  const [activeNote, setActiveNote] = useState<{ id: string } | null>(null);
 
   /** Playhead + played music move every frame through one CSS variable, not React state. */
   const setProgress = useCallback((t: number) => {
     const tot = totalRef.current || 1;
     timelineRef.current?.style.setProperty('--p', String(Math.min(1, Math.max(0, t / tot))));
+    speedRef.current?.(t);
   }, []);
 
   // A different episode starts fresh: draft view, from the top, nothing selected.
   useEffect(() => {
+    if (sourceEpisode.current === episode?.name) return;
+    sourceEpisode.current = episode?.name;
     setSource('draft');
+    setExportDur(0);
     setTime(0);
     setPlaying(false);
     setVideoDims(null);
     setSelectedIdx(null);
+    setActiveNote(null);
     setProgress(0);
   }, [episode?.name, setProgress]);
 
@@ -210,6 +235,7 @@ export function TimelineStudio({
   }, []);
 
   const isDraft = source === 'draft';
+  const canEdit = isDraft && episode?.workflow !== 'climb';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
   // First QA frame as the export's poster, so the player is never a blank black box while loading.
   const exportPosterRel = activeExport?.qa_frames?.[0]?.rel_path || activeExport?.qa_report?.qa_frames?.[0]?.rel_path;
@@ -234,11 +260,12 @@ export function TimelineStudio({
     [isDraft, total, setProgress]
   );
 
-  /** Where a shot is actually on screen (after the previous shot's transition overlap). */
-  const shotStart = useCallback(
-    (s: DraftShot) => (s.idx > 0 ? Math.max(s.tIn, shots[s.idx - 1].tOut) : s.tIn),
-    [shots]
-  );
+  const seekNote = (sec: number, id: string) => {
+    seek(sec);
+    setActiveNote({ id });
+  };
+
+  const shotStart = (s: DraftShot) => visibleStart(shots, s);
 
   const stepShot = (dir: -1 | 1) => {
     if (!shots.length) return;
@@ -283,7 +310,7 @@ export function TimelineStudio({
         togglePlay();
         return;
       }
-      if (isDraft && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (canEdit && (e.metaKey || e.ctrlKey) && !e.altKey) {
         if (
           el?.closest(
             'input:not([type="checkbox"]):not([type="range"]):not([type="button"]), textarea, [contenteditable="true"]'
@@ -305,7 +332,7 @@ export function TimelineStudio({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, isDraft, past.length, future.length, handleUndo, handleRedo]);
+  }, [togglePlay, canEdit, past.length, future.length, handleUndo, handleRedo]);
 
   const updateShotAt = useCallback(
     (idx: number, patch: Partial<ShotItem>, coalesceKey?: string) => {
@@ -325,7 +352,7 @@ export function TimelineStudio({
       const next = structuredClone(localDoc);
       const [item] = next.shots.splice(fromIdx, 1);
       next.shots.splice(toIdx, 0, item);
-      next.shots = normalizeShotsAfterStructureChange(next.shots);
+      next.shots = normalizeShotsAfterStructureChange(next.shots, Math.min(fromIdx, toIdx));
       commitDoc(next);
       setSelectedIdx(toIdx);
     },
@@ -334,7 +361,7 @@ export function TimelineStudio({
 
   const splitTimelineShot = useCallback(
     (targetShot?: DraftShot) => {
-      if (!localDoc || !isDraft) return;
+      if (!localDoc || !canEdit) return;
       const target = targetShot || selected || currentShot;
       if (!target) {
         onToast?.('请先选中或定位到一个镜头再拆分', 'info');
@@ -372,12 +399,12 @@ export function TimelineStudio({
         notes: orig.notes ? `${orig.notes}（后段）` : '拆分后段',
       };
       next.shots.splice(idx, 1, first, second);
-      next.shots = normalizeShotsAfterStructureChange(next.shots);
+      next.shots = normalizeShotsAfterStructureChange(next.shots, idx);
       commitDoc(next);
       setSelectedIdx(idx + 1);
       onToast?.(`已将 ${orig.shot_id} 拆分为 ${first.shot_id} + ${second.shot_id}（记得点击保存）`, 'ok');
     },
-    [localDoc, isDraft, selected, currentShot, time, commitDoc, onToast]
+    [localDoc, canEdit, selected, currentShot, time, commitDoc, onToast]
   );
 
   const switchSource = (next: string) => {
@@ -385,6 +412,7 @@ export function TimelineStudio({
     videoRef.current?.pause();
     setPlaying(false);
     setTime(0);
+    setActiveNote(null);
     setVideoDims(null);
     setProgress(0);
     setSource(next);
@@ -409,15 +437,21 @@ export function TimelineStudio({
     if (hoverLabelRef.current) hoverLabelRef.current.textContent = fmtClock(f * total);
   };
 
-  // Major ticks carry a label; four minor ticks between them.
+  const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    seek(((e.clientX - r.left) / r.width) * total);
+  };
+
+  // Keep the five-second hierarchy until major labels would collide.
   const ticks = useMemo(() => {
-    if (!total) return [] as Array<{ t: number; major: boolean }>;
-    const major = total > 240 ? 30 : total > 90 ? 15 : total > 40 ? 10 : 5;
+    if (!Number.isFinite(total) || total <= 0) return [];
+    const minStep = 48 * total / Math.max(1, trackW);
+    const major = [5, 10, 15, 30, 60, 120, 300].find(step => step >= minStep) ?? Math.ceil(minStep / 300) * 300;
     const minor = major / 5;
     const out: Array<{ t: number; major: boolean }> = [];
     for (let k = 0; k * minor <= total + 1e-6; k++) out.push({ t: k * minor, major: k % 5 === 0 });
     return out;
-  }, [total]);
+  }, [total, trackW]);
 
   const pct = (t: number) => `${Math.min(100, Math.max(0, (t / (total || 1)) * 100))}%`;
   const gateVersion = activeExport?.filename || '';
@@ -442,7 +476,8 @@ export function TimelineStudio({
     : null;
 
   return (
-    <div className="flex size-full flex-col gap-2 overflow-hidden bg-[var(--canvas-bg)] p-2">
+    <div className={cn('studio-scroll flex w-full flex-col gap-2 overflow-y-auto bg-[var(--canvas-bg)] p-2',
+      import.meta.env.VITE_DEMO === 'true' ? 'h-[calc(100%-48px)]' : 'h-full')}>
       {externalUpdatePending && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 px-3 py-1.5 text-xs">
           <span className="text-(--accent-amber-text) font-medium">
@@ -456,7 +491,7 @@ export function TimelineStudio({
                 dispatchHistory({ type: 'RESET', doc: episode?.shotlist || null });
                 onToast?.('已重新加载服务端最新分镜', 'info');
               }}
-              className="rounded-md bg-(--accent-orange) px-2 py-0.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+              className="rounded-md bg-(--accent-orange) px-2 py-0.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer"
             >
               重新加载
             </button>
@@ -470,15 +505,15 @@ export function TimelineStudio({
           </div>
         </div>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid min-h-[380px] flex-1 grid-cols-[minmax(0,1fr)_320px] gap-2 max-[900px]:min-h-[740px] max-[900px]:grid-cols-1 max-[900px]:grid-rows-[1fr_396px]">
         {/* Player */}
         <div className={cn(panel, 'flex min-h-0 min-w-0 flex-col')}>
-          <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3">
-            <div role="tablist" aria-label="播放内容" className="relative grid grid-cols-2 rounded-lg bg-[var(--surface-1)] p-0.5">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3 max-sm:h-auto max-sm:flex-wrap max-sm:gap-1 max-sm:py-1">
+            <div role="tablist" aria-label="播放内容" className="relative grid shrink-0 grid-cols-2 rounded-lg bg-[var(--surface-1)] p-0.5">
               <span
                 aria-hidden="true"
                 style={{ transform: isDraft ? 'translateX(0)' : 'translateX(100%)' }}
-                className="absolute inset-y-0.5 start-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--surface-2)] shadow-sm transition-transform duration-300 ease-[var(--ease-out)]"
+                className="studio-tab-indicator absolute inset-y-0.5 start-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--surface-2)]"
               />
               {[
                 { id: 'draft', label: '剪辑草稿', on: isDraft, disabled: false, go: () => switchSource('draft') },
@@ -498,7 +533,7 @@ export function TimelineStudio({
                   disabled={t.disabled}
                   onClick={() => !t.on && t.go()}
                   className={cn(
-                    'press relative z-10 rounded-md px-3 py-1 text-xs font-medium enabled:cursor-pointer disabled:opacity-40',
+                    'relative z-10 rounded-md px-3 py-1 text-meta font-medium enabled:cursor-pointer disabled:opacity-40',
                     t.on ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] enabled:hover:text-[var(--text-primary)]'
                   )}
                 >
@@ -507,8 +542,9 @@ export function TimelineStudio({
               ))}
             </div>
             {!isDraft && activeExport ? (
-              <div key="exp" className="anim-enter flex items-center gap-1">
+              <div key="exp" className="flex min-w-0 items-center gap-1">
                 <Select
+                  className="min-w-0"
                   aria-label="选择成片版本"
                   value={activeExport.filename}
                   onChange={(e) => switchSource(e.target.value)}
@@ -531,19 +567,21 @@ export function TimelineStudio({
                   <Download className="size-3.5" />
                 </a>
               </div>
+            ) : episode?.workflow === 'climb' ? (
+              <SecondaryButton onClick={onCreateDraft}>调整赛段</SecondaryButton>
             ) : (
-              <div key="draft" className="anim-enter flex items-center gap-1.5">
-                <button
+              <div key="draft" className="flex items-center gap-1.5 whitespace-nowrap">
+                <SecondaryButton
                   type="button"
                   onClick={() => splitTimelineShot()}
                   disabled={!shots.length}
                   title="在当前播放头（或中点）拆分镜头"
                   aria-label="拆分镜头"
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 text-micro text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-35 enabled:cursor-pointer"
+                  size="sm"
                 >
                   <Scissors className="size-3" />
                   拆分
-                </button>
+                </SecondaryButton>
                 <button
                   type="button"
                   onClick={handleUndo}
@@ -569,13 +607,13 @@ export function TimelineStudio({
                     type="button"
                     disabled={saving}
                     onClick={handleSaveDoc}
-                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-micro font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--accent-orange)] px-2.5 text-meta font-medium text-[var(--on-accent-orange)] disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="size-3" />
                     {saving ? '保存中…' : '保存分镜'}
                   </button>
                 )}
-                {!dirty && <span className="hidden sm:inline text-micro text-[var(--text-muted)]">可拖拽排镜 · 实时预览</span>}
+                {!dirty && <span className="hidden sm:inline text-xs text-[var(--text-muted)]">可拖拽排镜 · 实时预览</span>}
               </div>
             )}
           </div>
@@ -584,67 +622,70 @@ export function TimelineStudio({
           <div
             ref={stageRef}
             style={{ containerType: 'size' }}
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-[var(--preview-surround)] p-4"
+            className="relative flex min-h-[200px] flex-1 items-center justify-center bg-[var(--preview-surround)] p-4"
           >
-            <div
-              style={
-                isPortrait
-                  ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
-                  : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
-              }
-              className="relative overflow-hidden rounded-md bg-black shadow-(--shadow-floating)"
-            >
-              {isDraft
-                ? episode && (
-                    <DraftPlayer
-                      ref={draftRef}
-                      episodeName={episode.name}
-                      shots={shots}
-                      total={draftTotal}
-                      bgmUrl={bgmUrl}
-                      bgmStartSec={bgmStart}
-                      backdrop={backdrop}
-                      onTime={setTime}
-                      onFrame={setProgress}
-                      onPlayingChange={setPlaying}
-                      onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
-                      onCreateDraft={onCreateDraft}
-                    />
-                  )
-                : activeExport && (
-                    <video
-                      ref={videoRef}
-                      key={activeExport.rel_path}
-                      src={mediaUrl(activeExport.rel_path)}
-                      poster={exportPoster}
-                      playsInline
-                      onPlay={() => setPlaying(true)}
-                      onPause={() => setPlaying(false)}
-                      onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-                      onLoadedMetadata={(e) => {
-                        setExportDur(e.currentTarget.duration || 0);
-                        setVideoDims({
-                          w: e.currentTarget.videoWidth || 0,
-                          h: e.currentTarget.videoHeight || 0,
-                        });
-                      }}
-                      className="absolute inset-0 size-full object-contain"
-                    />
-                  )}
-            </div>
+            <React.ViewTransition name="velocut-picture" enter="none" exit="none">
+              <div
+                style={
+                  isPortrait
+                    ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
+                    : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
+                }
+                className="relative overflow-hidden rounded-md bg-[var(--preview-surround)]"
+              >
+                {isDraft
+                  ? episode && (
+                      <DraftPlayer
+                        key={episode.name}
+                        ref={draftRef}
+                        episodeName={episode.name}
+                        shots={shots}
+                        total={draftTotal}
+                        bgmUrl={bgmUrl}
+                        bgmStartSec={bgmStart}
+                        backdrop={backdrop}
+                        onTime={setTime}
+                        onFrame={setProgress}
+                        onPlayingChange={setPlaying}
+                        onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
+                        onCreateDraft={onCreateDraft}
+                      />
+                    )
+                  : activeExport && (
+                      <video
+                        ref={videoRef}
+                        key={activeExport.rel_path}
+                        src={mediaUrl(activeExport.rel_path)}
+                        poster={exportPoster}
+                        playsInline
+                        onPlay={() => setPlaying(true)}
+                        onPause={() => setPlaying(false)}
+                        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+                        onLoadedMetadata={(e) => {
+                          setExportDur(e.currentTarget.duration || 0);
+                          setVideoDims({
+                            w: e.currentTarget.videoWidth || 0,
+                            h: e.currentTarget.videoHeight || 0,
+                          });
+                        }}
+                        className="absolute inset-0 size-full object-contain"
+                      />
+                    )}
+              </div>
+            </React.ViewTransition>
 
             {isFullscreen && (
-              <div className="absolute inset-x-6 bottom-5 z-30 flex items-center gap-3 rounded-xl bg-black/75 px-3.5 py-2 text-white backdrop-blur-md ring-1 ring-white/15">
+              <div className="absolute inset-x-6 bottom-5 z-30 flex items-center gap-3 rounded-xl bg-[var(--surface-glass)] px-3.5 py-2 backdrop-blur-md ring-1 ring-[var(--border-strong)]">
                 <button
                   type="button"
                   onClick={togglePlay}
                   aria-label={playing ? '暂停' : '播放'}
-                  className="press grid size-8 shrink-0 place-items-center rounded-full bg-white text-black hover:bg-white/90 cursor-pointer"
+                  className="press grid size-8 shrink-0 place-items-center rounded-full bg-[var(--text-primary)] text-[var(--surface-0)] cursor-pointer"
                 >
                   {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 translate-x-px fill-current" />}
                 </button>
                 <span className="tabular-nums text-xs shrink-0">
-                  {fmtClock(time)} <span className="text-white/55">/ {fmtClock(total)}</span>
+                  {fmtClock(time)} <span className="text-[var(--text-muted)]">/ {fmtClock(total)}</span>
                 </span>
                 <input
                   type="range"
@@ -661,7 +702,7 @@ export function TimelineStudio({
                   onClick={() => void document.exitFullscreen?.().catch(() => {})}
                   aria-label="退出全屏"
                   title="退出全屏"
-                  className="press grid size-8 shrink-0 place-items-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+                  className="press grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] hover:bg-(--text-primary)/10 hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <Minimize2 className="size-4" />
                 </button>
@@ -671,7 +712,7 @@ export function TimelineStudio({
 
           {/* Transport */}
           <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-t border-[var(--border-subtle)] px-4">
-            <span className="tabular-nums text-xs">
+            <span className="tabular-nums text-meta whitespace-nowrap">
               <span className="text-[var(--text-primary)]">{fmtClock(time)}</span>
               <span className="text-[var(--text-muted)]"> / {fmtClock(total)}</span>
             </span>
@@ -691,9 +732,9 @@ export function TimelineStudio({
                 onClick={togglePlay}
                 aria-label={playing ? '暂停' : '播放'}
                 title="空格键播放 / 暂停"
-                className="press grid size-9 place-items-center rounded-full bg-[var(--text-primary)] text-[var(--canvas-bg)] hover:bg-white cursor-pointer"
+                className="press grid size-9 place-items-center rounded-full bg-[var(--text-primary)] text-[var(--canvas-bg)] cursor-pointer"
               >
-                <span key={playing ? 'pause' : 'play'} className="anim-pop inline-flex">
+                <span className="inline-flex">
                   {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 translate-x-px fill-current" />}
                 </span>
               </button>
@@ -710,7 +751,7 @@ export function TimelineStudio({
             </div>
             <div className="flex min-w-0 items-center justify-end gap-2">
               {currentShot && (
-                <span key={currentShot.shot_id} className="anim-enter truncate text-xs text-[var(--text-secondary)]">
+                <span className="truncate text-xs text-[var(--text-secondary)] tabular-nums">
                   <span className="text-[var(--text-muted)]">{currentShot.shot_id}</span> {actName(currentShot.act)}
                 </span>
               )}
@@ -729,12 +770,12 @@ export function TimelineStudio({
 
         {/* Inspector + the one suggestion entry */}
         <aside className="flex min-h-0 min-w-0 flex-col gap-2">
-          <div key={selected ? selected.shot_id : 'overview'} className="anim-enter">
+          <div key={selected ? selected.shot_id : 'overview'} className="studio-scroll max-h-[calc(100%-222px)] shrink-0 overflow-y-auto">
             {selected ? (
               <ShotCard
                 episode={episode}
                 shot={selected}
-                editable={isDraft && Boolean(localDoc)}
+                editable={canEdit && Boolean(localDoc)}
                 onToggleMute={() => updateShotAt(selected.idx, { mute: !selected.mute })}
                 onVolumeChange={(db) => updateShotAt(selected.idx, { volume_db: db }, `tl-vol-${selected.idx}`)}
                 onSplit={() => splitTimelineShot(selected)}
@@ -755,7 +796,8 @@ export function TimelineStudio({
                 shot_id: currentShot?.shot_id,
                 version: isDraft ? '剪辑草稿' : activeExport?.filename,
               }}
-              onSeek={seek}
+              onSeek={seekNote}
+              activeNote={activeNote}
               approveLabel="通过"
               reviewDisabled={isDraft || !reviewVersion || gateVersion !== reviewVersion}
               approveDisabledTitle="请切换到当前待审的预览成片"
@@ -778,60 +820,82 @@ export function TimelineStudio({
         <div className={HEADER_OFFSET}>
           <div
             ref={rulerRef}
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              seek(((e.clientX - r.left) / r.width) * total);
-            }}
-            className="relative h-7 cursor-pointer select-none"
+            className="relative h-8 cursor-pointer select-none"
           >
             {ticks.map(({ t, major }) => (
               <span
                 key={t}
                 style={{ left: pct(t) }}
                 className={cn(
-                  'absolute bottom-0 border-s',
-                  major ? 'h-2.5 border-[var(--text-muted)]/60' : 'h-1 border-[var(--border-strong)]'
+                  'pointer-events-none absolute bottom-0 border-s',
+                  major ? 'h-3 border-[var(--text-primary)]/80' : 'h-1.5 border-[var(--text-muted)]/50'
                 )}
               >
                 {major && (
-                  <span className="absolute bottom-3 -translate-x-1/2 tabular-nums text-micro text-[var(--text-muted)]">{fmtClock(t)}</span>
+                  <span className={cn('absolute bottom-3.5 tabular-nums text-micro font-medium text-[var(--text-secondary)]',
+                    t && (total - t) * trackW / total < 20 ? '-translate-x-full' : t && '-translate-x-1/2'
+                  )}>{fmtClock(t)}</span>
                 )}
               </span>
             ))}
+            <div
+              role="slider"
+              aria-label="时间线播放头"
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={Math.min(total, time)}
+              aria-valuetext={fmtClock(time)}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Home') seek(0);
+                else if (e.key === 'End') seek(total);
+                else if (e.key === 'ArrowLeft') seek(time - 1);
+                else if (e.key === 'ArrowRight') seek(time + 1);
+                else return;
+                e.preventDefault();
+              }}
+              onPointerDown={(e) => {
+                if (e.button || !e.isPrimary) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                scrub(e);
+              }}
+              onPointerMove={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e);
+              }}
+              className="absolute inset-0 touch-none cursor-ew-resize"
+            />
             {suggestions
-              .filter((n) => n.time_sec !== undefined)
+              .filter((n) => Number.isFinite(n.time_sec))
               .map((n) => (
                 <button
                   key={n.id}
                   type="button"
-                  title={n.text}
+                  title={n.text.length > 72 ? n.text.slice(0, 72) + '…' : n.text}
                   aria-label={`跳到建议：${n.text}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    seek(n.time_sec!);
-                  }}
+                  aria-pressed={activeNote?.id === n.id}
+                  onClick={() => seekNote(n.time_sec!, n.id)}
                   style={{ left: pct(n.time_sec!) }}
-                  className="absolute top-1 z-10 -translate-x-1/2 cursor-pointer"
+                  className="group absolute bottom-0 z-30 grid size-4 -translate-x-1/2 cursor-pointer place-items-center"
                 >
-                  <span className="anim-pop block size-2 rotate-45 rounded-[2px] bg-(--accent-orange) shadow-[0_0_0_2px_var(--surface-0)] transition-transform duration-150 hover:scale-150" />
+                  <span className="size-2 rounded-full bg-[var(--text-secondary)] outline-2 outline-[var(--surface-0)] group-hover:bg-[var(--text-primary)] group-aria-pressed:bg-(--accent-orange)" />
                 </button>
               ))}
           </div>
         </div>
 
         <div className="relative space-y-1.5">
-          <div className={cn('pointer-events-none absolute -top-7 bottom-0 end-0 z-20', 'start-9')}>
+          <div className="pointer-events-none absolute -top-8 bottom-0 start-9 end-0 z-20">
             {/* Where a click would land */}
-            <div ref={hoverRef} style={{ opacity: 0 }} className="absolute inset-y-0 w-px -translate-x-1/2 bg-white/30 transition-opacity duration-150">
+            <div ref={hoverRef} style={{ opacity: 0 }} className="absolute inset-y-0 w-px -translate-x-1/2 bg-(--text-primary)/30">
               <span
                 ref={hoverLabelRef}
-                className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-full rounded-md bg-[var(--surface-2)] px-1.5 py-px tabular-nums text-micro text-[var(--text-primary)] shadow-sm"
+                className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-full rounded-md bg-[var(--surface-2)] px-1.5 py-px tabular-nums text-micro font-medium text-[var(--text-primary)]"
               />
             </div>
             {/* Playhead: a handle in the ruler and a hairline through the tracks */}
             <div style={{ left: 'calc(var(--p, 0) * 100%)' }} className="absolute inset-y-0 -translate-x-1/2">
-              <span className="absolute top-3 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-[var(--text-primary)] shadow-sm" />
-              <span className="absolute top-6 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[var(--text-primary)]" />
+              <span className="absolute top-4 left-1/2 h-3 w-2.5 -translate-x-1/2 rounded-[3px] bg-[var(--text-primary)]" />
+              <span className="absolute top-7 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[var(--text-primary)]" />
             </div>
           </div>
 
@@ -841,7 +905,7 @@ export function TimelineStudio({
             </span>
             <div
               ref={trackRef}
-              className={cn('relative flex flex-1 gap-[3px] transition-opacity duration-200', !isDraft && 'opacity-40')}
+              className={cn('relative min-w-0 flex-1', !isDraft && 'opacity-60')}
               style={{ height: TRACK_H }}
               title={isDraft ? undefined : '成片含片头片尾，镜头位置以剪辑草稿为准'}
             >
@@ -850,24 +914,27 @@ export function TimelineStudio({
                 const isDropLeft = dragOver?.idx === s.idx && dragOver.pos === 'before' && dragFromIdx !== s.idx;
                 const isDropRight = dragOver?.idx === s.idx && dragOver.pos === 'after' && dragFromIdx !== s.idx;
                 // Film strip: as many frames as fit, spread across the shot's source range.
-                const clipPx = trackW ? (s.dur / (draftTotal || 1)) * trackW : THUMB_W;
+                const left = shotStart(s);
+                const fraction = Math.max(0, s.tOut - left) / (draftTotal || 1);
+                const clipPx = trackW ? fraction * trackW : THUMB_W;
+                const error = beatError(s);
                 const n = Math.max(1, Math.ceil(clipPx / THUMB_W));
                 const frames = Array.from({ length: n }, (_, k) =>
-                  thumbStyle(episode, s.filename, s.start_sec + (k * (s.end_sec - s.start_sec)) / n, TRACK_H)
+                  thumbStyle(episode, s.filename, s.start_sec + left - s.tIn + k * (s.tOut - left) / n, TRACK_H)
                 );
                 return (
                   <button
                     key={`${s.shot_id}-${s.idx}`}
                     type="button"
-                    draggable={isDraft}
+                    draggable={canEdit}
                     onDragStart={(e) => {
-                      if (!isDraft) return;
+                      if (!canEdit) return;
                       setDragFromIdx(s.idx);
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', String(s.idx));
                     }}
                     onDragOver={(e) => {
-                      if (!isDraft || dragFromIdx === null || dragFromIdx === s.idx) return;
+                      if (!canEdit || dragFromIdx === null || dragFromIdx === s.idx) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       const r = e.currentTarget.getBoundingClientRect();
@@ -881,7 +948,7 @@ export function TimelineStudio({
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (!isDraft || dragFromIdx === null) return;
+                      if (!canEdit || dragFromIdx === null) return;
                       const pos = dragOver?.idx === s.idx ? dragOver.pos : 'before';
                       let targetIdx = pos === 'after' ? s.idx + 1 : s.idx;
                       if (dragFromIdx < targetIdx) targetIdx -= 1;
@@ -897,11 +964,11 @@ export function TimelineStudio({
                       setSelectedIdx(s.idx);
                       if (isDraft) seek(shotStart(s));
                     }}
-                    style={{ width: `${(s.dur / (draftTotal || 1)) * 100}%` }}
-                    title={`${s.shot_id} · ${actName(s.act)}${isDraft ? '（可拖拽调整顺序）' : ''}`}
+                    style={{ left: `${left / (draftTotal || 1) * 100}%`, width: `max(1px, calc(${fraction * 100}% - 2px))` }}
+                    title={`${s.shot_id} · ${actName(s.act)}${canEdit ? '（可拖拽调整顺序）' : ''}`}
                     className={cn(
-                      'press group relative h-full min-w-[12px] overflow-hidden rounded-md bg-[var(--surface-2)] cursor-pointer',
-                      isSel ? 'z-10 brightness-110' : 'brightness-[0.82] hover:brightness-100',
+                      'group absolute inset-y-0 cursor-pointer overflow-hidden rounded-md bg-[var(--surface-2)]',
+                      isSel && 'z-10',
                       dragFromIdx === s.idx && 'opacity-45',
                       isDropLeft && 'border-s-2 border-s-[var(--accent-orange)]',
                       isDropRight && 'border-e-2 border-e-[var(--accent-orange)]'
@@ -911,26 +978,26 @@ export function TimelineStudio({
                       (fs, k) =>
                         fs && <span key={k} aria-hidden="true" className="absolute inset-y-0" style={{ ...fs, left: k * THUMB_W }} />
                     )}
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-black/60 to-transparent" />
-                    <span className="absolute top-0.5 start-1.5 text-micro font-medium text-white/90 drop-shadow">{s.shot_id}</span>
-                    {s.is_climax && <Star className="absolute top-1 end-1 size-2.5 fill-(--accent-amber) text-(--accent-amber) drop-shadow" />}
+                    <span className="absolute top-0.5 start-0.5 rounded bg-(--surface-0)/80 px-1 text-micro font-medium tabular-nums">{s.shot_id}</span>
+                    {s.is_climax && <Star className="absolute bottom-1 start-1 size-2.5 fill-(--accent-amber) text-(--accent-amber)" />}
                     {s.mute ? (
                       <span
                         title="已静音"
-                        className="absolute bottom-1 end-1 rounded bg-black/70 px-1 py-0.5 text-(--accent-rose-text)"
+                        className="absolute top-1 end-1 rounded bg-(--surface-0)/80 px-1 py-0.5 text-(--accent-rose-text)"
                       >
                         <VolumeX className="size-2.5" />
                       </span>
                     ) : s.volume_db && Math.abs(Number(s.volume_db)) >= 0.1 ? (
-                      <span className="absolute bottom-0.5 end-1 rounded bg-black/65 px-1 text-micro tabular-nums text-white/90">
+                      <span className="absolute top-0.5 end-1 rounded bg-(--surface-0)/80 px-1 text-micro font-medium tabular-nums">
                         {Number(s.volume_db) > 0 ? `+${Number(s.volume_db).toFixed(0)}` : Number(s.volume_db).toFixed(0)}dB
                       </span>
                     ) : null}
+                    {error != null && <CutMark ms={error} compact={clipPx < 66} startChanged={startChanged} />}
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'pointer-events-none absolute inset-0 rounded-md transition-[box-shadow] duration-150',
-                        isSel ? 'shadow-[inset_0_0_0_2px_var(--accent-orange)]' : 'shadow-[inset_0_0_0_1px_var(--border-subtle)] group-hover:shadow-[inset_0_0_0_1px_var(--border-strong)]'
+                        'pointer-events-none absolute inset-0 rounded-md border',
+                        isSel ? 'border-2 border-[var(--accent-orange)]' : 'border-[var(--border-subtle)] group-hover:border-[var(--text-secondary)]'
                       )}
                     />
                   </button>
@@ -938,6 +1005,8 @@ export function TimelineStudio({
               })}
             </div>
           </div>
+
+          <SpeedTrack episode={episode} shots={shots} duration={total} isDraft={isDraft} updateRef={speedRef} />
 
           <div className="flex items-center gap-2">
             <span className={cn(HEADER_W, 'grid shrink-0 place-items-center text-[var(--text-muted)]')} title="配乐">
@@ -947,8 +1016,10 @@ export function TimelineStudio({
               {bgmUrl ? (
                 <MusicWave
                   url={bgmUrl}
-                  label={episode?.shotlist?.bgm?.track}
+                  label={startChanged ? '起播点已更改 · 误差按上次对齐显示' : bgm?.track}
                   startSec={bgmStart}
+                  strongBeatSec={bgm?.strong_beat_interval_sec}
+                  beats={beats}
                   durSec={total}
                   onSeekFraction={(f) => seek(f * total)}
                 />
@@ -965,11 +1036,41 @@ export function TimelineStudio({
   );
 }
 
-function Stat({ value, label }: { value: React.ReactNode; label: string }) {
+// beat_sync reports error at the out point. A local split/reorder invalidates that point.
+function beatError(shot: DraftShot) {
+  return Number.isFinite(shot.nearest_beat_err_ms) ? shot.nearest_beat_err_ms : null;
+}
+
+const signed = (ms: number) => `${ms > 0 ? '+' : ''}${ms}`;
+
+function CutMark({ ms, compact, startChanged }: { ms: number; compact: boolean; startChanged: boolean }) {
+  const warning = Math.abs(ms) > 20;
+  const Icon = warning ? TriangleAlert : Check;
+  const label = `距最近强拍 ${signed(ms)} ms${startChanged ? '（按上次对齐）' : ''}`;
+  return (
+    <span
+      role="img"
+      title={label}
+      aria-label={label}
+      className={cn(
+        'anim-pop absolute end-0.5 bottom-0.5 inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-(--surface-0)/90 px-1 py-px text-micro font-medium tabular-nums',
+        warning ? 'text-(--accent-amber-text)' : 'text-[var(--text-primary)]'
+      )}
+    >
+      <Icon className="size-3" />
+      {!compact && `${signed(ms)}ms`}
+    </span>
+  );
+}
+
+function Stat({ value, label, unit }: { value: React.ReactNode; label: string; unit?: string }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="tabular-nums text-xl font-medium leading-none text-[var(--text-primary)]">{value}</span>
-      <span className="text-micro text-[var(--text-muted)]">{label}</span>
+      <span className="tabular-nums text-metric font-medium leading-none text-[var(--text-primary)]">
+        {value}
+        {unit && <span className="ms-1 text-xs font-normal text-[var(--text-muted)]">{unit}</span>}
+      </span>
+      <span className="text-xs text-[var(--text-muted)]">{label}</span>
     </div>
   );
 }
@@ -982,17 +1083,18 @@ function DraftOverview({ episode, shotCount, total }: { episode: EpisodeDetail |
     ['数据仪表', episode?.use_hud ? '开启' : '关闭'],
   ];
   return (
-    <section aria-label="草稿概览" className={cn(panel, 'p-4')}>
-      <h2 className="text-xs font-medium text-[var(--text-secondary)]">剪辑草稿</h2>
-      <div className="mt-3 grid grid-cols-2 gap-3">
+    <section aria-label="草稿概览" className={cn(panel, 'p-3')}>
+      <h2 className="text-sm font-medium">剪辑草稿</h2>
+      <div className="mt-2 flex gap-8">
         <Stat value={fmtClock(total)} label="时长" />
         <Stat value={shotCount} label="镜头" />
+        {!episode?.disable_bgm && bgm?.bpm != null && <Stat value={bgm.bpm} unit="BPM" label="节拍" />}
       </div>
-      <dl className="mt-4 space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
+      <dl className="mt-2 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-meta">
         {rows.map(([k, v]) => (
           <div key={k} className="flex items-center justify-between gap-3">
             <dt className="shrink-0 text-[var(--text-muted)]">{k}</dt>
-            <dd className="truncate text-[var(--text-primary)]">{v}</dd>
+            <dd title={v} className="truncate text-[var(--text-primary)]">{v}</dd>
           </div>
         ))}
       </dl>
@@ -1022,39 +1124,41 @@ function ShotCard({
   const note = plainNotes(shot.notes);
   const isMuted = Boolean(shot.mute);
   const volDb = Number(shot.volume_db ?? 0);
+  const error = beatError(shot);
   return (
     <section aria-label={`镜头 ${shot.shot_id}`} className={cn(panel, 'overflow-hidden')}>
-      <div className="relative bg-black" style={{ height: THUMB_H }}>
-        {thumb && <span aria-hidden="true" className="absolute inset-y-0 left-1/2 -translate-x-1/2" style={thumb} />}
-        <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/30" />
+      <div className="relative h-32 overflow-hidden bg-[var(--preview-surround)] [@media(max-height:830px)]:h-12">
+        {thumb && <span aria-hidden="true" className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={thumb} />}
+        <span aria-hidden="true" className="absolute inset-0 bg-(--surface-0)/40" />
         <button
           type="button"
           onClick={onClose}
           aria-label="返回草稿概览"
-          className="press absolute end-2 top-2 grid size-6 place-items-center rounded-full bg-black/45 text-white/85 backdrop-blur hover:bg-black/70 hover:text-white cursor-pointer"
+          className="press absolute end-2 top-2 grid size-6 place-items-center rounded-full bg-(--surface-0)/70 hover:bg-[var(--surface-2)] cursor-pointer"
         >
           <X className="size-3.5" />
         </button>
-        <h2 className="absolute bottom-2.5 start-3 end-3 flex items-center gap-1.5 text-sm font-medium text-white">
-          <span className="text-white/60">{shot.shot_id}</span>
+        <h2 className="absolute bottom-2.5 start-3 end-9 flex items-center gap-1.5 text-sm font-medium">
+          <span className="tabular-nums text-[var(--text-secondary)]">{shot.shot_id}</span>
           <span className="truncate">{actName(shot.act)}</span>
           {shot.is_climax && <Star className="size-3.5 shrink-0 fill-(--accent-amber) text-(--accent-amber)" />}
         </h2>
       </div>
-      <div className="p-3.5 space-y-3">
-        {note && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{note}</p>}
-        <div className="grid grid-cols-2 gap-3">
-          <Stat value={`${shot.dur.toFixed(1)}s`} label="时长" />
-          <Stat value={transitionLabel(shot.transition_in)} label="进入方式" />
+      <div className="p-3 space-y-2">
+        <div className="flex justify-between gap-3">
+          <Stat value={shot.dur.toFixed(1)} unit="s" label="时长" />
+          {error != null && <Stat value={signed(error)} unit="ms" label="拍点误差" />}
+          <Stat value={<span className="text-sm">{transitionLabel(shot.transition_in)}</span>} label="进入方式" />
         </div>
+        {note && <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{note}</p>}
         {editable && (
           <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
-            <div className="flex items-center gap-2 text-micro">
+            <div className="flex items-center gap-2 text-meta">
               <button
                 type="button"
                 onClick={onToggleMute}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-micro font-medium cursor-pointer shrink-0',
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium cursor-pointer shrink-0',
                   isMuted
                     ? 'border-(--accent-rose)/45 bg-(--accent-rose)/15 text-(--accent-rose-text)'
                     : 'border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1079,19 +1183,19 @@ function ShotCard({
                 disabled={isMuted || Math.abs(volDb) < 0.05}
                 onClick={() => onVolumeChange(0)}
                 title="归零 (0 dB)"
-                className="w-12 text-right tabular-nums text-[var(--text-secondary)] enabled:cursor-pointer"
+                className="w-16 whitespace-nowrap text-right text-xs font-medium tabular-nums text-[var(--text-secondary)] enabled:cursor-pointer"
               >
                 {fmtDb(volDb)}
               </button>
             </div>
-            <button
+            <SecondaryButton
               type="button"
               onClick={onSplit}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
+              className="w-full"
             >
-              <Scissors className="size-3.5 text-(--accent-orange-text)" />
+              <Scissors className="size-3.5" />
               拆分当前镜头
-            </button>
+            </SecondaryButton>
           </div>
         )}
       </div>

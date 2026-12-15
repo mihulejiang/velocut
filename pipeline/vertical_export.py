@@ -41,6 +41,7 @@ from pipeline.episode_store import (
     get_episode_state,
     load_shotlist,
     record_export_music,
+    record_export_plan,
     record_preview_ready,
     reserve_export_path,
     update_episode_state,
@@ -229,6 +230,27 @@ def _compute_vertical_segment_fingerprint(
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def vertical_layout_filter(layout: str, foreground: str, fg_h: int, fade_suffix: str = "") -> str:
+    """主流程传已调色的前景滤镜，派生传已审成片的缩放滤镜。"""
+    out_w, out_h = 1080, 1920
+    if layout == "cinema_blur":
+        # 主体清晰 1080x608 16:9 居中；画布外背景用同源缩放暗化柔焦作为宽银幕氛围底（绝不模糊主画面）
+        return (
+            f"[0:v]{foreground},split=2[fg_raw][bg_raw];"
+            f"[bg_raw]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+            f"crop={out_w}:{out_h},gblur=sigma=28,eq=brightness=-0.22:saturation=0.82[bg];"
+            f"[bg][fg_raw]overlay=(W-w)/2:(H-h)/2,setsar=1:1,format=yuv420p{fade_suffix}[vout]"
+        )
+    else:
+        # 满屏中心 9:16 竖裁直出 1080x1920（先 HDR 调色再裁切）
+        crop_w = int(round(fg_h * 9.0 / 16.0))
+        crop_w -= crop_w % 2
+        return (
+            f"[0:v]{foreground},crop={crop_w}:{fg_h}:(iw-{crop_w})/2:0,"
+            f"scale={out_w}:{out_h}:flags=lanczos,setsar=1:1,format=yuv420p{fade_suffix}[vout]"
+        )
 
 
 def render_vertical_highlight(
@@ -439,22 +461,7 @@ def render_vertical_highlight(
         if idx == len(selected_shots) - 1:
             fade_suffix += f",fade=t=out:st={max(0.0, dur_sec - 0.5):.3f}:d=0.50"
 
-        if layout == "cinema_blur":
-            # 主体清晰 1080x608 16:9 居中；画布外背景用同源缩放暗化柔焦作为宽银幕氛围底（绝不模糊主画面）
-            fc = (
-                f"[0:v]{hdr_vf},split=2[fg_raw][bg_raw];"
-                f"[bg_raw]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
-                f"crop={out_w}:{out_h},gblur=sigma=28,eq=brightness=-0.22:saturation=0.82[bg];"
-                f"[bg][fg_raw]overlay=(W-w)/2:(H-h)/2,setsar=1:1,format=yuv420p{fade_suffix}[vout]"
-            )
-        else:
-            # 满屏中心 9:16 竖裁直出 1080x1920（先 HDR 调色再裁切）
-            crop_w = int(round(fg_h * 9.0 / 16.0))
-            crop_w -= crop_w % 2
-            fc = (
-                f"[0:v]{hdr_vf},crop={crop_w}:{fg_h}:(iw-{crop_w})/2:0,"
-                f"scale={out_w}:{out_h}:flags=lanczos,setsar=1:1,format=yuv420p{fade_suffix}[vout]"
-            )
+        fc = vertical_layout_filter(layout, hdr_vf, fg_h, fade_suffix)
 
         fp_hash = _compute_vertical_segment_fingerprint(
             src_path=src_path,
@@ -756,6 +763,9 @@ def render_vertical_highlight(
 
     def _record_export(latest: dict[str, Any]) -> None:
         record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta)
+        # 竖屏时间线已包含实况片头的偏移，不能再次沿用横屏的 Drop 锁定结果。
+        vertical_plan = {"shots": selected_shots, "target_fps": fps, "bgm": bgm_meta}
+        record_export_plan(latest, out_mp4.name, vertical_plan, beats if bgm_file_path else {}, bgm_start_used, 0.0)
         if is_main_vertical_preview:
             latest["last_render_cache_stats"] = {
                 **cache_stats,

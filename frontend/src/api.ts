@@ -14,6 +14,13 @@ import type {
   VelotraceRecentActivity,
   VelotraceStatus,
   VideoModeMeta,
+  WorkflowTemplate,
+  WorkflowId,
+  DeriveOptions,
+  Derivatives,
+  SegmentRequest,
+  SegmentCandidates,
+  SegmentSelection,
 } from './types';
 
 export function mediaUrl(relPath: string): string {
@@ -49,7 +56,27 @@ export const api = {
   getHealth: () => apiRequest<HealthResponse>('/api/health'),
   getModes: () => apiRequest<{ default_mode: string; modes: VideoModeMeta[] }>('/api/modes'),
   listEpisodes: () => apiRequest<{ episodes: EpisodeListItem[] }>('/api/episodes'),
+  getWorkflows: () => apiRequest<{ workflows: WorkflowTemplate[] }>('/api/workflows'),
+  runDerive: (name: string, payload: DeriveOptions = {}) =>
+    apiRequest<{ ok: boolean; run_id: string }>(`/api/episodes/${encodeURIComponent(name)}/derive/run`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+  reviewDerive: (name: string, payload: { item_id: string; status: 'approved' | 'rejected'; comment: string }) =>
+    apiRequest<{ ok: boolean; derivatives: Derivatives }>(`/api/episodes/${encodeURIComponent(name)}/derive/review`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
+  revealDerive: (name: string) =>
+    apiRequest<{ ok: boolean; abs_dir: string }>(`/api/episodes/${encodeURIComponent(name)}/derive/reveal`, {
+      method: 'POST', body: '{}',
+    }),
+  getSegmentCandidates: (name: string) =>
+    apiRequest<SegmentCandidates>(`/api/episodes/${encodeURIComponent(name)}/segment/candidates`),
+  selectSegment: (name: string, payload: SegmentRequest) =>
+    apiRequest<{ ok: boolean; segment: SegmentSelection }>(`/api/episodes/${encodeURIComponent(name)}/segment/select`, {
+      method: 'POST', body: JSON.stringify(payload),
+    }),
   createEpisode: (payload: {
+    workflow?: WorkflowId;
     name: string;
     raw_dir: string;
     telemetry_file?: string;

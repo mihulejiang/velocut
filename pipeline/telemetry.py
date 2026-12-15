@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 import struct
@@ -854,6 +856,14 @@ def lookup_telemetry_at(points: list[dict[str, Any]], t_rel_sec: float) -> dict[
     }
 
 
+def steep_climbs(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """共用体检的陡坡识别口径，排除停下后残留的坡度读数。"""
+    return _find_contiguous_segments(
+        points, lambda p: float(p["grade_pct"]) >= 4.0 and float(p["speed_kmh"]) >= 6.0,
+        min_dur_sec=8.0, kind="steep_climb",
+    )
+
+
 def analyze_episode_telemetry(
     episode_name: str,
     telemetry_file: str,
@@ -883,14 +893,7 @@ def analyze_episode_telemetry(
             kind="sprint",
         )
     )
-    highlights.extend(
-        _find_contiguous_segments(
-            points,
-            lambda p: float(p["grade_pct"]) >= 4.0 and float(p["speed_kmh"]) >= 6.0,
-            min_dur_sec=8.0,
-            kind="steep_climb",
-        )
-    )
+    highlights.extend(steep_climbs(points))
     highlights.extend(
         _find_contiguous_segments(
             points,
@@ -944,15 +947,10 @@ def analyze_episode_telemetry(
         "sampled_track": sampled_track,
     }
     save_json(analysis_dir / "telemetry_summary.json", result, raw_dirs=raw_dirs)
-    save_json(
-        analysis_dir / "telemetry_points.json",
-        {
-            "source_file": parsed["source_file"],
-            "point_count": len(points),
-            "points": points,
-        },
-        raw_dirs=raw_dirs,
-    )
+    cache = {"source_file": parsed["source_file"], "point_count": len(points), "points": points}
+    if state.get("workflow") == "climb":
+        cache["source_stamp"] = _source_stamp(Path(parsed["source_file"]))
+    save_json(analysis_dir / "telemetry_points.json", cache, raw_dirs=raw_dirs)
 
     if (ep_dir / "episode_state.json").is_file():
         update_episode_state(episode_name, lambda latest: latest.update(telemetry_file=parsed["source_file"]))
@@ -1063,6 +1061,7 @@ def _extract_or_synthesize_sync_frame(
     out_jpg: Path,
     event_meta: dict[str, Any],
     raw_dirs: list[Path] | None = None,
+    require_frame: bool = False,
 ) -> Path:
     assert_not_raw_write(out_jpg, raw_dirs=raw_dirs)
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
@@ -1100,6 +1099,8 @@ def _extract_or_synthesize_sync_frame(
             except OSError:
                 pass
 
+    if base_img is None and require_frame:
+        raise ValueError("无法抽取爬坡校时原片帧，请在体检与校时重新选择可见的事件点")
     if base_img is None:
         base_img = Image.new("RGB", (1280, 720), (18, 24, 34))
         d0 = ImageDraw.Draw(base_img)
@@ -1140,6 +1141,30 @@ def _extract_or_synthesize_sync_frame(
     return out_jpg
 
 
+def _source_stamp(path: Path) -> list[Any]:
+    stat = path.stat()
+    return [str(path.resolve()), stat.st_size, stat.st_mtime_ns]
+
+
+def climb_source_id(state: dict[str, Any], cache: dict[str, Any], inventory: dict[str, Any]) -> str:
+    """校时绑定到当次体检的遥测源和原片，防止换源后继续使用旧偏移。"""
+    source = Path(state.get("telemetry_file") or "")
+    if not source.is_file() or cache.get("source_stamp") != _source_stamp(source):
+        raise ValueError("请在体检与校时关联本期 .fit / .gpx 文件并重新分析遥测")
+    root = Path(state["raw_dir"]).resolve()
+    files = []
+    for clip in inventory.get("clips", []):
+        if Path(clip["filename"]).suffix.lower() not in (".mp4", ".mov"):
+            continue
+        file = Path(clip.get("abs_path") or (root / clip["filename"])).resolve()
+        if not file.is_relative_to(root) or not file.is_file():
+            raise ValueError("原片目录或文件已变更，请重新体检与校时")
+        files.append([clip["filename"], clip.get("creation_time"), clip.get("duration_sec"), _source_stamp(file)])
+    if not files:
+        raise ValueError("请在体检与校时扫描原始素材")
+    return hashlib.sha256(json.dumps([cache["source_stamp"], str(root), files]).encode()).hexdigest()
+
+
 def verify_hud_sync_events(
     episode_name: str,
     offset_sec: float,
@@ -1174,6 +1199,8 @@ def verify_hud_sync_events(
 
     tel_start_epoch = points[0].get("epoch_sec")
     media_inv = load_json(analysis_dir / "media_inventory.json", default=None)
+    climb = state.get("workflow") == "climb"
+    source_id = climb_source_id(state, pts_cache or {}, media_inv or {}) if climb else None
     clip_lookup: dict[str, dict[str, Any]] = {}
     if isinstance(media_inv, dict):
         for c in media_inv.get("clips", []):
@@ -1188,7 +1215,20 @@ def verify_hud_sync_events(
         raise ValueError(f"offset_sec 必须为有限数值：{offset_sec!r}")
 
     sync_dir = ep_dir / "02_work" / "hud_sync_check"
+    assert_not_raw_write(sync_dir, raw_dirs=raw_dirs)
     sync_dir.mkdir(parents=True, exist_ok=True)
+    if climb:
+        # 先独立保存这次核验的证据，两个事件都成功后才原子替换核验记录。
+        version = 1
+        while True:
+            folder = sync_dir / f"check-v{version}"
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                version += 1
+                continue
+            sync_dir = folder
+            break
 
     verified_events: list[dict[str, Any]] = []
     for idx, ev in enumerate(events, start=1):
@@ -1218,6 +1258,17 @@ def verify_hud_sync_events(
         else:
             tel_t_sec = video_t_sec + float(offset_sec)
 
+        if climb:
+            if not clip_info or clip_epoch is None or tel_start_epoch is None:
+                raise ValueError("爬坡校时需选取带拍摄时间的已体检原片，并关联带时间戳的遥测")
+            expected_t = clip_epoch - tel_start_epoch + video_t_sec + float(offset_sec)
+            if not (0 <= video_t_sec < float(clip_info["duration_sec"]) and
+                    points[0]["t_rel_sec"] <= tel_t_sec <= points[-1]["t_rel_sec"] and
+                    abs(tel_t_sec - expected_t) < 0.001):
+                raise ValueError("校时点超出原片或遥测范围，或与校时偏移不符")
+            if any(abs(tel_t_sec - ev["telemetry_t_sec"]) < 1 / (clip_info.get("fps") or 24)
+                   for ev in verified_events):
+                raise ValueError("请核验至少两个不同的视觉物理事件点")
         sample = lookup_telemetry_at(points, tel_t_sec)
         sample_m2 = lookup_telemetry_at(points, max(0.0, tel_t_sec - 2.0))
         sample_p2 = lookup_telemetry_at(points, tel_t_sec + 2.0)
@@ -1236,7 +1287,8 @@ def verify_hud_sync_events(
         }
 
         out_jpg = sync_dir / f"sync_event_{idx}.jpg"
-        _extract_or_synthesize_sync_frame(clip_abs, video_t_sec, out_jpg, ev_record, raw_dirs=raw_dirs)
+        _extract_or_synthesize_sync_frame(clip_abs, video_t_sec, out_jpg, ev_record, raw_dirs=raw_dirs,
+                                         require_frame=climb)
         ev_record["check_image_rel_path"] = safe_rel_path(out_jpg)
         verified_events.append(ev_record)
 
@@ -1248,6 +1300,8 @@ def verify_hud_sync_events(
         "verified_at": now_iso(),
         "events": verified_events,
     }
+    if climb:
+        payload["source_id"] = source_id
     save_json(analysis_dir / "hud_sync_verified.json", payload, raw_dirs=raw_dirs)
 
     log_lines = [

@@ -109,7 +109,9 @@ export const DraftPlayer = forwardRef<
         }
       } else {
         setSlot(slot, { shotIdx: shot.idx, src });
-        if (v && Math.abs(v.currentTime - target) > 0.04) v.currentTime = target;
+        // A scrub may land in the same file again before loadedmetadata. Keep only the latest seek.
+        if (v && v.readyState === 0) v.dataset.seekTo = String(target);
+        else if (v && Math.abs(v.currentTime - target) > 0.04) v.currentTime = target;
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,7 +352,7 @@ export const DraftPlayer = forwardRef<
   };
 
   return (
-    <div ref={rootRef} className="relative size-full overflow-hidden bg-black">
+    <div ref={rootRef} className="relative size-full overflow-hidden bg-[var(--preview-surround)]">
       {shots.length > 0 && status !== 'missing' && backdrop && boxH > 0 && (
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <span
@@ -391,7 +393,7 @@ export const DraftPlayer = forwardRef<
 
       {(status === 'buffering' || status === 'proxy') && (
         <div className="anim-delayed-fade pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="inline-flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white/90">
+          <span className="inline-flex items-center gap-2 rounded-full bg-(--surface-0)/80 px-3 py-1.5 text-xs">
             <Loader2 className="size-3.5 animate-spin" />
             {status === 'proxy' ? '首次播放这段素材，正在生成预览文件…' : '加载中…'}
           </span>
@@ -403,19 +405,19 @@ export const DraftPlayer = forwardRef<
             style={{ ...backdrop, transform: 'translate(-50%, -50%) scale(3.2)' }}
             className="absolute top-1/2 left-1/2 opacity-40 blur-2xl saturate-150"
           />
-          <span className="absolute inset-0 bg-black/45" />
+          <span className="absolute inset-0 bg-(--preview-surround)/45" />
         </span>
       )}
       {status === 'missing' && (
         <div className="anim-enter absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-          <VideoOff className="size-6 text-white/50" />
-          <p className="text-sm text-white/85">找不到这一期的原片，草稿没法直接播放</p>
-          <p className="text-xs text-white/50">原片目录可能被移动或删除了，把原片放回原位置后刷新即可。</p>
+          <VideoOff className="size-6 text-[var(--text-muted)]" />
+          <p className="text-sm font-medium">找不到这一期的原片，草稿没法直接播放</p>
+          <p className="text-xs text-[var(--text-secondary)]">原片目录可能被移动或删除了，把原片放回原位置后刷新即可。</p>
           {onShowExport && (
             <button
               type="button"
               onClick={onShowExport}
-              className="press mt-2 rounded-full border border-white/20 px-3 py-1 text-xs text-white/85 hover:bg-white/10 cursor-pointer"
+              className="press mt-2 rounded-full border border-[var(--border-strong)] px-3 py-1 text-meta font-medium hover:bg-(--text-primary)/10 cursor-pointer"
             >
               看已导出的成片
             </button>
@@ -424,14 +426,14 @@ export const DraftPlayer = forwardRef<
       )}
       {!shots.length && (
         <div className="anim-enter absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center">
-          <Clapperboard className="size-8 text-white/55" />
-          <p className="text-sm text-white/85">还没有剪辑草稿</p>
-          <p className="text-xs text-white/50">在 02 视觉编导里生成分镜单后，这里就能直接播放草稿。</p>
+          <Clapperboard className="size-8 text-[var(--text-muted)]" />
+          <p className="text-sm font-medium">还没有剪辑草稿</p>
+          <p className="text-xs text-[var(--text-secondary)]">在 02 视觉编导里生成分镜单后，这里就能直接播放草稿。</p>
           {onCreateDraft && (
             <button
               type="button"
               onClick={onCreateDraft}
-              className="press mt-1 rounded-lg bg-(--accent-orange) px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 cursor-pointer"
+              className="press mt-1 rounded-lg bg-(--accent-orange) px-3.5 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer"
             >
               去生成分镜单
             </button>

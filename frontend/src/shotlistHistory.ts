@@ -118,9 +118,12 @@ export function nextShotId(shots: ShotItem[]): string {
   return `C${String(maxId + 1).padStart(2, '0')}`;
 }
 
-export function normalizeShotsAfterStructureChange(shots: ShotItem[]): ShotItem[] {
-  return shots.map((s) => {
+export function normalizeShotsAfterStructureChange(shots: ShotItem[], firstChanged = 0): ShotItem[] {
+  return shots.map((s, index) => {
     const copy: ShotItem = { ...s, speed: 1.0, digital_nd: false };
+    if (index < firstChanged) return copy;
+    // Saving recomputes timestamps, but only beat alignment recomputes cut errors.
+    delete copy.nearest_beat_err_ms;
     delete copy.timeline_in_sec;
     delete copy.timeline_out_sec;
     delete copy.n_frames;

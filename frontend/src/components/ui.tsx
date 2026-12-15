@@ -3,15 +3,64 @@ import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 import { MoreHorizontal, X } from 'lucide-react';
 
-// Register the custom type scale from index.css (@theme --text-micro/meta/item) as font sizes.
-// Without this, tailwind-merge reads `text-micro` as a text colour and drops it whenever a
-// colour class like `text-[var(--text-secondary)]` sits in the same cn() call.
+// Register custom font sizes so tailwind-merge keeps them alongside text colours.
 const twMerge = extendTailwindMerge({
-  extend: { classGroups: { 'font-size': [{ text: ['micro', 'meta', 'item'] }] } },
+  extend: { classGroups: { 'font-size': [{ text: ['micro', 'meta', 'item', 'metric'] }] } },
 });
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+/** Place inside the field's label. The native input remains the keyboard control. */
+export function ScrubLabel({
+  children, value, onChange, onReset, min = -Infinity, max = Infinity, step = 1,
+  disabled = false, className,
+}: {
+  children: React.ReactNode;
+  value: number;
+  onChange: (value: number) => void;
+  onReset: () => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const drag = useRef<{ id: number; x: number; start: number; steps: number } | null>(null);
+  return (
+    <span
+      className={cn('select-none', !disabled && 'touch-none cursor-ew-resize', className)}
+      title={disabled ? undefined : '左右拖动调整，按住 Shift 细调，双击重置'}
+      onDoubleClick={(e) => {
+        if (disabled) return;
+        e.preventDefault();
+        onReset();
+      }}
+      onPointerDown={(e) => {
+        if (disabled || e.button !== 0 || !e.isPrimary || !Number.isFinite(value)) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { id: e.pointerId, x: e.clientX, start: value, steps: 0 };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId || disabled) return;
+        // Accumulate travel so pressing Shift mid-drag does not jump or break integer fields.
+        d.steps += (e.clientX - d.x) / (e.shiftKey ? 40 : 4);
+        d.x = e.clientX;
+        const next = Number((d.start + Math.trunc(d.steps) * step).toFixed(8));
+        const bounded = Math.max(min, Math.min(max, next));
+        if (next !== bounded) d.steps = (bounded - d.start) / step;
+        if (bounded !== value) onChange(bounded);
+      }}
+      onPointerCancel={(e) => {
+        if (drag.current?.id === e.pointerId && !disabled) onChange(drag.current.start);
+      }}
+      onLostPointerCapture={() => { drag.current = null; }}
+    >
+      {children}
+    </span>
+  );
 }
 
 /**
@@ -92,9 +141,9 @@ export const CLIP_TIER_ORDER = ['高光', '备选', '建议跳过', '未评级']
 
 type SecondaryButtonSize = 'md' | 'sm' | 'xs';
 const SECONDARY_SIZE: Record<SecondaryButtonSize, string> = {
-  md: 'px-3 py-1.5 text-xs',
-  sm: 'px-2.5 py-1 text-micro',
-  xs: 'px-2 py-0.5 text-micro rounded-md',
+  md: 'min-h-[30px] px-3 py-1 text-meta',
+  sm: 'px-2.5 py-1 text-xs',
+  xs: 'px-2 py-0.5 text-xs rounded-md',
 };
 
 /**
@@ -139,16 +188,21 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const disabled = items.every((item) => item.disabled);
 
   useEffect(() => {
     if (!open) return;
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown);
     rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  }, [open, disabled]);
 
   const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const enabled = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
@@ -175,12 +229,13 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
         type="button"
         aria-label={label}
         title={label}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          'inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer',
+          'inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
           open && 'bg-(--text-primary)/8 text-[var(--text-primary)]'
         )}
       >
@@ -206,7 +261,7 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
                 item.onSelect();
               }}
               className={cn(
-                'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-start text-xs transition enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 focus-visible:bg-(--text-primary)/8 focus-visible:outline-none disabled:opacity-40',
+                'flex w-full items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-start text-meta font-medium transition-colors enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 focus-visible:bg-(--text-primary)/8 focus-visible:outline-none disabled:opacity-40',
                 item.danger ? 'text-(--accent-rose-text)' : 'text-[var(--text-primary)]'
               )}
             >
@@ -248,22 +303,22 @@ export function StatusPill({
     running: {
       text: '执行中',
       cls: 'bg-(--accent-orange)/15 text-(--accent-orange-text) border-(--accent-orange)/35',
-      dot: 'bg-(--accent-orange) animate-pulse',
+      dot: 'bg-(--accent-orange)',
     },
     waiting_gate: {
       text: '待审批',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending_review: {
       text: '待审批',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending_user_acceptance: {
       text: '待终审',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending: {
       text: '待审批',
@@ -310,7 +365,7 @@ export function StatusPill({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+        'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-micro font-medium whitespace-nowrap',
         info.cls,
         className
       )}

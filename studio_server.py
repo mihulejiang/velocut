@@ -32,11 +32,13 @@ from pipeline import (
     raw_preview,
     renderer,
     route_intro,
+    segment,
     telemetry,
     velotrace_bridge,
     velotrace_film,
     velotrace_link,
     voiceover,
+    workflows,
 )
 from pipeline.orchestrator import ORCHESTRATOR
 
@@ -48,6 +50,10 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
     """生成可直接粘贴进任意 AI 对话（Antigravity / Claude / ChatGPT / Cursor）的编导交接包。"""
     detail = episode_store.get_episode_detail(ep_name)
     mode_meta = detail.get("video_mode_meta") or config.get_video_mode(detail.get("video_mode"))
+    climb = detail.get("workflow") == "climb"
+    if climb:
+        mode_meta = {"name": "爬坡挑战", "id": "climb", "badge": "16:9", "hud_style": "climb",
+                     "description": "按赛段时间组片，原速硬切，空档跳进，保留原声并展示赛段成绩卡。"}
     inv = detail.get("media_inventory") or {}
     clips = inv.get("clips") or []
     cs_list = detail.get("contact_sheets") or []
@@ -71,6 +77,7 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
         "",
         "## 2. 必看分析产物（请优先读取）",
         f"- 媒体体检与声画窗口：`episodes/{ep_name}/01_analysis/media_inventory.json`、`activity_metrics.json`",
+        f"- 接触表图片（共 {len(cs_list)} 张，核对拍摄范围和校时事件点）：" if climb else
         f"- 接触表图片（共 {len(cs_list)} 张，用于肉眼挑最帅机位与排除低头/停顿帧）：",
     ]
     for cs in cs_list[:8]:
@@ -114,6 +121,15 @@ def _build_ai_handoff_prompt(ep_name: str) -> str:
             review_blocks.append(f"### {gate_name}{version}\n{g['comment'].strip()}")
     if review_blocks:
         lines.extend(["", "## 4. 待处理的剪辑建议（用户在 VeloCut 中提交，请逐条落实）", *review_blocks])
+    if climb:
+        selected = detail.get("segment") or {}
+        if selected:
+            lines.extend(["", f"遥测 {selected['start_t']:g}–{selected['end_t']:g} 秒 · 覆盖 {selected['coverage_ratio']:.2%}",
+                          f"配乐 {selected.get('bgm_filename') or '仅原声'}"])
+        lines.extend(["", "## 爬坡挑战", f"赛段 {selected.get('name') or '待选'}",
+                      "检查遥测与两个视觉事件点，核对赛段范围、覆盖率和硬切片段。按时间原速组片，不进行挑片或卡点。",
+                      "通过选赛段更新分镜，先审赛段与分镜，再生成预览。预览获批后方可渲染终版。"])
+        return "\n".join(lines)
     lines.extend(
         [
             "",
@@ -715,6 +731,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"themes": hud_renderer.list_hud_themes()})
                 return
 
+            if path == "/api/workflows":
+                self._send_json({"workflows": list(workflows.TEMPLATES.values())})
+                return
+
             if path == "/api/modes":
                 self._send_json(config.load_video_modes())
                 return
@@ -744,6 +764,9 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                     if isinstance(pk, dict) and "md_rel_path" in pk and "markdown_rel_path" not in pk:
                         pk["markdown_rel_path"] = pk["md_rel_path"]
                     self._send_json(detail)
+                    return
+                if sub == "/segment/candidates":
+                    self._send_json(segment.get_candidates(ep_name))
                     return
                 if sub == "/raw-clip":
                     fname = urllib.parse.parse_qs(parsed.query).get("file", [""])[0]
@@ -916,6 +939,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 validated_tel = _validate_telemetry_file(body.get("telemetry_file"))
                 ep = episode_store.create_episode(
                     name=str(body.get("name", "")).strip(),
+                    workflow=body.get("workflow", "montage"),
                     raw_dir=str(body.get("raw_dir", "")).strip(),
                     telemetry_file=validated_tel,
                     use_hud=(bool(raw_use_hud) if raw_use_hud is not None else None),
@@ -945,6 +969,45 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             if m_ep:
                 ep_name = urllib.parse.unquote(m_ep.group(1))
                 sub = m_ep.group(2)
+
+                if sub == "/segment/select":
+                    preview = body.get("preview_only", False)
+                    if not isinstance(preview, bool):
+                        raise ValueError("preview_only 必须为布尔值")
+                    if not preview and ORCHESTRATOR.is_episode_running(ep_name):
+                        raise RuntimeError("请等待当前任务完成后再保存新赛段")
+                    selection = segment.select_segment(ep_name, body)
+                    if not preview:
+                        selection = episode_store.get_episode_state(ep_name)["segment"]
+                        ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "segment"})
+                    self._send_json({"ok": True, "segment": selection})
+                    return
+
+                if sub in ("/shotlist/align-beats", "/audio/remux", "/hud/gallery", "/hud/preview") and (
+                    episode_store.get_episode_state(ep_name).get("workflow") == "climb"
+                ):
+                    raise ValueError("请在选赛段时调整片段与配乐，批准后预览赛段 HUD")
+
+                if sub == "/derive/run":
+                    res = ORCHESTRATOR.start_run(ep_name, mode="derive", options=body)
+                    self._send_json(res, HTTPStatus.ACCEPTED)
+                    return
+
+                if sub == "/derive/review":
+                    from pipeline.derive import review_derivative
+
+                    reviewed = review_derivative(ep_name, body)
+                    ORCHESTRATOR.bus.publish("episode_updated", {"episode": ep_name, "action": "derive_review"})
+                    self._send_json({"ok": True, "derivatives": reviewed})
+                    return
+
+                if sub == "/derive/reveal":
+                    from pipeline.derive import package_path
+
+                    target = package_path(ep_name)
+                    _open_in_file_manager(target)
+                    self._send_json({"ok": True, "abs_dir": str(target)})
+                    return
 
                 if sub == "/rename":
                     new_name = str(body.get("new_name") or body.get("name") or "").strip()
@@ -1382,6 +1445,8 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
             m_sl = re.match(r"^/api/episodes/([^/]+)/shotlist$", path)
             if m_sl:
                 ep_name = urllib.parse.unquote(m_sl.group(1))
+                if episode_store.get_episode_state(ep_name).get("workflow") == "climb":
+                    raise ValueError("爬坡挑战的分镜由选段生成，请在选赛段中调整")
                 shotlist = body.get("shotlist", body)
                 reset_g1 = bool(body.get("reset_gate_1", False)) if isinstance(body, dict) else False
                 saved = episode_store.save_shotlist(ep_name, shotlist, reset_gate_1=reset_g1)

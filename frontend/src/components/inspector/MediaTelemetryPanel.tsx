@@ -164,6 +164,7 @@ export function MediaTelemetryPanel({
   }, [episode.name, episode.media_inventory?.clips?.length]);
 
   const clips = episode.media_inventory?.clips || [];
+  const climb = episode.workflow === 'climb';
   const excludedClips = episode.excluded_clips || [];
   const excludedSet = new Set(excludedClips);
   const sheets = episode.contact_sheets || [];
@@ -233,6 +234,11 @@ export function MediaTelemetryPanel({
     setFfBusy(true);
     try {
       await api.updateEpisodeSettings(episode.name, { freeframe_policy: policy });
+      if (climb) {
+        await onRefresh();
+        onToast('已更新素材策略，请在选赛段中核对入选片段', 'ok');
+        return;
+      }
       onToast(
         policy === 'continue_flat'
           ? '已设为「按标准平面继续编排」，正在继续生成分镜单…'
@@ -299,9 +305,9 @@ export function MediaTelemetryPanel({
 
   return (
     <>
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3 space-y-2.5">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[var(--text-primary)]">只读原片目录 & 风格备注</span>
+          <span className="text-sm font-medium text-[var(--text-primary)]">只读原片目录 & 风格备注</span>
           <SecondaryButton
             type="button"
             onClick={() => onRunAgent('media_inspector')}
@@ -313,7 +319,7 @@ export function MediaTelemetryPanel({
         </div>
 
         <div className="space-y-1">
-          <label htmlFor={rawDirInputId} className="block text-micro text-[var(--text-muted)]">
+          <label htmlFor={rawDirInputId} className="block text-meta text-[var(--text-muted)]">
             只读原片源路径（绝不改动或删除目录内原片）
           </label>
           <div className="flex gap-1.5">
@@ -324,10 +330,10 @@ export function MediaTelemetryPanel({
               value={rawDirDraft}
               onChange={(e) => setRawDirDraft(e.target.value)}
               placeholder="/Users/.../原片目录"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-micro text-[var(--text-primary)]"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-meta text-[var(--text-primary)]"
             />
             {desktopBridge?.pickDirectory && (
-              <button
+              <SecondaryButton size="sm"
                 type="button"
                 disabled={epMetaBusy}
                 onClick={async () => {
@@ -337,17 +343,17 @@ export function MediaTelemetryPanel({
                   });
                   if (picked) setRawDirDraft(picked);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                className="shrink-0"
               >
                 <FolderOpen className="size-3" />
                 浏览…
-              </button>
+              </SecondaryButton>
             )}
           </div>
         </div>
 
         <div className="space-y-1">
-          <label htmlFor={styleNoteInputId} className="block text-micro text-[var(--text-muted)]">
+          <label htmlFor={styleNoteInputId} className="block text-meta text-[var(--text-muted)]">
             本期风格口径（style_note）
           </label>
           <div className="flex gap-1.5">
@@ -358,24 +364,24 @@ export function MediaTelemetryPanel({
               value={styleNoteDraft}
               onChange={(e) => setStyleNoteDraft(e.target.value)}
               placeholder="SAFA Brian 电影速度感（全原速 1.0x + 通透 HDR）"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-meta text-[var(--text-primary)]"
             />
-            <button
+            <SecondaryButton size="sm"
               type="button"
               disabled={epMetaBusy}
               onClick={handleSaveEpisodeMeta}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] disabled:opacity-50 shrink-0 cursor-pointer"
+              className="shrink-0"
             >
               <Save className="size-3" />
               保存
-            </button>
+            </SecondaryButton>
           </div>
         </div>
       </div>
 
       {/* GoPro 8:7 / 4:3 / FreeFrame Policy Unblock Banner */}
       {freeframeDetected && (
-        <div className="rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 p-3 space-y-2.5 text-xs">
+        <div className="rounded-xl border border-(--accent-amber)/45 bg-(--accent-amber)/10 p-3 space-y-2.5 text-meta">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2 min-w-0">
               <AlertTriangle className="size-4 text-(--accent-amber-text) shrink-0 mt-0.5" />
@@ -383,7 +389,7 @@ export function MediaTelemetryPanel({
                 <div className="font-medium text-(--accent-amber-text)">
                   检测到疑似 FreeFrame / 8:7 / 4:3 画幅素材（{freeframeClips.length} 段）
                 </div>
-                <div className="mt-0.5 text-micro text-[var(--text-secondary)]">
+                <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
                   若原片为 GoPro 8:7/4:3 或已确认可直接按平面裁切，请选择处理策略继续编排：
                 </div>
               </div>
@@ -396,7 +402,7 @@ export function MediaTelemetryPanel({
             )}
           </div>
           {freeframeClips.length > 0 && (
-            <div className="font-mono text-micro text-[var(--text-muted)] truncate" title={freeframeClips.join(', ')}>
+            <div className="font-mono text-xs text-[var(--text-muted)] truncate" title={freeframeClips.join(', ')}>
               涉及片段：{freeframeClips.slice(0, 4).join('、')}
               {freeframeClips.length > 4 ? ` 等 ${freeframeClips.length} 段` : ''}
             </div>
@@ -406,7 +412,7 @@ export function MediaTelemetryPanel({
               type="button"
               disabled={ffBusy}
               onClick={() => handleApplyFreeframePolicy('continue_flat')}
-              className="rounded-lg bg-(--accent-orange) px-2.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-2.5 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) disabled:opacity-50 cursor-pointer"
             >
               按标准平面继续编排
             </button>
@@ -424,7 +430,7 @@ export function MediaTelemetryPanel({
       {/* Contact Sheets Gallery */}
       <div>
         <div className="mb-2 flex items-center justify-between text-xs">
-          <span className="font-medium">多模态接触表画廊（点击看大图）</span>
+          <span className="text-sm font-medium">多模态接触表画廊（点击看大图）</span>
           <span className="tabular-nums text-[var(--text-muted)]">{sheets.length} 张</span>
         </div>
         {sheets.length > 0 ? (
@@ -439,7 +445,7 @@ export function MediaTelemetryPanel({
                     idx
                   )
                 }
-                className="group relative aspect-video overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black cursor-pointer"
+                className="group relative aspect-video overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-(--preview-surround) cursor-pointer"
               >
                 <img
                   src={mediaUrl(s.rel_path)}
@@ -447,9 +453,9 @@ export function MediaTelemetryPanel({
                   width={320}
                   height={180}
                   loading="lazy"
-                  className="size-full object-cover group-hover:scale-105 transition duration-300"
+                  className="size-full object-cover"
                 />
-                <span className="absolute bottom-1.5 start-1.5 rounded-lg bg-black/75 px-1.5 py-0.5 text-micro font-mono text-white">
+                <span className="absolute bottom-1.5 start-1.5 rounded-lg bg-(--preview-surround)/75 px-1.5 py-0.5 text-xs font-mono text-(--text-primary)">
                   {s.name}
                 </span>
               </button>
@@ -466,10 +472,10 @@ export function MediaTelemetryPanel({
       <div>
         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-medium">原片技术规格与智能粗筛</span>
+            <span className="text-sm font-medium">{climb ? '原片技术规格' : '原片技术规格与智能粗筛'}</span>
             <span className="tabular-nums text-[var(--text-muted)]">{clips.length} 段</span>
           </div>
-          <button
+          {!climb && <SecondaryButton size="xs"
             type="button"
             disabled={busy || clips.length === 0}
             onClick={async () => {
@@ -488,21 +494,21 @@ export function MediaTelemetryPanel({
                 setBusy(false);
               }
             }}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] px-2 py-0.5 text-micro font-medium text-[var(--text-primary)] hover:bg-(--text-primary)/[0.03] disabled:opacity-40 cursor-pointer shrink-0"
+            className="shrink-0"
           >
             <Filter className="size-2.5" />
             智能粗筛打分
-          </button>
+          </SecondaryButton>}
         </div>
         {curation && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-micro tabular-nums">
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
             <span className="rounded-full border border-(--accent-emerald)/30 bg-(--accent-emerald)/10 px-2 py-0.5 text-(--accent-emerald-text)">
               高光 {curation.highlight_count}
             </span>
             <span className="rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2 py-0.5 text-[var(--text-secondary)]">
               候选 {curation.candidate_count}
             </span>
-            <span className="rounded-full border border-(--accent-rose)/30 bg-(--accent-rose)/10 px-2 py-0.5 text-(--accent-rose-text)">
+            <span className="rounded-full border border-(--accent-amber)/30 bg-(--accent-amber)/10 px-2 py-0.5 text-(--accent-amber-text)">
               建议略过 {curation.skip_suggested_count}
             </span>
           </div>
@@ -532,10 +538,10 @@ export function MediaTelemetryPanel({
               <div
                 key={c.rel_path || c.filename}
                 className={cn(
-                  'rounded-xl border px-3 py-2 text-xs space-y-1 transition',
+                  'rounded-lg border-s-2 ps-2 py-1.5 text-meta space-y-1',
                   isExcluded
                     ? 'border-(--accent-rose)/35 bg-(--accent-rose)/[0.05] opacity-70'
-                    : 'border-[var(--border-subtle)] bg-[var(--surface-1)]'
+                    : 'border-[var(--border-subtle)]'
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -549,7 +555,7 @@ export function MediaTelemetryPanel({
                     >
                       {c.rel_path && c.rel_path !== c.filename ? c.rel_path : c.filename}
                     </div>
-                    <div className="tabular-nums text-micro text-[var(--text-muted)]">
+                    <div className="tabular-nums text-xs text-[var(--text-muted)]">
                       {c.width}×{c.height} · {String(c.r_frame_rate || '24').split('/')[0]}fps ·{' '}
                       {Number(c.duration_sec || 0).toFixed(1)}s
                       {isExcluded && <span className="ms-1.5 text-(--accent-rose-text)">· 已手动屏蔽</span>}
@@ -560,11 +566,11 @@ export function MediaTelemetryPanel({
                       <span
                         title={cur.reasons?.join('；')}
                         className={cn(
-                          'rounded-full border px-2 py-0.5 text-micro font-medium tabular-nums',
+                          'rounded-full whitespace-nowrap shrink-0 border px-2 py-0.5 text-micro font-medium tabular-nums',
                           cur.curation_tier === 'highlight'
                             ? 'border-(--accent-emerald)/40 bg-(--accent-emerald)/15 text-(--accent-emerald-text)'
                             : cur.curation_tier === 'skip_suggested'
-                            ? 'border-(--accent-rose)/40 bg-(--accent-rose)/15 text-(--accent-rose-text)'
+                            ? 'border-(--accent-amber)/40 bg-(--accent-amber)/15 text-(--accent-amber-text)'
                             : 'border-[var(--border-default)] bg-(--text-primary)/[0.03] text-[var(--text-primary)]'
                         )}
                       >
@@ -574,7 +580,7 @@ export function MediaTelemetryPanel({
                     <span
                       title={cleanRatio !== undefined ? `原声干净窗口占比 ${Math.round(cleanRatio * 100)}%` : undefined}
                       className={cn(
-                        'rounded-full border px-2 py-0.5 text-micro',
+                        'rounded-full whitespace-nowrap shrink-0 font-medium border px-2 py-0.5 text-xs',
                         cleanRatio === undefined
                           ? 'border-(--text-muted)/30 bg-(--text-muted)/10 text-(--text-secondary)'
                           : cleanRatio > 0.5
@@ -584,13 +590,13 @@ export function MediaTelemetryPanel({
                     >
                       {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
                     </span>
-                    <button
+                    {!climb && <button
                       type="button"
                       disabled={excludeBusy === c.filename}
                       onClick={() => void toggleExcludeClip(c)}
                       title={isExcluded ? '恢复此片段参与自动分镜编排' : '手动屏蔽废片（自动编排将严格跳过）'}
                       className={cn(
-                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-micro cursor-pointer transition disabled:opacity-45',
+                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-xs font-medium cursor-pointer transition-colors disabled:opacity-45',
                         isExcluded
                           ? 'border-(--accent-emerald)/40 bg-(--accent-emerald)/12 text-(--accent-emerald-text) hover:bg-(--accent-emerald)/20'
                           : 'border-[var(--border-default)] bg-[var(--surface-0)] text-[var(--text-muted)] hover:border-(--accent-rose)/50 hover:text-(--accent-rose-text)'
@@ -598,11 +604,11 @@ export function MediaTelemetryPanel({
                     >
                       {isExcluded ? <RotateCcw className="size-2.5" /> : <Ban className="size-2.5" />}
                       {isExcluded ? '恢复' : '屏蔽'}
-                    </button>
+                    </button>}
                   </div>
                 </div>
                 {cur?.reasons && cur.reasons.length > 0 && (
-                  <div className="text-micro text-[var(--text-muted)] truncate" title={cur.reasons.join(' · ')}>
+                  <div className="text-xs text-[var(--text-muted)] truncate" title={cur.reasons.join(' · ')}>
                     {cur.reasons.slice(0, 2).join(' · ')}
                   </div>
                 )}
@@ -613,9 +619,9 @@ export function MediaTelemetryPanel({
       </div>
 
       {/* Telemetry & 2-Event HUD Sync */}
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-3">
+      <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <Gauge className="size-3.5 text-[var(--text-secondary)]" />
             .fit / .gpx 遥测与 HUD 双事件点校时
           </span>
@@ -625,12 +631,13 @@ export function MediaTelemetryPanel({
           />
         </div>
 
+        {!climb && <>
         {/* Dedicated Episode HUD Master Switch + External Transparent HUD .mov/.webm */}
-        <div className="rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-2.5 space-y-2.5">
+        <div className="space-y-2.5">
           <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
             <div className="min-w-0">
-              <div className="text-xs font-medium text-[var(--text-primary)]">启用本期 HUD 仪表盘</div>
-              <div className="text-micro text-[var(--text-muted)]">
+              <div className="text-meta font-medium text-[var(--text-primary)]">启用本期 HUD 仪表盘</div>
+              <div className="text-xs text-[var(--text-muted)]">
                 开启后渲染阶段将严格在 HDR 调色后叠加同步仪表盘
               </div>
             </div>
@@ -645,12 +652,12 @@ export function MediaTelemetryPanel({
                 onChange={(e) => handleToggleHud(e.target.checked)}
                 className="peer sr-only"
               />
-              <span className="h-5 w-9 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-orange) peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-orange)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4" />
+              <span className="h-5 w-9 rounded-full bg-(--text-muted)/70 transition-colors peer-checked:bg-(--accent-orange) peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-orange)] after:content-[''] after:absolute after:top-0.5 after:start-0.5 after:size-4 after:rounded-full after:bg-(--text-primary) after:transition-transform peer-checked:after:translate-x-4" />
             </span>
           </label>
 
           <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
-            <label className="inline-flex items-center gap-1 text-micro font-medium text-[var(--text-secondary)]">
+            <label className="inline-flex items-center gap-1 text-meta font-medium text-[var(--text-secondary)]">
               <Layers className="size-3 text-[var(--text-secondary)]" />
               <span>外部透明 HUD 叠层路径 (.mov/.webm，如 Cyclemetry/OVRLEY 导出)</span>
             </label>
@@ -660,10 +667,10 @@ export function MediaTelemetryPanel({
                 value={customHudMov}
                 onChange={(e) => setCustomHudMov(e.target.value)}
                 placeholder="/Users/.../cyclemetry_hud_alpha.mov（留空使用内置 HUD）"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-micro text-[var(--text-primary)]"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-meta text-[var(--text-primary)]"
               />
               {desktopBridge?.pickFile && (
-                <button
+                <SecondaryButton size="sm"
                   type="button"
                   disabled={hudSettingBusy}
                   onClick={async () => {
@@ -674,27 +681,29 @@ export function MediaTelemetryPanel({
                     });
                     if (picked) setCustomHudMov(picked);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                  className="shrink-0"
                 >
                   <FolderOpen className="size-3" />
                   浏览…
-                </button>
+                </SecondaryButton>
               )}
-              <button
+              <SecondaryButton size="sm"
                 type="button"
                 disabled={hudSettingBusy}
                 onClick={handleSaveCustomHudMov}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50 shrink-0 cursor-pointer"
+                className="shrink-0"
               >
                 <Save className="size-3" />
                 保存
-              </button>
+              </SecondaryButton>
             </div>
           </div>
         </div>
 
+        </>}
+
         {episode.velotrace && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
             <span className="min-w-0 truncate text-[var(--text-secondary)]">
               VeloTrace 活动：<span className="text-[var(--text-primary)]">{episode.velotrace.name}</span>
               {episode.velotrace.start_time ? ` · ${episode.velotrace.start_time.slice(0, 10)}` : ''}
@@ -726,8 +735,8 @@ export function MediaTelemetryPanel({
         )}
 
         {vtStatus?.import_configured && (
-          <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/60 p-2">
-            <div className="flex items-center justify-between gap-2 text-micro">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-meta">
               <span className="text-[var(--text-secondary)]">从 VeloTrace 选择最近骑行活动</span>
               <button
                 type="button"
@@ -768,14 +777,14 @@ export function MediaTelemetryPanel({
                   getGroup={(act) => monthGroup(act.start_time)}
                 />
               </Select>
-              <button
+              <SecondaryButton size="sm"
                 type="button"
                 disabled={busy || !vtRef.trim()}
                 onClick={() => importFromVelotrace(vtRef.trim())}
-                className="rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] px-2.5 py-1.5 text-micro font-medium text-[var(--text-primary)] hover:bg-(--text-primary)/[0.03] disabled:opacity-50 shrink-0 cursor-pointer"
+                className="shrink-0"
               >
                 一键导入
-              </button>
+              </SecondaryButton>
             </div>
             <div className="flex gap-1.5">
               <input
@@ -783,17 +792,17 @@ export function MediaTelemetryPanel({
                 value={vtRef}
                 onChange={(e) => setVtRef(e.target.value)}
                 placeholder="或手工粘贴 VeloTrace 活动 ID / 链接"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 font-mono text-micro text-[var(--text-primary)]"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1 font-mono text-meta text-[var(--text-primary)]"
               />
               {!episode.velotrace && (
-                <button
+                <SecondaryButton size="sm"
                   type="button"
                   disabled={busy || !vtRef.trim()}
                   onClick={() => importFromVelotrace(vtRef.trim())}
-                  className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-micro text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+                  className="shrink-0"
                 >
                   导入
-                </button>
+                </SecondaryButton>
               )}
             </div>
           </div>
@@ -805,10 +814,10 @@ export function MediaTelemetryPanel({
             value={telePath}
             onChange={(e) => setTelePath(e.target.value)}
             placeholder="留空使用本期已关联的遥测文件"
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-meta text-[var(--text-primary)]"
           />
           {desktopBridge?.pickFile && (
-            <button
+            <SecondaryButton size="sm"
               type="button"
               disabled={busy}
               onClick={async () => {
@@ -819,11 +828,11 @@ export function MediaTelemetryPanel({
                 });
                 if (picked) setTelePath(picked);
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+              className="shrink-0"
             >
               <FolderOpen className="size-3" />
               浏览…
-            </button>
+            </SecondaryButton>
           )}
           <SecondaryButton
             type="button"
@@ -848,22 +857,21 @@ export function MediaTelemetryPanel({
 
         {teleSummary && teleSummary.total_distance_km !== undefined && (
           <div className="grid grid-cols-3 gap-1.5 text-center">
-            {/* Same metric colors as VeloTrace: speed in the info hue, climb in the goal hue. */}
             {[
               ['里程', teleSummary.total_distance_km, 'km', 'text-[var(--text-primary)]'],
               ['极速', teleSummary.max_speed_kmh, 'km/h', 'text-(--data-speed)'],
-              ['爬升', teleSummary.total_ascent_m == null ? null : `+${teleSummary.total_ascent_m}`, 'm', 'text-(--accent-emerald-text)'],
+              ['爬升', teleSummary.total_ascent_m == null ? null : `+${teleSummary.total_ascent_m}`, 'm', 'text-(--text-primary)'],
             ].map(([k, raw, unit, tone]) => {
               const missing = raw === null || raw === undefined;
               const v = missing ? '—' : raw;
               return (
-              <div key={k} className="rounded-lg bg-[var(--surface-0)] border border-[var(--border-subtle)] p-2">
-                <div className="text-micro text-[var(--text-muted)]">{k}</div>
-                <div className={cn('tabular-nums text-base font-medium', missing ? 'text-[var(--text-muted)]' : tone)}>
-                  {v}
-                  {!missing && <span className="ms-0.5 text-micro font-normal text-[var(--text-muted)]">{unit}</span>}
+                <div key={k}>
+                  <div className="text-xs text-[var(--text-muted)]">{k}</div>
+                  <div className={cn('tabular-nums text-metric font-medium', missing ? 'text-[var(--text-muted)]' : tone)}>
+                    {v}
+                    {!missing && <span className="ms-0.5 text-meta font-normal text-[var(--text-muted)]">{unit}</span>}
+                  </div>
                 </div>
-              </div>
               );
             })}
           </div>
@@ -871,9 +879,9 @@ export function MediaTelemetryPanel({
 
         <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2.5">
           {/* P0-3 Handlebar Bike-Computer Crop & Auto Offset Assist */}
-          <div className="rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] p-2.5 space-y-2">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-primary)]">
+              <span className="inline-flex items-center gap-1 text-sm font-medium text-[var(--text-primary)]">
                 <Crosshair className="size-3 text-[var(--text-secondary)]" />
                 车把码表放大校时 & 自动预估偏移
               </span>
@@ -905,12 +913,12 @@ export function MediaTelemetryPanel({
             </div>
             {syncAssist ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-micro">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[var(--text-secondary)] tabular-nums">
                     建议偏移{' '}
-                    <strong className="text-[var(--text-primary)]">
+                    <strong className="font-medium text-metric text-[var(--text-primary)]">
                       {syncAssist.suggested_offset_sec >= 0 ? '+' : ''}
-                      {syncAssist.suggested_offset_sec}s
+                      {syncAssist.suggested_offset_sec}<span className="ms-0.5 text-meta font-normal text-(--text-muted)">s</span>
                     </strong>{' '}
                     · 置信度{' '}
                     <span
@@ -932,7 +940,7 @@ export function MediaTelemetryPanel({
                       setOffsetSec(String(syncAssist.suggested_offset_sec));
                       onToast(`已将预估偏移 ${syncAssist.suggested_offset_sec}s 填入校验框`, 'info');
                     }}
-                    className="rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2 py-0.5 text-micro font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/5 cursor-pointer shrink-0"
+                    className="rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/5 cursor-pointer shrink-0"
                   >
                     填入 offset
                   </button>
@@ -957,16 +965,16 @@ export function MediaTelemetryPanel({
                               idx
                             )
                           }
-                          className="group relative overflow-hidden rounded-lg border border-white/10 bg-black text-start cursor-pointer"
+                          className="group relative overflow-hidden rounded-lg border border-(--border-default) bg-(--preview-surround) text-start cursor-pointer"
                         >
                           <img
                             src={`${mediaUrl(c.crop_rel_path!)}?t=${previewTs}`}
                             alt={`${c.clip_filename} 码表特写`}
                             width={180}
                             height={180}
-                            className="w-full aspect-square object-cover group-hover:scale-105 transition duration-200"
+                            className="w-full aspect-square object-cover"
                           />
-                          <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-micro font-mono text-[var(--text-secondary)] truncate">
+                          <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-xs font-mono text-[var(--text-secondary)] truncate">
                             {c.clip_id} · {c.video_t_sec}s · {c.telemetry_at_suggested?.speed_kmh ?? '-'}km/h
                           </div>
                         </button>
@@ -975,7 +983,7 @@ export function MediaTelemetryPanel({
                 )}
                 {syncAssist.clips?.[0]?.offset_table && syncAssist.clips[0].offset_table.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-micro text-[var(--text-muted)]">
+                    <div className="text-xs text-[var(--text-muted)]">
                       首镜 ({syncAssist.clips[0].clip_id} @ {syncAssist.clips[0].video_t_sec}s) 候选偏移 .fit 速度对照（点选填入）：
                     </div>
                     <div className="flex flex-wrap gap-1">
@@ -985,7 +993,7 @@ export function MediaTelemetryPanel({
                           type="button"
                           onClick={() => setOffsetSec(String(row.offset_sec))}
                           className={cn(
-                            'rounded-full border px-1.5 py-0.5 tabular-nums text-micro cursor-pointer transition',
+                            'rounded-full border px-1.5 py-0.5 tabular-nums text-xs cursor-pointer transition',
                             Number(offsetSec) === row.offset_sec
                               ? 'border-(--accent-orange) bg-(--accent-orange)/20 text-(--accent-orange-text) font-medium'
                               : 'border-[var(--border-subtle)] bg-[var(--surface-0)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
@@ -999,7 +1007,7 @@ export function MediaTelemetryPanel({
                 )}
               </div>
             ) : (
-              <div className="text-micro text-[var(--text-muted)]">
+              <div className="text-xs text-[var(--text-muted)]">
                 自动抽取视频底部车把码表特写并结合运动曲线预估 .fit 时间差，辅助完成下方双事件点红线校验。
               </div>
             )}
@@ -1045,12 +1053,12 @@ export function MediaTelemetryPanel({
                 step="0.1"
                 value={offsetSec}
                 onChange={(e) => setOffsetSec(e.target.value)}
-                className="w-16 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-xs"
+                className="w-16 rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-1.5 py-0.5 tabular-nums text-meta"
               />
             </label>
           </div>
           {syncEvents.map((ev, idx) => (
-            <div key={idx} className="grid grid-cols-[1fr_68px_90px] gap-1.5">
+            <div key={idx} className="grid grid-cols-[minmax(0,1fr)_76px_100px] gap-1.5">
               <input
                 type="text"
                 value={ev.clip_filename}
@@ -1058,7 +1066,7 @@ export function MediaTelemetryPanel({
                   setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, clip_filename: e.target.value } : x)))
                 }
                 placeholder="源文件名"
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-micro"
+                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 font-mono text-meta"
               />
               <input
                 type="number"
@@ -1067,7 +1075,7 @@ export function MediaTelemetryPanel({
                 onChange={(e) =>
                   setSyncEvents((prev) => prev.map((x, i) => (i === idx ? { ...x, video_t_sec: e.target.value } : x)))
                 }
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-micro"
+                className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-1 tabular-nums text-meta"
               />
               <Select
                 value={ev.event_type}
@@ -1107,10 +1115,11 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="flex-1 rounded-lg bg-(--accent-orange) hover:brightness-110 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer"
+              className="flex-1 rounded-lg bg-(--accent-orange) hover:bg-(--accent-orange-bright) py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer"
             >
               执行双点校时核验
             </button>
+            {!climb && <>
             <Select
               aria-label="选择 HUD 预览皮肤"
               value={hudStyle}
@@ -1123,7 +1132,7 @@ export function MediaTelemetryPanel({
                 getGroup={(t) => t.aspect}
               />
             </Select>
-            <button
+            <SecondaryButton size="sm"
               type="button"
               disabled={busy}
               onClick={async () => {
@@ -1146,17 +1155,18 @@ export function MediaTelemetryPanel({
                   setBusy(false);
                 }
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 text-xs font-medium hover:border-[var(--accent-orange)] cursor-pointer shrink-0"
+              className="shrink-0"
             >
               单套预览
-            </button>
+            </SecondaryButton>
+            </>}
           </div>
 
           {/* Verified Sync Event Check Images Echo */}
           {Array.isArray(episode.hud_sync?.events) &&
             episode.hud_sync.events.some((ev: any) => ev.check_image_rel_path) && (
-              <div className="space-y-1.5 rounded-lg border border-(--accent-emerald)/30 bg-(--accent-emerald)/[0.05] p-2">
-                <div className="flex items-center justify-between text-micro">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-(--accent-emerald-text)">
                     双点校时实测核验图（点击放大查验速度变化）
                   </span>
@@ -1182,16 +1192,16 @@ export function MediaTelemetryPanel({
                             idx
                           )
                         }
-                        className="group overflow-hidden rounded-lg border border-white/10 bg-black text-start cursor-pointer"
+                        className="group overflow-hidden rounded-lg border border-(--border-default) bg-(--preview-surround) text-start cursor-pointer"
                       >
                         <img
                           src={`${mediaUrl(ev.check_image_rel_path)}?t=${previewTs}`}
                           alt={`HUD 校时核验图 #${ev.index}`}
                           width={320}
                           height={180}
-                          className="w-full aspect-video object-cover group-hover:scale-105 transition duration-200"
+                          className="w-full aspect-video object-cover"
                         />
-                        <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-micro font-mono text-[var(--text-secondary)] truncate">
+                        <div className="bg-[var(--surface-0)]/95 px-1.5 py-1 text-xs font-mono text-[var(--text-secondary)] truncate">
                           #{ev.index} {ev.clip_filename}@{ev.video_t_sec}s · {ev.telemetry_sample?.speed_kmh ?? '-'}km/h
                         </div>
                       </button>
@@ -1200,11 +1210,12 @@ export function MediaTelemetryPanel({
               </div>
             )}
 
+          {!climb && <>
           {/* HUD Scale & Opacity Sliders (modern-web-guidance: slider) */}
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--text-primary)]">HUD 尺寸与透明度微调</span>
-              <button
+              <span className="text-sm font-medium text-[var(--text-primary)]">HUD 尺寸与透明度微调</span>
+              <SecondaryButton size="xs"
                 type="button"
                 disabled={hudSettingBusy}
                 onClick={async () => {
@@ -1223,15 +1234,15 @@ export function MediaTelemetryPanel({
                     setHudSettingBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-0.5 text-micro font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] disabled:opacity-50 cursor-pointer"
+                className="shrink-0"
               >
                 <Save className="size-2.5" />
                 保存参数
-              </button>
+              </SecondaryButton>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-0.5">
-                <div className="flex items-center justify-between text-micro">
+                <div className="flex items-center justify-between text-meta">
                   <label htmlFor={hudScaleId} className="text-[var(--text-secondary)]">
                     字号与轨迹缩放
                   </label>
@@ -1258,7 +1269,7 @@ export function MediaTelemetryPanel({
                 />
               </div>
               <div className="space-y-0.5">
-                <div className="flex items-center justify-between text-micro">
+                <div className="flex items-center justify-between text-meta">
                   <label htmlFor={hudOpacityId} className="text-[var(--text-secondary)]">
                     不透明度
                   </label>
@@ -1289,7 +1300,7 @@ export function MediaTelemetryPanel({
           </div>
 
           {/* 5-Theme HUD Comparison Gallery Trigger & Visual Grid */}
-          <button
+          <SecondaryButton
             type="button"
             disabled={busy}
             onClick={async () => {
@@ -1310,11 +1321,11 @@ export function MediaTelemetryPanel({
                 setBusy(false);
               }
             }}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-(--text-primary)/[0.03] py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-(--text-primary)/[0.03] cursor-pointer"
+            className="w-full"
           >
             <Sparkles className="size-3.5 text-[var(--text-secondary)]" />
             一键生成 5 套电影/赛事级 HUD 同屏对比画廊
-          </button>
+          </SecondaryButton>
 
           {hudGallery.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5 pt-1">
@@ -1343,17 +1354,17 @@ export function MediaTelemetryPanel({
                           gIdx
                         );
                       }}
-                      className="block w-full bg-black cursor-pointer text-start"
+                      className="block w-full bg-(--preview-surround) cursor-pointer text-start"
                     >
                       <img
                         src={`${mediaUrl(g.rel_path)}?t=${previewTs}`}
                         alt={g.name}
                         width={320}
                         height={180}
-                        className="w-full aspect-video object-cover group-hover:scale-[1.03] transition duration-200"
+                        className="w-full aspect-video object-cover"
                       />
                       <div className="flex items-center justify-between gap-1 bg-[var(--surface-0)]/95 px-2 py-1">
-                        <span className="text-micro font-medium text-[var(--text-primary)] truncate">{g.short_name}</span>
+                        <span className="text-meta font-medium text-[var(--text-primary)] truncate">{g.short_name}</span>
                         <span
                           className="size-2 rounded-full shrink-0"
                           style={{ backgroundColor: g.accent_hex }}
@@ -1370,7 +1381,7 @@ export function MediaTelemetryPanel({
             <button
               type="button"
               onClick={() => onOpenLightbox([{ url: `${mediaUrl(hudPreviewRel)}?t=${previewTs}`, title: 'HUD 实景预览' }], 0)}
-              className="w-full overflow-hidden rounded-lg border border-white/10 bg-black cursor-pointer"
+              className="w-full overflow-hidden rounded-lg border border-(--border-default) bg-(--preview-surround) cursor-pointer"
             >
               <img
                 src={`${mediaUrl(hudPreviewRel)}?t=${previewTs}`}
@@ -1381,17 +1392,19 @@ export function MediaTelemetryPanel({
               />
             </button>
           )}
+          </>}
         </div>
       </div>
 
+      {!climb && <>
       {/* Voiceover VAD & Multicam FFT Sync Toolbox */}
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3.5 space-y-3">
-        <div className="text-xs font-medium">多模式专项分析（口播人声 VAD / 团骑多机位同步）</div>
+      <div className="space-y-4">
+        <div className="text-sm font-medium">多模式专项分析（口播人声 VAD / 团骑多机位同步）</div>
 
         {/* Voiceover VAD */}
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-(--accent-emerald-text)">口播人声活跃段 (VAD)</span>
+            <span className="text-sm font-medium">口播人声活跃段 (VAD)</span>
             <SecondaryButton
               type="button"
               disabled={busy}
@@ -1415,20 +1428,20 @@ export function MediaTelemetryPanel({
               检测人声段
             </SecondaryButton>
           </div>
-          <label className="flex items-center gap-1.5 text-micro text-[var(--text-secondary)] cursor-pointer">
+          <label className="flex items-center gap-1.5 text-meta text-[var(--text-secondary)] cursor-pointer">
             <input type="checkbox" checked={runWhisper} onChange={(e) => setRunWhisper(e.target.checked)} />
             <span>若 .venv 已安装 faster-whisper，同步转写 SRT 字幕</span>
           </label>
           {episode.voiceover_analysis ? (
-            <div className="text-micro text-[var(--text-secondary)] space-y-1">
+            <div className="text-xs text-[var(--text-secondary)] space-y-1">
               <div className="tabular-nums text-[var(--text-primary)]">
                 检出 {episode.voiceover_analysis.speech_clip_count}/{episode.voiceover_analysis.clip_count} 段含清晰人声 · 共{' '}
                 {episode.voiceover_analysis.total_speech_sec}s
               </div>
-              <div className="text-micro text-[var(--text-muted)]">{episode.voiceover_analysis.whisper_hint}</div>
+              <div className="text-xs text-[var(--text-muted)]">{episode.voiceover_analysis.whisper_hint}</div>
             </div>
           ) : (
-            <div className="text-micro text-[var(--text-muted)]">
+            <div className="text-xs text-[var(--text-muted)]">
               零依赖 300–3400Hz 语音频带能量判定，自动过滤低频风噪与静音停顿。
             </div>
           )}
@@ -1436,9 +1449,9 @@ export function MediaTelemetryPanel({
         </div>
 
         {/* Multicam FFT Sync */}
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-0)]/70 p-2.5 space-y-2">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-(--accent-amber-text)">多机位识别 & FFT 声纹互相关</span>
+            <span className="text-sm font-medium">多机位识别 & FFT 声纹互相关</span>
             <SecondaryButton
               type="button"
               disabled={busy}
@@ -1460,12 +1473,12 @@ export function MediaTelemetryPanel({
             </SecondaryButton>
           </div>
           {episode.multicam_sync ? (
-            <div className="space-y-1 text-micro">
+            <div className="space-y-1 text-xs">
               <div className="text-[var(--text-primary)]">{episode.multicam_sync.summary}</div>
               {Array.isArray(episode.multicam_sync.sync_pairs) && episode.multicam_sync.sync_pairs.length > 0 && (
                 <div className="space-y-1 pt-1">
                   {episode.multicam_sync.sync_pairs.slice(0, 4).map((p: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between gap-2 font-mono text-micro text-[var(--text-secondary)]">
+                    <div key={i} className="flex items-center justify-between gap-2 font-mono text-xs text-[var(--text-secondary)]">
                       <span className="truncate">
                         {p.secondary_angle}: {p.secondary_filename}
                       </span>
@@ -1478,7 +1491,7 @@ export function MediaTelemetryPanel({
               )}
             </div>
           ) : (
-            <div className="text-micro text-[var(--text-muted)]">
+            <div className="text-xs text-[var(--text-muted)]">
               自动分组胸挂主视 / 尾座副机 / 队友跟拍 / 无人机空镜，并计算精确偏移秒数。
             </div>
           )}
@@ -1486,7 +1499,7 @@ export function MediaTelemetryPanel({
           {/* Manual Multicam Role & Offset Override Editor */}
           {clips.length > 0 && (
             <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
-              <div className="flex items-center justify-between gap-2 text-micro">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-[var(--text-secondary)]">人工微调机位角色与偏移 (s)</span>
                 <SecondaryButton
                   type="button"
@@ -1534,7 +1547,7 @@ export function MediaTelemetryPanel({
                   const fn = String(c.filename || '');
                   const entry = mcDraft[fn] || { angle: 'cam_a', offset_sec: '0' };
                   return (
-                    <div key={fn} className="grid grid-cols-[minmax(0,1fr)_116px_62px] items-center gap-1 text-micro">
+                    <div key={fn} className="grid grid-cols-[minmax(0,1fr)_116px_62px] items-center gap-1 text-xs">
                       <span className="font-mono text-[var(--text-secondary)] truncate" title={c.rel_path || fn}>
                         {c.rel_path || fn}
                       </span>
@@ -1570,7 +1583,7 @@ export function MediaTelemetryPanel({
                           }))
                         }
                         title={entry.angle === 'cam_a' ? '主机位作为时间基准 (0s)' : '相对主机位偏移秒数'}
-                        className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums text-micro disabled:opacity-45"
+                        className="rounded-md border border-[var(--border-default)] bg-[var(--surface-1)] px-1.5 py-0.5 tabular-nums text-meta disabled:opacity-45"
                       />
                     </div>
                   );
@@ -1580,6 +1593,7 @@ export function MediaTelemetryPanel({
           )}
         </div>
       </div>
+      </>}
     </>
   );
 }

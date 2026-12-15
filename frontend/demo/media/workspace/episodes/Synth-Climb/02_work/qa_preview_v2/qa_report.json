@@ -1,0 +1,88 @@
+{
+  "episode_name": "Synth-Climb",
+  "export_filename": "preview-v2.mp4",
+  "export_rel_path": "episodes/Synth-Climb/03_export/preview-v2.mp4",
+  "checked_at": "2026-12-14T19:43:43-08:00",
+  "passed": true,
+  "warnings": [],
+  "visual_anomalies": [],
+  "video": {
+    "width": 1280,
+    "height": 720,
+    "fps": 24.0,
+    "vcodec": "h264",
+    "profile": "High",
+    "pix_fmt": "yuv420p",
+    "color_space": "bt709",
+    "color_transfer": null,
+    "color_primaries": null,
+    "duration_sec": 34.5,
+    "nb_frames": 828,
+    "bit_rate_kbps": 5299.6
+  },
+  "audio": {
+    "acodec": "aac",
+    "sample_rate": 48000,
+    "channels": 2,
+    "duration_sec": 34.5
+  },
+  "av_diff_sec": 0.0,
+  "loudness": {
+    "integrated_lufs": -14.0,
+    "lra_lu": 0.0,
+    "true_peak_dbfs": -7.7
+  },
+  "qa_frames": [
+    {
+      "index": 1,
+      "time_sec": 1.38,
+      "name": "qa_01_t1s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_01_t1s.jpg",
+      "mean_luma": 121.9
+    },
+    {
+      "index": 2,
+      "time_sec": 6.9,
+      "name": "qa_02_t7s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_02_t7s.jpg",
+      "mean_luma": 120.6
+    },
+    {
+      "index": 3,
+      "time_sec": 13.11,
+      "name": "qa_03_t13s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_03_t13s.jpg",
+      "mean_luma": 121.1
+    },
+    {
+      "index": 4,
+      "time_sec": 20.01,
+      "name": "qa_04_t20s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_04_t20s.jpg",
+      "mean_luma": 120.9
+    },
+    {
+      "index": 5,
+      "time_sec": 26.91,
+      "name": "qa_05_t27s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_05_t27s.jpg",
+      "mean_luma": 122.5
+    },
+    {
+      "index": 6,
+      "time_sec": 32.775,
+      "name": "qa_06_t33s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_06_t33s.jpg",
+      "mean_luma": 27.3
+    },
+    {
+      "index": 0,
+      "label": "intro_check",
+      "time_sec": 1.725,
+      "name": "qa_intro_t1.7s.jpg",
+      "rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_intro_t1.7s.jpg",
+      "mean_luma": 123.7
+    }
+  ],
+  "qa_report_rel_path": "episodes/Synth-Climb/02_work/qa_preview_v2/qa_report.json"
+}

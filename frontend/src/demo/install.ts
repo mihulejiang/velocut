@@ -2,7 +2,7 @@
  * 在线演示模式（`VITE_DEMO=true` 构建，发布在 GitHub Pages）。
  *
  * 演示是纯静态页面：所有 `/api/*` 请求由 `demo/fixtures/` 里录制的响应应答，
- * 数据来自隔离环境中用合成素材、合成遥测和合成配乐跑出的一期；
+ * 数据来自隔离环境中用合成素材、遥测和配乐生成的混剪与爬坡示例。
  * 媒体文件作为静态文件随站点发布（见 `mediaUrl`）。读请求回放录制结果，写请求一律拒绝。
  */
 
@@ -73,6 +73,22 @@ export async function installDemo(): Promise<void> {
   const base = `${import.meta.env.BASE_URL}demo-data/`;
   const realFetch = window.fetch.bind(window);
   const manifest: Manifest = await realFetch(`${base}manifest.json`).then((r) => r.json());
+
+  // Seed only the synthetic episode, once. Keep user notes and an explicitly cleared list intact.
+  const demo = Object.keys(manifest).find(key => /^GET \/api\/episodes\/[^/?]+$/.test(key));
+  if (demo) {
+    const key = `velocut-suggestions:${decodeURIComponent(demo.slice(demo.lastIndexOf('/') + 1))}`;
+    try {
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, JSON.stringify([{
+          id: 'demo-cut', text: '示例建议：这里再多留一拍原声。', time_sec: 12.8, shot_id: 'C05',
+          version: '剪辑草稿', created_at: '2026-12-04T20:23:00-08:00',
+        }]));
+      }
+    } catch {
+      // Storage may be disabled in an embedded demo. Playback still works.
+    }
+  }
 
   // 录制按「路径+查询」区分；没录到的查询退回同一路径的任一录制结果。
   const byPath = new Map<string, FixtureEntry>();
