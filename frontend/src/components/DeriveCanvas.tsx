@@ -19,16 +19,19 @@ export function isDeriveNode(key: string): key is DeriveNodeKey {
   return Object.hasOwn(deriveTitles, key);
 }
 
-// Top to bottom on the review card. The two longer connections arrive in the middle.
-const jobs: DeriveKind[] = ['teaser', 'vertical', 'cover', 'copy'];
+// The task column and the review inputs share the same top-to-bottom order.
+const jobs: DeriveKind[] = ['vertical', 'teaser', 'cover', 'copy'];
 const icons = { derive_source: Film, vertical: Smartphone, teaser: Clapperboard, cover: Image,
   copy: FileText, derive_review: ShieldCheck, derive_package: FolderOpen };
-const positions: Record<DeriveNodeKey, { x: number; y: number }> = {
-  derive_source: { x: 0, y: 85 },
-  vertical: { x: 300, y: 0 }, teaser: { x: 652, y: 0 },
-  cover: { x: 300, y: 320 }, copy: { x: 652, y: 320 },
-  derive_review: { x: 1004, y: 160 }, derive_package: { x: 1004, y: 460 },
-};
+const columnSpacing = 400;
+const rowSpacing = 136;
+const centerY = (jobs.length - 1) * rowSpacing / 2;
+const layout: { id: DeriveNodeKey; x: number; y: number }[] = [
+  { id: 'derive_source', x: 0, y: centerY },
+  ...jobs.map((id, index) => ({ id, x: columnSpacing, y: index * rowSpacing })),
+  { id: 'derive_review', x: 2 * columnSpacing, y: centerY },
+  { id: 'derive_package', x: 2 * columnSpacing, y: centerY + rowSpacing },
+];
 
 type DeriveSummary = { status: string; metric: string; failedItem?: DerivativeItem };
 
@@ -60,8 +63,8 @@ export function deriveGraph(episode: EpisodeDetail, selected: DeriveNodeKey | nu
   const items = (episode.derivatives?.items || []).filter(i => !i.stale);
   const video = episode.exports?.find(v => v.filename === source);
   const thumb = video?.qa_frames?.[0]?.rel_path || video?.qa_report?.qa_frames?.[0]?.rel_path;
-  const nodes = (Object.keys(positions) as DeriveNodeKey[]).map(id => ({
-    id, type: 'deriveNode', position: positions[id], selected: id === selected,
+  const nodes = layout.map<Node>(({ id, x, y }) => ({
+    id, type: 'deriveNode', position: { x, y }, origin: [0.5, 0.5], selected: id === selected,
     data: { ...nodeSummary(id, source, items), thumb: id === 'derive_source' ? thumb : undefined, onRetry },
   }));
   const edges: Edge[] = [];
@@ -70,16 +73,14 @@ export function deriveGraph(episode: EpisodeDetail, selected: DeriveNodeKey | nu
     const active = status === 'running';
     const completed = status === 'completed';
     const waiting = items.some(i => i.kind === kind && i.status === 'ready');
-    const firstColumn = kind === 'vertical' || kind === 'cover';
     edges.push(
       {
-        id: `source-${kind}`, source: 'derive_source', sourceHandle: firstColumn ? 'near' : kind, target: kind, type: 'beam',
-        data: { active, completed, step: firstColumn ? undefined : { offset: 14 } },
+        id: `source-${kind}`, source: 'derive_source', target: kind, type: 'beam',
+        data: { active, completed },
       },
       {
         id: `${kind}-review`, source: kind, target: 'derive_review', targetHandle: kind, type: 'beam',
-        // Turn inside the 32px column gap, then run straight between the rows.
-        data: { completed, waiting, step: firstColumn ? { centerX: positions.teaser.x - 16, offset: 0 } : undefined },
+        data: { completed, waiting },
       },
     );
   }
@@ -103,8 +104,7 @@ export function DeriveNode({ id, data, selected }: NodeProps) {
       {gate ? jobs.map((kind, index) => (
         <Handle key={kind} type="target" id={kind} position={Position.Left} style={{ top: `${(index + 1) * 20}%` }} />
       )) : !input && (
-        <Handle type="target" position={output || key === 'teaser' ? Position.Top : key === 'copy' ? Position.Bottom : Position.Left}
-          style={key === 'teaser' || key === 'copy' ? { left: '12%' } : undefined} />
+        <Handle type="target" position={output ? Position.Top : Position.Left} />
       )}
       <div className="node-inner space-y-3 px-3.5 pb-3.5 pt-3">
         <div className="flex items-center gap-2">
@@ -122,13 +122,7 @@ export function DeriveNode({ id, data, selected }: NodeProps) {
           <div className="truncate text-sm tabular-nums" title={metric}>{metric}</div>
         )}
       </div>
-      {input ? (
-        <>
-          <Handle type="source" id="teaser" position={Position.Top} style={{ left: '88%' }} />
-          <Handle type="source" id="near" position={Position.Right} />
-          <Handle type="source" id="copy" position={Position.Bottom} style={{ left: '88%' }} />
-        </>
-      ) : !output && <Handle type="source" position={gate ? Position.Bottom : Position.Right} />}
+      {!output && <Handle type="source" position={gate ? Position.Bottom : Position.Right} />}
     </div>
   );
 }
