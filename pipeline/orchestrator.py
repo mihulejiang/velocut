@@ -13,43 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import beat_sync, config, episode_store, highlight_clips, hud_renderer, inspector, multicam, qa_publish, renderer, telemetry, vertical_export, voiceover
 
-AGENT_DEFINITIONS: List[Dict[str, str]] = [
-    {
-        "id": "media_inspector",
-        "name": "MediaTelemetryInspector",
-        "title": "素材与遥测体检",
-        "phase": "Phase 0",
-        "description": "只读扫描原片（跳 .lrv）、FreeFrame 判定、风噪/动态窗口分析、接触表生成与 .fit/.gpx 遥测体检。",
-    },
-    {
-        "id": "visual_director",
-        "name": "VisualDirector",
-        "title": "视觉编导与分镜",
-        "phase": "Phase 1",
-        "description": "综合画面动态、风噪干净窗与遥测高光，按 SAFA 四幕速度感编排全原速 1.0x 分镜单（闸门 1）。",
-    },
-    {
-        "id": "music_architect",
-        "name": "MusicBeatArchitect",
-        "title": "音乐与节拍架构",
-        "phase": "Phase 2",
-        "description": "从合规 BGM 曲库匹配场景配乐、分析 BPM/能量 Drop 结构，并将全部分镜切点整帧量化至强拍网格。",
-    },
-    {
-        "id": "render_engineer",
-        "name": "RenderHudEngineer",
-        "title": "HDR 调色 / HUD / 渲染",
-        "phase": "Phase 3–4",
-        "description": "执行双事件点 HUD 校时检查、SAFA 透明叠层、通透 HDR 调色（零假 ND）与 EBU R128 混音，渲染预览与终版。",
-    },
-    {
-        "id": "qa_publisher",
-        "name": "QualityAssuranceReviewer",
-        "title": "视听 QA 与发布交付",
-        "phase": "Phase 4–5",
-        "description": "运行 ffprobe 检验、EBU R128 响度核查、6 帧 QA 抽检、封面与 CC-BY 发布包生成及可选 FCPXML 导出。",
-    },
-]
+from .workflows import AGENT_DEFINITIONS, get_template
 
 
 def _now_iso() -> str:
@@ -147,11 +111,17 @@ class MultiAgentOrchestrator:
         # active episode run flags
         self._active_runs: Dict[str, str] = {}
 
-    def _ensure_episode_agents(self, episode_name: str) -> Dict[str, Dict[str, Any]]:
+    def _ensure_episode_agents(self, episode_name: str, workflow: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        if workflow is None:
+            with self._lock:
+                if episode_name in self._agent_states:
+                    return self._agent_states[episode_name]
+            workflow = episode_store.get_episode_state(episode_name).get("workflow", "montage")
+        agents = get_template(workflow)["agents"]
         with self._lock:
-            if episode_name not in self._agent_states:
+            if list(self._agent_states.get(episode_name, {})) != [a["id"] for a in agents]:
                 states: Dict[str, Dict[str, Any]] = {}
-                for d in AGENT_DEFINITIONS:
+                for d in agents:
                     states[d["id"]] = {
                         **d,
                         "status": "idle",
@@ -170,7 +140,6 @@ class MultiAgentOrchestrator:
         episode_name: str,
         detail: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        states = self._ensure_episode_agents(episode_name)
         # 如果尚无实时运行记录，结合磁盘已有产物推断历史完成态，避免首期展示全灰
         if detail is None:
             try:
@@ -178,8 +147,9 @@ class MultiAgentOrchestrator:
             except Exception:
                 detail = {}
 
+        states = self._ensure_episode_agents(episode_name, detail.get("workflow", "montage"))
         with self._lock:
-            copied = [dict(states[d["id"]]) for d in AGENT_DEFINITIONS]
+            copied = [dict(st) for st in states.values()]
             active_run = self._active_runs.get(episode_name)
             recent_logs = list(self._logs.get(episode_name, [])[-120:])
 
@@ -193,7 +163,7 @@ class MultiAgentOrchestrator:
                     item["status"] = "completed"
                     item["percent"] = 100
                     item["summary"] = f"已盘点 {clips} 段素材与接触表"
-                elif aid == "visual_director" and detail.get("shotlist"):
+                elif aid in ("visual_director", "segment_selector") and detail.get("shotlist"):
                     shots = len(detail["shotlist"].get("shots", []))
                     item["status"] = "completed"
                     item["percent"] = 100
@@ -332,8 +302,10 @@ class MultiAgentOrchestrator:
         options: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         options = dict(options or {})
-        # 校验期次存在
-        episode_store.get_episode_dir(episode_name)
+        state = episode_store.get_episode_state(episode_name)
+        template = get_template(state.get("workflow", "montage"))
+        if mode == "single" and agent_id not in {a["id"] for a in template["agents"]}:
+            raise ValueError("该工作流没有指定的智能体")
         with self._lock:
             if episode_name in self._active_runs:
                 raise RuntimeError(f"期次 {episode_name} 已有在途任务 ({self._active_runs[episode_name]})，请等待完成")
@@ -752,6 +724,8 @@ class MultiAgentOrchestrator:
         summary = ""
         self._reset_cancel_flag(episode_name)
         try:
+            state = episode_store.get_episode_state(episode_name)
+            template = get_template(state.get("workflow", "montage"))
             # 自动决策下一步阶段
             effective_mode = mode
             if mode == "auto_next_gate":
@@ -766,6 +740,7 @@ class MultiAgentOrchestrator:
                     effective_mode = "stage3"
                 self._emit_log(episode_name, run_id, "orchestrator", f"智能路由至 {effective_mode}（闸门1={g1}, 闸门2={g2}）")
 
+            batches = template["stages"].get(effective_mode)
             if effective_mode == "single":
                 if not agent_id:
                     raise ValueError("single 模式必须提供 agent_id")
@@ -773,7 +748,13 @@ class MultiAgentOrchestrator:
                 summary = f"单智能体 {agent_id} 执行完毕"
 
             elif effective_mode == "stage1":
-                ep_state_s1 = episode_store.get_episode_state(episode_name)
+                if template["id"] == "climb":
+                    self._execute_single_agent(episode_name, run_id, batches[0][0], {**options, "run_curation": False})
+                    status = "waiting_gate"
+                    summary = "请在体检与校时核验至少两个视觉事件点，再打开选赛段。"
+                    self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
+                    return
+                (inspect_id, music_id), (director_id,), (align_id,) = batches
                 ep_dir_s1 = episode_store.get_episode_dir(episode_name)
                 existing_inv = config.load_json(ep_dir_s1 / "01_analysis" / "media_inventory.json", default=None)
                 existing_beats = config.load_json(ep_dir_s1 / "01_analysis" / "beats.json", default=None)
@@ -786,18 +767,18 @@ class MultiAgentOrchestrator:
                         mus_res = self._execute_single_agent(
                             episode_name,
                             run_id,
-                            "music_architect",
+                            music_id,
                             {**options, "align_shotlist": False},
                         )
                 else:
                     self._emit_log(episode_name, run_id, "orchestrator", "Stage 1 启动：并发运行 MediaTelemetryInspector + MusicBeatArchitect")
                     with ThreadPoolExecutor(max_workers=2) as pool:
-                        f_ins = pool.submit(self._execute_single_agent, episode_name, run_id, "media_inspector", options)
+                        f_ins = pool.submit(self._execute_single_agent, episode_name, run_id, inspect_id, options)
                         f_mus = pool.submit(
                             self._execute_single_agent,
                             episode_name,
                             run_id,
-                            "music_architect",
+                            music_id,
                             {**options, "align_shotlist": False},
                         )
                         ins_res = f_ins.result()
@@ -819,14 +800,14 @@ class MultiAgentOrchestrator:
                     self._execute_single_agent(
                         episode_name,
                         run_id,
-                        "visual_director",
+                        director_id,
                         {**options, "bgm_filename": bgm_name, "freeframe_policy": ff_policy},
                     )
                     self._raise_if_cancelled(episode_name)
                     self._execute_single_agent(
                         episode_name,
                         run_id,
-                        "music_architect",
+                        align_id,
                         {**options, "bgm_filename": bgm_name, "align_shotlist": True},
                     )
                     status = "waiting_gate"
@@ -838,7 +819,7 @@ class MultiAgentOrchestrator:
                 ren_res = self._execute_single_agent(
                     episode_name,
                     run_id,
-                    "render_engineer",
+                    batches[0][0],
                     {**options, "render_mode": "preview"},
                 )
                 if ren_res.get("blocked"):
@@ -849,7 +830,7 @@ class MultiAgentOrchestrator:
                     self._execute_single_agent(
                         episode_name,
                         run_id,
-                        "qa_publisher",
+                        batches[1][0],
                         {**options, "export_filename": ren_res["filename"], "generate_publish_kit": False},
                     )
                     status = "waiting_gate"
@@ -861,7 +842,7 @@ class MultiAgentOrchestrator:
                 ren_res = self._execute_single_agent(
                     episode_name,
                     run_id,
-                    "render_engineer",
+                    batches[0][0],
                     {**options, "render_mode": "final"},
                 )
                 if ren_res.get("blocked"):
@@ -872,7 +853,7 @@ class MultiAgentOrchestrator:
                     self._execute_single_agent(
                         episode_name,
                         run_id,
-                        "qa_publisher",
+                        batches[1][0],
                         {
                             **options,
                             "export_filename": ren_res["filename"],

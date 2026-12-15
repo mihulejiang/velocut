@@ -36,7 +36,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { AgentRecord, CanvasNodeKey, EpisodeDetail } from '../types';
+import type { AgentRecord, CanvasNodeKey, EpisodeDetail, WorkflowTemplate } from '../types';
 import { fmtTime, mediaUrl } from '../api';
 import { currentReviewPreview } from '../review';
 import { cn, StatusPill } from './ui';
@@ -164,7 +164,7 @@ function InputMediaNode({ data, selected }: NodeProps) {
       <div className="node-inner">
         <NodeHeader
           icon={<Film className="size-4" />}
-          title="原始素材 & 遥测输入"
+          title={data.title as string}
           sub="只读原片"
           right={
             <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-1.5 py-0.5 text-xs text-[var(--text-secondary)]">
@@ -243,6 +243,12 @@ function AgentFlowNode({ data, selected }: NodeProps) {
         />
       ),
     },
+    segment_selector: {
+      step: '02',
+      icon: <Gauge className="size-4" />,
+      metric: <NodeMetric value={ep?.segment ? `覆盖 ${(ep.segment.coverage_ratio * 100).toFixed(1)}%` : '待选赛段'}
+        aside={ep?.segment && fmtTime(ep.segment.stats.duration_sec)} />,
+    },
     visual_director: {
       step: '02',
       icon: <Clapperboard className="size-4" />,
@@ -273,7 +279,9 @@ function AgentFlowNode({ data, selected }: NodeProps) {
       metric: (
         <NodeMetric
           value={
-            ep?.video_mode === 'kom_descent'
+            ep?.workflow === 'climb'
+              ? '1.0x 原速 · 赛段进度'
+              : ep?.video_mode === 'kom_descent'
               ? 'KOM 原声主导 · 剖面 HUD'
               : ep?.video_mode === 'touring_story'
               ? `${(ep?.route_intro_sec ?? 6.5).toFixed(1)}s 轨迹开场 · 片尾账单`
@@ -364,7 +372,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
       <div className="node-inner">
         <NodeHeader
           icon={<ShieldCheck className="size-4" />}
-          title="闸门 1 · 人工审批"
+          title={data.title as string}
           right={<StatusPill status={gate?.status || 'not_started'} />}
         />
         <div className="p-3.5 pt-3">
@@ -409,7 +417,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
         <NodeHeader
           step="05"
           icon={<CheckCircle2 className="size-4" />}
-          title="QA 质检 & 成片监看"
+          title={data.title as string}
           sub="闸门 2 · 终版交付"
           right={<StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />}
         />
@@ -578,6 +586,7 @@ function useNodesOverflow(nodes: Node[]) {
 }
 
 function WorkflowCanvasInner({
+  template,
   episode,
   selectedNode,
   onSelectNode,
@@ -589,6 +598,7 @@ function WorkflowCanvasInner({
   logsCount,
   isRunning,
 }: {
+  template?: WorkflowTemplate;
   episode: EpisodeDetail | null;
   selectedNode: CanvasNodeKey | null;
   onSelectNode: (key: CanvasNodeKey | null) => void;
@@ -603,82 +613,26 @@ function WorkflowCanvasInner({
   const agentMap = useMemo(() => {
     const m: Record<string, AgentRecord> = {};
     for (const a of episode?.agents || []) m[a.id] = a;
-    const defaults: Array<[AgentRecord['id'], string, string]> = [
-      ['media_inspector', 'MediaTelemetryInspector', '素材与遥测体检'],
-      ['visual_director', 'VisualDirector', '视觉编导与分镜'],
-      ['music_architect', 'MusicBeatArchitect', '音乐与节拍对齐'],
-      ['render_engineer', 'RenderHudEngineer', 'HDR 调色 / HUD / 渲染'],
-      ['qa_publisher', 'QualityAssuranceReviewer', '视听 QA 与发布'],
-    ];
-    for (const [id, name, title] of defaults) {
-      if (!m[id]) {
-        m[id] = { id, name, title, phase: '', description: '', status: 'idle', percent: 0, summary: '待命' };
-      }
+    for (const a of template?.agents || []) {
+      m[a.id] ??= { ...a, status: 'idle', percent: 0, summary: '待命' };
     }
     return m;
-  }, [episode]);
+  }, [episode, template]);
 
-  // Two rows (DESIGN.md · Layout): prepare on top, produce and deliver below,
-  // so the whole flow fits a 1280×800 screen at zoom ≥ 0.9 (32px column gaps).
-  const nodes: Node[] = useMemo(
-    () => [
-      {
-        id: 'input_media',
-        type: 'inputMedia',
-        position: { x: 0, y: 0 },
-        selected: selectedNode === 'input_media',
-        data: { episode },
-      },
-      {
-        id: 'media_inspector',
-        type: 'agentNode',
-        position: { x: 300, y: 0 },
-        selected: selectedNode === 'media_inspector',
-        data: { agent: agentMap.media_inspector, episode, onRunAgent },
-      },
-      {
-        id: 'music_architect',
-        type: 'agentNode',
-        position: { x: 300, y: 150 },
-        selected: selectedNode === 'music_architect',
-        data: { agent: agentMap.music_architect, episode, onRunAgent },
-      },
-      {
-        id: 'visual_director',
-        type: 'agentNode',
-        position: { x: 652, y: 75 },
-        selected: selectedNode === 'visual_director',
-        data: { agent: agentMap.visual_director, episode, onRunAgent },
-      },
-      {
-        id: 'gate_1_shotlist',
-        type: 'gateNode',
-        position: { x: 1004, y: 75 },
-        selected: selectedNode === 'gate_1_shotlist',
-        data: {
-          gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
-          hasShotlist: Boolean(episode?.shotlist?.shots?.length),
-          shotCount: episode?.shotlist?.shots?.length || 0,
-          onQuickApprove: onQuickApproveGate1,
-        },
-      },
-      {
-        id: 'render_engineer',
-        type: 'agentNode',
-        position: { x: 652, y: 400 },
-        selected: selectedNode === 'render_engineer',
-        data: { agent: agentMap.render_engineer, episode, onRunAgent, targetTop: true },
-      },
-      {
-        id: 'qa_publisher',
-        type: 'outputPreview',
-        position: { x: 1004, y: 330 },
-        selected: selectedNode === 'qa_publisher',
-        data: { agent: agentMap.qa_publisher, episode, onOpenTimeline },
-      },
-    ],
-    [episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]
-  );
+  const nodes: Node[] = useMemo(() => (template?.nodes || []).map(({ id, type, position, title }) => ({
+    id,
+    type: { input: 'inputMedia', agent: 'agentNode', gate: 'gateNode', output: 'outputPreview' }[type],
+    position,
+    selected: selectedNode === id,
+    data: {
+      episode, title, agent: agentMap[id], onRunAgent, onOpenTimeline,
+      targetTop: template?.edges.some(([from, to]) => to === id && from === 'gate_1_shotlist'),
+      gate: episode?.gates?.gate_1_shotlist || { status: 'not_started' },
+      hasShotlist: Boolean(episode?.shotlist?.shots?.length),
+      shotCount: episode?.shotlist?.shots?.length || 0,
+      onQuickApprove: onQuickApproveGate1,
+    },
+  })), [template, episode, agentMap, selectedNode, onRunAgent, onQuickApproveGate1, onOpenTimeline]);
 
   // Nodes are controlled (rebuilt from episode data), so React Flow's measured sizes
   // must be fed back; without them the MiniMap treats every node as unsized and draws none.
@@ -704,58 +658,20 @@ function WorkflowCanvasInner({
   const edges: Edge[] = useMemo(() => {
     const g1Approved = episode?.gates?.gate_1_shotlist?.status === 'approved';
     const hasShotlist = Boolean(episode?.shotlist?.shots?.length);
-    return [
-      {
-        id: 'e-in-ins',
-        source: 'input_media',
-        target: 'media_inspector',
-        type: 'beam',
-        data: { active: agentMap.media_inspector.status === 'running', completed: agentMap.media_inspector.status === 'completed' },
-      },
-      {
-        id: 'e-in-mus',
-        source: 'input_media',
-        target: 'music_architect',
-        type: 'beam',
-        data: { active: agentMap.music_architect.status === 'running', completed: agentMap.music_architect.status === 'completed' },
-      },
-      {
-        id: 'e-ins-dir',
-        source: 'media_inspector',
-        target: 'visual_director',
-        type: 'beam',
-        data: { active: agentMap.visual_director.status === 'running', completed: agentMap.visual_director.status === 'completed' },
-      },
-      {
-        id: 'e-mus-dir',
-        source: 'music_architect',
-        target: 'visual_director',
-        type: 'beam',
-        data: { active: agentMap.visual_director.status === 'running', completed: agentMap.music_architect.status === 'completed' },
-      },
-      {
-        id: 'e-dir-g1',
-        source: 'visual_director',
-        target: 'gate_1_shotlist',
-        type: 'beam',
-        data: { waiting: hasShotlist && !g1Approved, completed: g1Approved },
-      },
-      {
-        id: 'e-g1-ren',
-        source: 'gate_1_shotlist',
-        target: 'render_engineer',
-        type: 'beam',
-        data: { active: agentMap.render_engineer.status === 'running', completed: agentMap.render_engineer.status === 'completed', waiting: hasShotlist && !g1Approved },
-      },
-      {
-        id: 'e-ren-qa',
-        source: 'render_engineer',
-        target: 'qa_publisher',
-        type: 'beam',
-        data: { active: agentMap.qa_publisher.status === 'running', completed: agentMap.qa_publisher.status === 'completed' },
-      },
-    ];
-  }, [agentMap, episode]);
+    return (template?.edges || []).map(([source, target]) => {
+      const toGate = target === 'gate_1_shotlist';
+      const destination = agentMap[target]?.status;
+      const completed = source === 'music_architect' ? agentMap[source]?.status : destination;
+      return {
+        id: `${source}-${target}`, source, target, type: 'beam',
+        data: {
+          active: destination === 'running',
+          completed: toGate ? g1Approved : completed === 'completed',
+          waiting: (toGate || source === 'gate_1_shotlist') && hasShotlist && !g1Approved,
+        },
+      };
+    });
+  }, [agentMap, episode, template]);
 
   return (
     <div className="relative size-full">

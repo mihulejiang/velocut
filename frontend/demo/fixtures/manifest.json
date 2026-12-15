@@ -1,4 +1,9 @@
 {
+"GET /api/workflows": {
+"f": "workflows",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
 "GET /api/modes": {
 "f": "06ed78332f43cb3e",
 "s": 200,

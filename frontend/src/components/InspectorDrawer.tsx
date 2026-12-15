@@ -57,6 +57,11 @@ const FALLBACK_HUD_THEMES: HudThemeMeta[] = [
 ];
 
 const TITLE_META: Record<CanvasNodeKey, { title: string; sub: string; code?: string; icon: React.ReactNode }> = {
+  segment_selector: {
+    title: '02 选赛段',
+    sub: '赛段范围、素材覆盖与片段清单',
+    icon: <Activity className="size-4 text-[var(--text-secondary)]" />,
+  },
   input_media: {
     title: '原始素材 & 遥测输入',
     sub: '只读原片、接触表看片与 .fit/.gpx 校时',

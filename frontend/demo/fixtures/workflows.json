@@ -1,0 +1,332 @@
+{
+  "workflows": [
+    {
+      "id": "montage",
+      "title": "混剪",
+      "nodes": [
+        {
+          "id": "input_media",
+          "type": "input",
+          "title": "原始素材 & 遥测输入",
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "media_inspector",
+          "type": "agent",
+          "title": "素材与遥测体检",
+          "position": {
+            "x": 300,
+            "y": 0
+          }
+        },
+        {
+          "id": "music_architect",
+          "type": "agent",
+          "title": "音乐与节拍架构",
+          "position": {
+            "x": 300,
+            "y": 150
+          }
+        },
+        {
+          "id": "visual_director",
+          "type": "agent",
+          "title": "视觉编导与分镜",
+          "position": {
+            "x": 652,
+            "y": 75
+          }
+        },
+        {
+          "id": "gate_1_shotlist",
+          "type": "gate",
+          "title": "闸门 1 · 人工审批",
+          "position": {
+            "x": 1004,
+            "y": 75
+          }
+        },
+        {
+          "id": "render_engineer",
+          "type": "agent",
+          "title": "HDR 调色 / HUD / 渲染",
+          "position": {
+            "x": 652,
+            "y": 400
+          }
+        },
+        {
+          "id": "qa_publisher",
+          "type": "output",
+          "title": "QA 质检 & 成片监看",
+          "position": {
+            "x": 1004,
+            "y": 330
+          }
+        }
+      ],
+      "edges": [
+        [
+          "input_media",
+          "media_inspector"
+        ],
+        [
+          "input_media",
+          "music_architect"
+        ],
+        [
+          "media_inspector",
+          "visual_director"
+        ],
+        [
+          "music_architect",
+          "visual_director"
+        ],
+        [
+          "visual_director",
+          "gate_1_shotlist"
+        ],
+        [
+          "gate_1_shotlist",
+          "render_engineer"
+        ],
+        [
+          "render_engineer",
+          "qa_publisher"
+        ]
+      ],
+      "agents": [
+        {
+          "id": "media_inspector",
+          "name": "MediaTelemetryInspector",
+          "title": "素材与遥测体检",
+          "phase": "Phase 0",
+          "description": "只读扫描原片（跳 .lrv）、FreeFrame 判定、风噪/动态窗口分析、接触表生成与 .fit/.gpx 遥测体检。"
+        },
+        {
+          "id": "visual_director",
+          "name": "VisualDirector",
+          "title": "视觉编导与分镜",
+          "phase": "Phase 1",
+          "description": "综合画面动态、风噪干净窗与遥测高光，按 SAFA 四幕速度感编排全原速 1.0x 分镜单（闸门 1）。"
+        },
+        {
+          "id": "music_architect",
+          "name": "MusicBeatArchitect",
+          "title": "音乐与节拍架构",
+          "phase": "Phase 2",
+          "description": "从合规 BGM 曲库匹配场景配乐、分析 BPM/能量 Drop 结构，并将全部分镜切点整帧量化至强拍网格。"
+        },
+        {
+          "id": "render_engineer",
+          "name": "RenderHudEngineer",
+          "title": "HDR 调色 / HUD / 渲染",
+          "phase": "Phase 3–4",
+          "description": "执行双事件点 HUD 校时检查、SAFA 透明叠层、通透 HDR 调色（零假 ND）与 EBU R128 混音，渲染预览与终版。"
+        },
+        {
+          "id": "qa_publisher",
+          "name": "QualityAssuranceReviewer",
+          "title": "视听 QA 与发布交付",
+          "phase": "Phase 4–5",
+          "description": "运行 ffprobe 检验、EBU R128 响度核查、6 帧 QA 抽检、封面与 CC-BY 发布包生成及可选 FCPXML 导出。"
+        }
+      ],
+      "gates": [
+        {
+          "id": "gate_1_shotlist",
+          "node": "gate_1_shotlist",
+          "subject": "shotlist"
+        },
+        {
+          "id": "gate_2_preview",
+          "node": "qa_publisher",
+          "subject": "preview"
+        }
+      ],
+      "stages": {
+        "stage1": [
+          [
+            "media_inspector",
+            "music_architect"
+          ],
+          [
+            "visual_director"
+          ],
+          [
+            "music_architect"
+          ]
+        ],
+        "stage2": [
+          [
+            "render_engineer"
+          ],
+          [
+            "qa_publisher"
+          ]
+        ],
+        "stage3": [
+          [
+            "render_engineer"
+          ],
+          [
+            "qa_publisher"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "climb",
+      "title": "爬坡挑战",
+      "nodes": [
+        {
+          "id": "input_media",
+          "type": "input",
+          "title": "原始素材 & 遥测输入",
+          "position": {
+            "x": 0,
+            "y": 0
+          }
+        },
+        {
+          "id": "media_inspector",
+          "type": "agent",
+          "title": "体检与校时",
+          "position": {
+            "x": 300,
+            "y": 75
+          }
+        },
+        {
+          "id": "segment_selector",
+          "type": "agent",
+          "title": "选赛段",
+          "position": {
+            "x": 652,
+            "y": 75
+          }
+        },
+        {
+          "id": "gate_1_shotlist",
+          "type": "gate",
+          "title": "闸门 1 · 赛段审批",
+          "position": {
+            "x": 1004,
+            "y": 75
+          }
+        },
+        {
+          "id": "render_engineer",
+          "type": "agent",
+          "title": "赛段 HUD 与成绩卡",
+          "position": {
+            "x": 652,
+            "y": 400
+          }
+        },
+        {
+          "id": "qa_publisher",
+          "type": "output",
+          "title": "QA 质检 & 成片监看",
+          "position": {
+            "x": 1004,
+            "y": 330
+          }
+        }
+      ],
+      "edges": [
+        [
+          "input_media",
+          "media_inspector"
+        ],
+        [
+          "media_inspector",
+          "segment_selector"
+        ],
+        [
+          "segment_selector",
+          "gate_1_shotlist"
+        ],
+        [
+          "gate_1_shotlist",
+          "render_engineer"
+        ],
+        [
+          "render_engineer",
+          "qa_publisher"
+        ]
+      ],
+      "agents": [
+        {
+          "id": "media_inspector",
+          "name": "MediaTelemetryInspector",
+          "title": "体检与校时",
+          "phase": "Phase 0",
+          "description": "只读扫描原片（跳 .lrv）、FreeFrame 判定、风噪/动态窗口分析、接触表生成与 .fit/.gpx 遥测体检。"
+        },
+        {
+          "id": "segment_selector",
+          "name": "SegmentSelector",
+          "title": "选赛段",
+          "phase": "Phase 1",
+          "description": "核对爬坡范围、统计和素材覆盖，生成按时间排序的硬切分镜。"
+        },
+        {
+          "id": "render_engineer",
+          "name": "RenderHudEngineer",
+          "title": "赛段 HUD 与成绩卡",
+          "phase": "Phase 3–4",
+          "description": "执行双事件点 HUD 校时检查、SAFA 透明叠层、通透 HDR 调色（零假 ND）与 EBU R128 混音，渲染预览与终版。"
+        },
+        {
+          "id": "qa_publisher",
+          "name": "QualityAssuranceReviewer",
+          "title": "视听 QA 与发布交付",
+          "phase": "Phase 4–5",
+          "description": "运行 ffprobe 检验、EBU R128 响度核查、6 帧 QA 抽检、封面与 CC-BY 发布包生成及可选 FCPXML 导出。"
+        }
+      ],
+      "gates": [
+        {
+          "id": "gate_1_shotlist",
+          "node": "gate_1_shotlist",
+          "subject": "segment"
+        },
+        {
+          "id": "gate_2_preview",
+          "node": "qa_publisher",
+          "subject": "preview"
+        }
+      ],
+      "stages": {
+        "stage1": [
+          [
+            "media_inspector"
+          ],
+          [
+            "segment_selector"
+          ]
+        ],
+        "stage2": [
+          [
+            "render_engineer"
+          ],
+          [
+            "qa_publisher"
+          ]
+        ],
+        "stage3": [
+          [
+            "render_engineer"
+          ],
+          [
+            "qa_publisher"
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -37,6 +37,7 @@ from pipeline import (
     velotrace_film,
     velotrace_link,
     voiceover,
+    workflows,
 )
 from pipeline.orchestrator import ORCHESTRATOR
 
@@ -715,6 +716,10 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"themes": hud_renderer.list_hud_themes()})
                 return
 
+            if path == "/api/workflows":
+                self._send_json({"workflows": list(workflows.TEMPLATES.values())})
+                return
+
             if path == "/api/modes":
                 self._send_json(config.load_video_modes())
                 return
@@ -916,6 +921,7 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 validated_tel = _validate_telemetry_file(body.get("telemetry_file"))
                 ep = episode_store.create_episode(
                     name=str(body.get("name", "")).strip(),
+                    workflow=body.get("workflow", "montage"),
                     raw_dir=str(body.get("raw_dir", "")).strip(),
                     telemetry_file=validated_tel,
                     use_hud=(bool(raw_use_hud) if raw_use_hud is not None else None),

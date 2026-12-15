@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from pipeline import config
+from pipeline import config, workflows
 from pipeline.config import (
     EPISODES_DIR,
     assert_not_raw_write,
@@ -380,6 +380,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
     if state_path.is_file():
         data = load_json(state_path, default={})
         if isinstance(data, dict) and data:
+            data.setdefault("workflow", "montage")
             data.setdefault("name", episode_name)
             data.setdefault("video_mode", "safa_cinema")
             data.setdefault("raw_dir", str(ep_dir / "00_raw" / "video"))
@@ -414,7 +415,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("workflow_runs", [])
             return data
 
-    return _infer_legacy_episode_state(ep_dir)
+    return {"workflow": "montage", **_infer_legacy_episode_state(ep_dir)}
 
 
 def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -447,10 +448,12 @@ def create_episode(
     use_hud: bool | None = None,
     style_note: str = "",
     video_mode: str = "safa_cinema",
+    workflow: str = "montage",
 ) -> dict[str, Any]:
     """创建新期次目录、初始化 episode_state.json 与 PRODUCTION_LOG.md（支持 6 大骑行视频模式）。"""
     from pipeline.config import get_video_mode
 
+    template = workflows.get_template(workflow)
     ep_dir = get_episode_dir(name)
     if ep_dir.exists():
         raise FileExistsError(f"期次已存在：{name}")
@@ -467,6 +470,9 @@ def create_episode(
     ):
         (ep_dir / sub).mkdir(parents=True, exist_ok=True)
 
+    if workflow == "climb":
+        video_mode, use_hud = "safa_cinema", True
+        style_note = style_note or "爬坡挑战 · 全程原速、赛段进度 HUD 与成绩卡"
     mode_meta = get_video_mode(video_mode)
     eff_mode = mode_meta["id"]
     eff_hud = bool(mode_meta.get("default_use_hud", False)) if use_hud is None else bool(use_hud)
@@ -477,6 +483,8 @@ def create_episode(
     state: dict[str, Any] = {
         "schema_version": 1,
         "name": name,
+        "workflow": workflow,
+        "disable_bgm": workflow == "climb",
         "video_mode": eff_mode,
         "raw_dir": resolved_raw,
         "telemetry_file": resolved_tel,
@@ -505,6 +513,7 @@ def create_episode(
 
     log_header = (
         f"# {name} 制作记录（PRODUCTION_LOG）\n\n"
+        f"- **工作流**：{template['title']}\n"
         f"- **期数**：`{name}`\n"
         f"- **视频模式**：`{mode_meta['id']}`（{mode_meta['name']}）\n"
         f"- **创建时间**：`{created_ts}`\n"
@@ -872,6 +881,7 @@ def list_episodes() -> list[dict[str, Any]]:
         items.append(
             {
                 "name": entry.name,
+                "workflow": state.get("workflow", "montage"),
                 "video_mode": v_meta["id"],
                 "video_mode_short": v_meta.get("short_name", v_meta["id"]),
                 "video_mode_badge": v_meta.get("badge", ""),
@@ -1556,6 +1566,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
 
     return {
         "name": episode_name,
+        "workflow": state.get("workflow", "montage"),
         "video_mode": video_mode_meta["id"],
         "video_mode_meta": video_mode_meta,
         "raw_dir": state.get("raw_dir", ""),

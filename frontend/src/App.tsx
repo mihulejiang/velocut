@@ -32,6 +32,7 @@ import type {
   VelotraceRecentActivity,
   VelotraceStatus,
   VideoModeMeta,
+  WorkflowTemplate,
 } from './types';
 import { api } from './api';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
@@ -79,6 +80,7 @@ export default function App() {
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
   const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
   const [presets, setPresets] = useState<PresetsBundle | null>(null);
+  const [workflows, setWorkflows] = useState<WorkflowTemplate[]>([]);
   const [videoModes, setVideoModes] = useState<VideoModeMeta[]>([]);
   const [selectedNode, setSelectedNode] = useState<CanvasNodeKey | null>(null);
 
@@ -174,14 +176,16 @@ export default function App() {
 
   const bootstrap = useCallback(async () => {
     try {
-      const [h, eps, bgm, pre, modesRes] = await Promise.all([
+      const [h, eps, bgm, pre, modesRes, templates] = await Promise.all([
         api.getHealth(),
         api.listEpisodes(),
         api.getBgmCatalog(),
         api.getPresets(),
         api.getModes(),
+        api.getWorkflows(),
       ]);
       setHealth(h);
+      setWorkflows(templates.workflows);
       const list = eps.episodes || [];
       setEpisodes(list);
       setBgmTracks(bgm.tracks || []);
@@ -667,6 +671,8 @@ export default function App() {
                 {viewMode === 'canvas' ? (
                   <>
                     <WorkflowCanvas
+                      key={episode?.workflow || 'montage'}
+                      template={workflows.find((w) => w.id === (episode?.workflow || 'montage'))}
                       episode={episode}
                       selectedNode={selectedNode}
                       onSelectNode={setSelectedNode}
