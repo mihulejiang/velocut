@@ -33,8 +33,8 @@ import type {
   VelotraceStatus,
   VideoModeMeta,
 } from './types';
-import { api } from './api';
-import { WorkflowCanvas } from './components/WorkflowCanvas';
+import { api, fmtTime } from './api';
+import { pendingApproval, WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
 const TimelineStudio = lazy(() =>
@@ -357,6 +357,7 @@ export default function App() {
   );
 
   const env = health?.environment || {};
+  const approval = episode?.name === currentName && !isRunning ? pendingApproval(episode) : null;
 
   return (
     <div className="relative flex size-full flex-col overflow-hidden bg-[var(--canvas-bg)]">
@@ -513,13 +514,25 @@ export default function App() {
 
           <button
             type="button"
-            disabled={isRunning || !currentName}
-            onClick={() => triggerRun('auto_next_gate')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-(--accent-orange) px-3 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] whitespace-nowrap enabled:hover:brightness-110 disabled:opacity-45 transition enabled:cursor-pointer"
+            disabled={isRunning || !currentName || episode?.name !== currentName}
+            onClick={() => {
+              if (approval) {
+                switchView('canvas', approval);
+              } else {
+                void triggerRun('auto_next_gate');
+              }
+            }}
+            className={cn(
+              'press inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-meta font-medium tabular-nums whitespace-nowrap disabled:opacity-45 enabled:cursor-pointer',
+              viewMode === 'canvas' && !selectedNode && currentName
+                ? 'bg-(--accent-orange) text-[var(--on-accent-orange)] enabled:hover:bg-(--accent-orange-bright)'
+                : 'border border-[var(--border-default)] text-[var(--text-primary)] enabled:hover:border-[var(--border-strong)]'
+            )}
           >
-            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3 fill-current" />}
+            {isRunning ? <Loader2 className="size-3.5 animate-spin" /> : approval ? <Check className="size-3.5" /> : <Play className="size-3 fill-current" />}
             <span>
-              {isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : '跑至下一闸门'}
+              {approval === 'gate_1_shotlist' ? '审批分镜' : approval === 'qa_publisher' ? '审片'
+                : isRunning && activeProgress ? `${activeProgress.percent}% 执行中` : '跑至下一闸门'}
             </span>
           </button>
 
@@ -863,7 +876,10 @@ export default function App() {
             </div>
             <div>
               镜头数：<span className="tabular-nums text-[var(--text-primary)]">{episode?.shotlist?.shots?.length || 0} 镜</span>
+              {' · '}时长：<span className="tabular-nums text-[var(--text-primary)]">{fmtTime(episode?.shotlist?.actual_total_sec)}</span>
             </div>
+            <div>配乐：{episode?.disable_bgm ? '关闭' : episode?.shotlist?.bgm?.track || '未指定'}</div>
+            <div>HUD：{episode?.use_hud ? '开启' : '关闭'}</div>
           </div>
           <div className="flex justify-end gap-2">
             <button
