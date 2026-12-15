@@ -2673,6 +2673,16 @@ def remux_episode_audio(
             "updated_at": now_iso(),
         }
         record_export_music(latest, out_mp4.name, bgm_file_path, bgm_meta, ambient_source=ambient_source)
+        # 换音保留源版画面和片头，不关联后来编辑的活动分镜或其它曲目的拍点。
+        source_plan = (latest.get("export_plans") or {}).get(src_name)
+        if source_plan:
+            beats = source_plan.get("beats") or {}
+            beat_file = beats.get("file")
+            if not bgm_file_path or not beat_file or Path(beat_file).resolve() != bgm_file_path.resolve():
+                beats = {}
+            latest["export_plans"][out_mp4.name] = {
+                **source_plan, "beats": beats, "bgm_start_sec": eff_bgm_start_used,
+            }
         gate = (latest.get("gates") or {}).get("gate_2_preview") or {}
         is_vertical_preview = mode_prefix == "vertical" and (
             src_name == gate.get("version")

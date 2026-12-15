@@ -171,7 +171,6 @@ export function DerivePanel({ episode, nodeKey, onRefresh, onToast, onSelect }: 
         <div className="space-y-2">
           <video controls preload="metadata" playsInline src={mediaUrl(video.rel_path)}
             className="aspect-video w-full rounded-lg bg-(--preview-surround) object-contain" />
-          <p className="text-meta">已批分镜 · {episode.shotlist?.shots.length || 0} 镜</p>
         </div>
       )}
       {!pack && !review && (

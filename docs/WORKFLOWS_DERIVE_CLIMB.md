@@ -183,8 +183,82 @@ flowchart LR
 | POST E/derive/reveal | `{}` | `{ok,abs_dir}`，只允许后端确定的当前发布目录 |
 | GET E/segment/candidates | 无 | `{candidates:[{start_t,end_t,stats}],profile:[{t,elevation_m,distance_km}]}` |
 | POST E/segment/select | `{source:auto/manual,start_t,end_t,name?,excluded?:[filename],bgm_filename?,preview_only?:false}` | `{ok,segment}`，preview_only 只计算统计和片段，保存选择重置两闸门，不自动批准 |
-| POST E/gates/gate_1_shotlist、E/gates/gate_2_preview | 复用现有 status、comment、version（审预览必填） | `{ok,gates}` |
+| POST E/gates/gate_1_shotlist、E/gates/gate_2_preview | 复用现有 status、comment、version（审预览传文件名，爬坡闸门 1 通过或退回传 segment.shotlist_sha256） | `{ok,gates}` |
 
 - 派生来源优先选定终版、其次当前已批预览。无来源时 source_final 为空字符串。每项有独立 id、kind、file（工作区相对路径）、status、comment、created_at、source_final、stale，按需附 layout、duration_sec、error。旧项保留，切换来源后实时计算 stale。仅以已批准的分镜和成片为输入。没有真实拍点时须说明限制。
 - 赛段时间均为遥测起点起算秒，覆盖率为未排除拍摄区间并集时长除以赛段用时。SegmentSelection 包含 source、name、start_t、end_t、stats、clips、coverage_ratio、可选 bgm_filename。clips 含 filename、start_sec、end_sec、tel_start_t、excluded。stats 含 duration_sec、distance_km、ascent_m、avg_grade_pct、avg_speed_kmh、vam、start_elevation_m、end_elevation_m，avg_hr、avg_power 缺失可省略或为 null。
 - 主智能体负责所有共享文件与 HTTP/SSE 接线、期次状态默认值、编排器和演示。B 独占 derive.py、需要适配的 vertical_export.py 和 qa_publish.py、test_derive.py。C 独占 segment.py、hud_renderer.py、爬坡渲染接入所需的 renderer.py 和遥测校验所需的 telemetry.py、test_segment.py。D、E 各自只写新增组件。主智能体串行整合后统一提交。
+
+## 附录 B　开发与合成验证记录（2026-12-15）
+
+### 范围和实现选择
+
+- 按用户要求在 `feat/workflows-derive-climb` 完成，实际基线 `178eb9c`。主智能体先写附录 A、模板与共享契约。并发上限包含主智能体，B、C、D 先并行，D 交接后 E 使用释放的名额继续并行。共享文件、接口路由、编排、最终集成和提交由主智能体负责。原 stash 保留，未对外发布。
+- 复用当前混剪节点坐标。爬坡用四个智能体和两道原有闸门，第二闸门继续在 QA 节点。选段按秒计算，支持 0.1 秒微调。手动剔除后按时间并集重算。候选合并阈值、重叠优先顺序、成绩卡时长及低音量基准为实现选择，详见 [SOP](../WORKFLOW_SPEC.md)。
+- 派生从已批视频取连续片段，复用高光窗口选择、竖屏滤镜、响度归一和缓存，避免重新从原片渲染造成画面、HUD 或音轨改变。竖屏参数取 1–6 条、10–60 秒。无音乐或节拍时标注未对拍。新版本绑定导出时的分镜快照，旧版本无快照时只能核对当期已批分镜，无法恢复缺失的历史编辑记录。封面取较长镜头的中点。源变更时各来源的通过项分目录保留。
+- 运行时未增加依赖。沙箱不能写本工作树默认索引和常规提交锁，沿用独立索引与当前分支原子更新。交接后由 Claude 在沙箱外先核对默认索引仍指向基线且无其他暂存，再同步到新 HEAD，避免误提交反向变更。
+
+### 实跑与证据
+
+输入及任务回执保存在本机临时根 `/private/tmp/velocut-wf.Aw4zOY`，下文相对路径从该目录起算。使用隔离的 `VELOCUT_DATA_DIR=data`，Python 3.9.6、FFmpeg 8.1.2、Node 24.15.0。测试前记录见 `inputs.txt`、`synth.py` 和 `source.sum`。三段 960×540、24 fps 合成视频的拍摄区间是 [0,12)、[16,26)、[30,42) 秒。同源 GPX 含海拔、心率，不含功率。结束时三段视频和 GPX 的 SHA-256 均与输入一致。审批操作全部是隔离测试用的模拟决定，没有代替用户验收或产出业务终版。
+
+| 运行 | 结果 |
+| --- | --- |
+| `synthetic-mix` | 六镜原速合成混剪，120 BPM 自制节拍，Drop 在 15 秒。模拟闸门 1 后实际渲染 `data/episodes/Synth-Mix/03_export/preview-v1.mp4`，30 秒，QA 通过，−14.4 LUFS。VideoToolbox 在沙箱内无法编码，测试进程将硬件探测结果置空后使用 libx264 |
+| `run-b9cd247d` | 未批预览时拒绝派生。模拟闸门 2 后四类并行，产物位于该期 `03_export/derivatives/`。两条 1080×1920 竖屏各 600 帧、25 秒，`teaser-v1.mp4` 1280×720、360 帧、15.000 秒，取 [7,22) 秒，首尾各偏差 0 帧，约 −14 LUFS。另有 `cover-v1.jpg` 至 `cover-v3.jpg` 和 `copy-v1.md`。事件总线有进度与期次刷新通知 |
+| `run-700ca1c4`、`run-c16a03ce` | 6 项通过，1 张封面退回。重新读取详情确认状态和意见，单项重跑只增加 `cover-v4.jpg`，旧文件内容不变。重跑沿用原参数，意见作审批记录，这两张封面的 SHA-256 相同。发现原文案的通用署名提示不适合自制音频，修正后另出 `copy-v2.md`，保留旧版 |
+| `run-d8ddb379`、`run-508b7459` | 另用 Synth-Stage1 验证体检阶段，缺校时停下，核验后才给候选，不生成已批分镜 |
+| `Synth-Climb` | 画面起步为第一段第 2 秒，停车为第三段第 8 秒，对应遥测 2 和 38 秒。核验图中事件前后速度各为 0→21.6、14.4→0 km/h，偏移 0 秒。自动候选 5–37 秒，手动改为 1–40 秒，剔除中间片段试算 21/39，保存三镜 11+10+10 秒，覆盖 **31/39 = 79.49%**。旧分镜摘要、提前批预览与走竖屏旁路均被拒绝 |
+| `run-1bba36b4` | 模拟批准赛段后用 libx264 生成 `data/episodes/Synth-Climb/03_export/preview-v1.mp4`。1280×720、24 fps、828 帧、34.5 秒。QA 通过，−14.0 LUFS，停在闸门 2。对照遥测采样和预览抽帧，11 秒切镜进度 31.44%→46.71%，21 秒切镜 73.05%→83.23%，两处剖面均有断点。HUD 与成绩卡均未显示功率 |
+| `run-401ee141` | Synth-Stage1 选自动候选 5–37 秒，素材覆盖 24/32 = 75%，低音量铺入合成曲目 Pulse 120。首版音轨 27.5 秒而画面为 657 帧、27.375 秒，时长差 0.125 秒，QA 未通过，保留 `preview-v1.mp4` |
+| `run-c7999757` | 对照发现切片与拼接均有 660 帧，AAC 分段填充及首帧偏移叠加按较短流结束的封装导致丢帧。爬坡改为按画面帧长拼接逐段解码后的原声，画面与 HUD 共用零起点，按计划总时长封装。原 QA 阈值 0.08 秒未改。`data/episodes/Synth-Stage1/03_export/preview-v2.mp4` 660 帧，音画均为 27.5 秒，−13.8 LUFS，QA 通过 |
+| `run-26323c8e` | 纯原声赛段另存 `data/episodes/Synth-Climb/03_export/preview-v2.mp4`，音画均从 0 开始，均为 34.5 秒，828 帧，−14.0 LUFS，QA 通过。重新抽查第 263/264、503/504 帧与成绩卡，跳进和统计一致。两期均停在闸门 2 |
+
+成绩卡显示 3.5 秒。完整赛段的遥测统计与显示值如下。原始精度和画面抽检可在 `frontend/demo/fixtures/climb.json` 与 [合成预览](../frontend/demo/media/workspace/episodes/Synth-Climb/03_export/preview-v2.mp4) 的 32.5 秒处交叉核对。
+
+| 指标 | 统计 | 画面 |
+| --- | ---: | ---: |
+| 用时 | 39 s | 00:39 |
+| 距离 | 0.167 km | 0.167 km |
+| 爬升 | 13.36 m | 13.4 m |
+| 均坡 | +8% | +8.0% |
+| 均速 | 15.42 km/h | 15.4 km/h |
+| 平均心率 | 150.5 bpm | 150.5 bpm |
+| VAM | 1233.2 m/h | 1233 m/h |
+
+演示包保留压缩副本和脱敏后的静态接口数据。原有混剪演示的七项派生另用其自身合成预览制作，预告为 14.933 秒、30 fps，首尾误差 +13.2 / −15.47 ms。演示中两项通过、一项退回、四项待审。合成爬坡保留三段样片、两张校时证据图、接触表、QA 帧和预览。演示仅回放读请求。
+
+### 终审与回归
+
+- 独立只读审查第一轮提出的修改已落实。爬坡闸门 1 通过和退回必须携带保存时的分镜摘要，校时重试分别保存 `check-vN` 证据图，失败时不改变上次通过的 JSON 和图片。缺海拔的点保留实测里程，心率和功率仅取当前区间已到达的采样。章节按对应版本登记片尾成绩卡，避免把它当成片头。
+- 换音重封装的新版本继承原画面的分镜和片头，按实际起播点对拍，换曲不套用原拍点。抽屉不再用活动分镜数描述历史成片。审查子智能体复核了这些修改及五条红线。配乐版的时长修正另经合成预览与帧数回归检查。
+- 关键文件 SHA-256 为 `8f1b3b92f28c60866415f8c978c789c3a0e79dce6d30c5dd03ef6cbb8a994f6b`（Synth-Mix 预告 v1）、`83026e7ef9c126817f152bc48725f4faa29b1cd6e394114bfb7ef45d4a4a601b`（Synth-Climb 预览 v2）、`fb4b43e82a79ff4886169675a80ee4f7a5abf723869af4037c2cc7ffc79cb9a9`（Synth-Stage1 预览 v2）。演示压缩副本的哈希不同。
+
+### 检查范围与交接
+
+- `python3 -m unittest -v` 初轮 172 项，补入选段接口与审批版本用例后 173 项。当时 116 项通过，含新增 18 项。再补换音来源继承、传感器缺采样与音画同步回归用例后，最终共 176 项，119 项通过，含新增 21 项（模板 4、派生 8、爬坡 9）。下表 43 项在本地端口绑定时报 PermissionError，14 项因 VideoToolbox 无法建立编码会话报错。用隔离测试进程模拟未发现硬件编码器，单独复跑这 14 项均通过。原有测试和硬件探测逻辑未改。沙箱外需复跑原始全套测试。
+- `npm run build` 在同源临时前端副本运行，复用已安装模块，保护仓库中的 `web/`。`VITE_DEMO=true npm run build` 在当前工作树运行。两种构建均通过。React 静态渲染核对两套主画布和 13 个节点抽屉、派生网格与发布目录。另以合成数据检查手柄拖动、键盘步进、Esc 还原和审批请求。通过演示网络层执行 42 次本地数据与资源读取，派生和选段写请求均被演示层拒绝。
+- 设计审计中 hex 12 处、text-micro 19 处，裸 select、额外阴影、禁用字号、硬编码 rgb 和 cyan/violet 均为 0。离线 npm 缓存缺少 `@google/design.md`，未完成官方 lint。沙箱不支持绑定服务端口，Chromium 启动被系统权限拦截，浏览器工具不可用。未做 1440×900 与 1024×700 的浏览器截图验收或真实素材验收，由 Claude 与用户继续。
+
+以下按测试类列出原始全量运行的受限用例。完整输出在临时目录的 `full.log` 和 `software.log`。
+
+| 受限原因 | 测试类 | 用例 |
+| --- | --- | --- |
+| 端口 | `test_completeness_features.CompletenessSandboxTest` | `test_custom_bgm_delete_protects_builtin_and_bgm_start_sec_flows`、`test_episode_crud_settings_rename_and_safe_trash_delete`、`test_subtitles_get_put_and_cross_platform_venv_helpers` |
+| 端口 | `test_contracts_and_safety.ContractsAndSafetyTests` | `test_bgm_filename_traversal_rejected_in_api_and_beat_sync`、`test_create_episode_duplicate_returns_409_and_negative_length_400`、`test_episode_settings_updates_use_hud_and_custom_hud_mov`、`test_extended_episode_settings_and_hud_preview_scale_opacity`、`test_local_bgm_upload_and_validation`、`test_render_settings_persist_route_intro_subtitles_and_title_card`、`test_sse_shutdown_does_not_block`、`test_studio_server_origin_guard_and_media_allowlist` |
+| 端口 | `test_desktop.RegistryTest` | `test_non_local_url_is_rejected`、`test_remove_only_own_record`、`test_round_trip_and_health`、`test_stale_record_is_rejected`、`test_velotrace_link_uses_registry_when_env_unset`、`test_wrong_app_in_health_is_rejected` |
+| 端口 | `test_episode_state_writes.TelemetryAnalyzeFallbackTest` | `test_analyze_without_telemetry_is_rejected_not_sample`、`test_explicit_sample_path_still_works` |
+| 端口 | `test_p1_p2_features.P1P2FeaturesTests` | `test_auto_estimate_hud_offset_and_http_endpoint`、`test_beat_sync_structure_and_duration_bounds_api`、`test_clip_curation_scores_and_http_endpoint`、`test_music_only_versions_can_change_music_again_via_api`、`test_remux_episode_audio_lossless_copy_and_http_endpoint`、`test_unknown_mixed_audio_cannot_be_reused_as_a_dry_stem`、`test_vertical_preview_remux_returns_to_review` |
+| 端口 | `test_phase2_features.CustomCoverAndSpeedSeriesTests` | `test_custom_cover_generation_and_speed_series_endpoint` |
+| 端口 | `test_phase2_features.RecursiveScanExcludedAndMulticamTests` | `test_recursive_scan_excluded_clips_and_multicam_overrides` |
+| 端口 | `test_phase2_features.ReviewP0P1P2RegressionTests` | `test_p1_4_and_p1_9_validation_portrait_cover_and_short_split_shot`、`test_p2_1_velotrace_blocks_302_redirect_and_protects_api_key` |
+| 端口 | `test_phase2_features.VelotraceRecentActivitiesTests` | `test_list_recent_activities_and_http_route` |
+| 端口 | `test_stage1_and_raw_preview.RawPreviewTests` | `test_server_streams_a_registered_clip_with_range` |
+| 端口 | `test_velotrace_bridge.BridgeHttpTests` | `test_download_range_and_traversal`、`test_preflight_allowed_and_denied`、`test_status_and_cors_on_get`、`test_upload_film`、`test_upload_rejects_bad_origin_and_content_type` |
+| 端口 | `test_velotrace_link.FetchAndImportTests` | `test_athlete_profile_persisted_and_consumed_by_hud`、`test_fetch_without_config_or_with_a_rejected_key_explains_why`、`test_import_writes_outside_raw_sets_telemetry_and_never_overwrites`、`test_local_token_scoped_by_base_url_and_live_web_url`、`test_without_a_key_and_local_mode_off_says_to_configure_a_key`、`test_without_a_key_signs_in_locally_once_and_renews_a_rejected_token` |
+| 编码 | `test_completeness_features.CompletenessSandboxTest` | `test_bgm_start_sec_flows_to_renderer_and_remux`、`test_vertical_export_hud_scale_disable_bgm_generic_subline_and_gate2` |
+| 编码 | `test_p1_p2_features.P1P2FeaturesTests` | `test_xfade_multi_segment_no_truncation` |
+| 编码 | `test_phase2_features.PerShotAudioAndRenderSpecTests` | `test_resolve_render_spec_and_synthetic_render_passthrough` |
+| 编码 | `test_render_cache.RenderCacheTests` | `test_editing_a_cut_rebuilds_the_timeline_and_the_mix`、`test_hud_only_change_reuses_timeline_and_audio`、`test_shared_timeline_dry_stem_is_bound_to_its_export_for_remux`、`test_use_cache_false_renders_everything_fresh` |
+| 编码 | `test_stage1_and_raw_preview.RawPreviewTests` | `test_proxy_is_written_to_work_dir_and_reused` |
+| 编码 | `test_velotrace_film.VelotraceFilmTests` | `test_keep_audio_falls_back_to_silence_when_film_has_no_audio`、`test_keep_audio_uses_the_film_sound_instead_of_silence`、`test_outro_film_goes_after_the_shots_and_keeps_route_intro_logic`、`test_render_uses_film_as_intro_and_route_choice_restores_it`、`test_vertical_export_letterboxes_a_landscape_film_at_the_end` |

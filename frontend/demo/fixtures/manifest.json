@@ -53,5 +53,30 @@
 "f": "synthetic-speed-series",
 "s": 200,
 "ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/Synth-Climb": {
+"f": "climb",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/Synth-Climb/segment/candidates": {
+"f": "climb-candidates",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/Synth-Climb/telemetry/speed-series?max_points=1200": {
+"f": "climb-speed-series",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/Synth-Climb/telemetry/speed-series?max_points=360": {
+"f": "climb-speed-series",
+"s": 200,
+"ct": "application/json; charset=utf-8"
+},
+"GET /api/episodes/Synth-Climb/handoff-prompt": {
+"f": "climb-handoff",
+"s": 200,
+"ct": "application/json; charset=utf-8"
 }
 }

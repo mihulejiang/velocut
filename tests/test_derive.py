@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pipeline import beat_sync, config, derive, episode_store, qa_publish
+from pipeline import beat_sync, config, derive, episode_store, qa_publish, renderer
 
 
 class DeriveTests(unittest.TestCase):
@@ -164,6 +164,29 @@ class DeriveTests(unittest.TestCase):
         result = derive.review_derivative("新期名", {"item_id": item["id"], "status": "approved"})
         self.assertTrue((self.root / result["items"][0]["file"]).is_file())
         self.assertEqual(self.root / result["package_dir"], derive.package_path("新期名"))
+
+    def test_remux_preserves_picture_plan_and_uses_actual_music_start(self):
+        track = self.root / "pulse.wav"
+        subprocess.run([config.FFMPEG_BIN, "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=400:duration=5", str(track)], check=True)
+        subprocess.run([config.FFMPEG_BIN, "-v", "error", "-f", "lavfi", "-i",
+                        "color=size=320x180:duration=2:rate=12", "-c:v", "libx264", str(self.preview)], check=True)
+        self._approve()
+        episode_store.update_episode_state(self.name, lambda s: episode_store.record_export_plan(
+            s, self.preview.name, self.sl, {**self.beats, "file": str(track)}, 1.1, 3.25))
+        episode_store.save_shotlist(self.name, {"shots": []}, reset_gate_1=True)
+        other = self.root / "other.wav"
+        other.write_bytes(track.read_bytes())
+        for song in (track, other):
+            result = renderer.remux_episode_audio(self.name, self.preview.name,
+                                                  bgm_filename=str(song), bgm_start_sec=0.25)
+            filename = result["filename"]
+            episode_store.update_gate_status(self.name, "preview", "approved", version=filename)
+            _, plan, _ = derive._inputs(self.name, {}, episode_store.get_episode_state(self.name))
+            self.assertEqual(plan["intro_sec"], 3.25)
+            self.assertEqual(plan["bgm_start_sec"], 0.25)
+            self.assertEqual(plan["shotlist"]["shots"], self.sl["shots"])
+            self.assertEqual(bool(plan["beats"]), song == track)
 
     def test_rejects_redirect_to_raw_dir(self):
         self._approve()
