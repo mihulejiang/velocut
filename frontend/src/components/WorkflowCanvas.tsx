@@ -97,7 +97,7 @@ function AnimatedBeamEdge({
         />
       )}
       {active && (
-        <circle r="3.5" fill="var(--accent-orange)">
+        <circle className="motion-reduce:hidden" r="3.5" fill="var(--accent-orange)">
           <animateMotion dur="1.4s" repeatCount="indefinite" path={edgePath} />
         </circle>
       )}
@@ -414,33 +414,35 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
           right={<StatusPill status={gate2?.status || 'pending'} label={gate2?.status === 'approved' ? '闸门2 ✓' : '待验收'} />}
         />
         <div className="p-3.5 pt-3 space-y-3">
-          <div className="group relative aspect-video w-full overflow-hidden rounded-lg bg-[var(--preview-surround)]">
-            {thumb ? (
-              <img
-                src={mediaUrl(thumb)}
-                alt={latest?.filename || '成片预览'}
-                width={320}
-                height={180}
-                className="size-full object-cover"
-              />
-            ) : (
-              <div className="flex size-full items-center justify-center text-xs text-[var(--text-muted)]">等待渲染生成预览</div>
-            )}
-            {latest && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenTimeline();
-                }}
-                className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-(--text-primary)/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
-                aria-label="进入影院时间线播放"
-                title="在影院时间线中播放"
-              >
-                <Play className="size-4 fill-current translate-x-[1px]" />
-              </button>
-            )}
-          </div>
+          <React.ViewTransition name="velocut-picture" enter="none" exit="none">
+            <div className="group relative aspect-video w-full overflow-hidden rounded-lg bg-[var(--preview-surround)]">
+              {thumb ? (
+                <img
+                  src={mediaUrl(thumb)}
+                  alt={latest?.filename || '成片预览'}
+                  width={320}
+                  height={180}
+                  className="size-full object-cover"
+                />
+              ) : (
+                <div className="flex size-full items-center justify-center text-xs text-[var(--text-muted)]">等待渲染生成预览</div>
+              )}
+              {latest && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenTimeline();
+                  }}
+                  className="nodrag nopan absolute inset-0 m-auto inline-flex size-10 items-center justify-center rounded-full bg-(--text-primary)/92 text-zinc-950 shadow-lg hover:scale-105 transition cursor-pointer"
+                  aria-label="进入影院时间线播放"
+                  title="在影院时间线中播放"
+                >
+                  <Play className="size-4 fill-current translate-x-[1px]" />
+                </button>
+              )}
+            </div>
+          </React.ViewTransition>
           <NodeMetric
             value={latest ? latest.filename : '尚无导出'}
             aside={
@@ -484,7 +486,7 @@ function CanvasDock({
     <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-1 rounded-full glass-panel px-2 py-1.5">
       <button
         type="button"
-        onClick={() => zoomOut({ duration: 200 })}
+        onClick={() => zoomOut({ duration: zoomDuration(200) })}
         aria-label="缩小画布"
         className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
@@ -492,7 +494,7 @@ function CanvasDock({
       </button>
       <button
         type="button"
-        onClick={() => zoomIn({ duration: 200 })}
+        onClick={() => zoomIn({ duration: zoomDuration(200) })}
         aria-label="放大画布"
         className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
@@ -500,7 +502,7 @@ function CanvasDock({
       </button>
       <button
         type="button"
-        onClick={() => fitView({ ...FIT_VIEW, duration: 300 })}
+        onClick={() => fitView({ ...FIT_VIEW, duration: zoomDuration(300) })}
         aria-label="自适应画布"
         className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
       >
@@ -550,6 +552,11 @@ function CanvasDock({
 }
 
 const FIT_VIEW = { padding: 0.08 };
+
+function zoomDuration(ms: number) {
+  return document.documentElement.hasAttribute('data-keyboard') || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 0 : ms;
+}
 
 /** True when some node lies outside the visible pane, i.e. the MiniMap is worth showing. */
 function useNodesOverflow(nodes: Node[]) {

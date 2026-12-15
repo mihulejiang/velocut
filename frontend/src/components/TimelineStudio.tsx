@@ -65,6 +65,8 @@ const panel = 'rounded-xl border border-[var(--border-subtle)] bg-[var(--surface
  */
 export function TimelineStudio({
   episode,
+  openReview = false,
+  editStateRef,
   onRefresh,
   onApproveGate2,
   onRejectGate2,
@@ -72,6 +74,8 @@ export function TimelineStudio({
   onCreateDraft,
 }: {
   episode: EpisodeDetail | null;
+  openReview?: boolean;
+  editStateRef?: React.Ref<{ dirty: boolean; saving: boolean }>;
   onRefresh?: () => Promise<void>;
   onApproveGate2: (version: string, comment: string) => Promise<void> | void;
   onRejectGate2: (version: string, comment: string) => Promise<void> | void;
@@ -87,6 +91,7 @@ export function TimelineStudio({
   const { doc: localDoc, past, future, dirty } = history;
   const [externalUpdatePending, setExternalUpdatePending] = useState(false);
   const [saving, setSaving] = useState(false);
+  React.useImperativeHandle(editStateRef, () => ({ dirty, saving }), [dirty, saving]);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<{ idx: number; pos: 'before' | 'after' } | null>(null);
   const lastContextKeyRef = useRef<string>('');
@@ -170,7 +175,11 @@ export function TimelineStudio({
     ? undefined : analysis;
 
   // 'draft' plays the shotlist live; otherwise the filename of an export.
-  const [source, setSource] = useState<string>('draft');
+  const [source, setSource] = useState(() => {
+    const preview = openReview && (currentReviewPreview(episode) ?? exports.at(-1));
+    return preview ? preview.filename : 'draft';
+  });
+  const sourceEpisode = useRef(episode?.name);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [exportDur, setExportDur] = useState(0);
@@ -207,7 +216,10 @@ export function TimelineStudio({
 
   // A different episode starts fresh: draft view, from the top, nothing selected.
   useEffect(() => {
+    if (sourceEpisode.current === episode?.name) return;
+    sourceEpisode.current = episode?.name;
     setSource('draft');
+    setExportDur(0);
     setTime(0);
     setPlaying(false);
     setVideoDims(null);
@@ -609,53 +621,55 @@ export function TimelineStudio({
             style={{ containerType: 'size' }}
             className="relative flex min-h-[200px] flex-1 items-center justify-center bg-[var(--preview-surround)] p-4"
           >
-            <div
-              style={
-                isPortrait
-                  ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
-                  : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
-              }
-              className="relative overflow-hidden rounded-md bg-[var(--preview-surround)]"
-            >
-              {isDraft
-                ? episode && (
-                    <DraftPlayer
-                      key={episode.name}
-                      ref={draftRef}
-                      episodeName={episode.name}
-                      shots={shots}
-                      total={draftTotal}
-                      bgmUrl={bgmUrl}
-                      bgmStartSec={bgmStart}
-                      backdrop={backdrop}
-                      onTime={setTime}
-                      onFrame={setProgress}
-                      onPlayingChange={setPlaying}
-                      onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
-                      onCreateDraft={onCreateDraft}
-                    />
-                  )
-                : activeExport && (
-                    <video
-                      ref={videoRef}
-                      key={activeExport.rel_path}
-                      src={mediaUrl(activeExport.rel_path)}
-                      poster={exportPoster}
-                      playsInline
-                      onPlay={() => setPlaying(true)}
-                      onPause={() => setPlaying(false)}
-                      onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-                      onLoadedMetadata={(e) => {
-                        setExportDur(e.currentTarget.duration || 0);
-                        setVideoDims({
-                          w: e.currentTarget.videoWidth || 0,
-                          h: e.currentTarget.videoHeight || 0,
-                        });
-                      }}
-                      className="absolute inset-0 size-full object-contain"
-                    />
-                  )}
-            </div>
+            <React.ViewTransition name="velocut-picture" enter="none" exit="none">
+              <div
+                style={
+                  isPortrait
+                    ? { width: 'min(100%, calc(100cqh * 9 / 16))', aspectRatio: '9 / 16' }
+                    : { width: 'min(100%, calc(100cqh * 16 / 9))', aspectRatio: '16 / 9' }
+                }
+                className="relative overflow-hidden rounded-md bg-[var(--preview-surround)]"
+              >
+                {isDraft
+                  ? episode && (
+                      <DraftPlayer
+                        key={episode.name}
+                        ref={draftRef}
+                        episodeName={episode.name}
+                        shots={shots}
+                        total={draftTotal}
+                        bgmUrl={bgmUrl}
+                        bgmStartSec={bgmStart}
+                        backdrop={backdrop}
+                        onTime={setTime}
+                        onFrame={setProgress}
+                        onPlayingChange={setPlaying}
+                        onShowExport={exports.length ? () => switchSource(exports[exports.length - 1].filename) : undefined}
+                        onCreateDraft={onCreateDraft}
+                      />
+                    )
+                  : activeExport && (
+                      <video
+                        ref={videoRef}
+                        key={activeExport.rel_path}
+                        src={mediaUrl(activeExport.rel_path)}
+                        poster={exportPoster}
+                        playsInline
+                        onPlay={() => setPlaying(true)}
+                        onPause={() => setPlaying(false)}
+                        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+                        onLoadedMetadata={(e) => {
+                          setExportDur(e.currentTarget.duration || 0);
+                          setVideoDims({
+                            w: e.currentTarget.videoWidth || 0,
+                            h: e.currentTarget.videoHeight || 0,
+                          });
+                        }}
+                        className="absolute inset-0 size-full object-contain"
+                      />
+                    )}
+              </div>
+            </React.ViewTransition>
 
             {isFullscreen && (
               <div className="absolute inset-x-6 bottom-5 z-30 flex items-center gap-3 rounded-xl bg-[var(--surface-glass)] px-3.5 py-2 backdrop-blur-md ring-1 ring-[var(--border-strong)]">

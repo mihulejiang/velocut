@@ -297,22 +297,22 @@ export function StatusPill({
     running: {
       text: '执行中',
       cls: 'bg-(--accent-orange)/15 text-(--accent-orange-text) border-(--accent-orange)/35',
-      dot: 'bg-(--accent-orange) animate-pulse',
+      dot: 'bg-(--accent-orange)',
     },
     waiting_gate: {
       text: '待审批',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending_review: {
       text: '待审批',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending_user_acceptance: {
       text: '待终审',
       cls: 'bg-(--accent-amber)/15 text-(--accent-amber-text) border-(--accent-amber)/35',
-      dot: 'bg-(--accent-amber) animate-pulse',
+      dot: 'bg-(--accent-amber)',
     },
     pending: {
       text: '待审批',

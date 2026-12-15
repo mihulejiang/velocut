@@ -19,6 +19,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { cn, monthGroup, SecondaryButton, Select, SelectOptions, StudioDialog } from './components/ui';
 import type {
   BgmTrack,
   CanvasNodeKey,
@@ -33,7 +34,6 @@ import type {
   VideoModeMeta,
 } from './types';
 import { api } from './api';
-import { cn, monthGroup, Select, SelectOptions, StudioDialog } from './components/ui';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -70,7 +70,8 @@ const DEFAULT_NEW_EP_FORM = {
 };
 
 export default function App() {
-  const [viewMode, setViewMode] = useState<'canvas' | 'timeline'>('canvas');
+  const [view, setView] = useState<'canvas' | 'timeline' | 'review'>('canvas');
+  const viewMode = view === 'review' ? 'timeline' : view;
   const [bootstrapped, setBootstrapped] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeListItem[]>([]);
@@ -80,6 +81,43 @@ export default function App() {
   const [presets, setPresets] = useState<PresetsBundle | null>(null);
   const [videoModes, setVideoModes] = useState<VideoModeMeta[]>([]);
   const [selectedNode, setSelectedNode] = useState<CanvasNodeKey | null>(null);
+
+  // Set input modality before a control's handler, including Escape outside the drawer.
+  useEffect(() => {
+    const root = document.documentElement;
+    const keyboard = () => root.setAttribute('data-keyboard', '');
+    const pointer = () => root.removeAttribute('data-keyboard');
+    window.addEventListener('keydown', keyboard, true);
+    window.addEventListener('pointerdown', pointer, true);
+    return () => {
+      window.removeEventListener('keydown', keyboard, true);
+      window.removeEventListener('pointerdown', pointer, true);
+      pointer();
+    };
+  }, []);
+
+  const timelineEdits = useRef<{ dirty: boolean; saving: boolean }>(null);
+  const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
+  const switchView = (next: typeof view, node?: CanvasNodeKey) => {
+    const change = () => {
+      setView(next);
+      if (node) setSelectedNode(node);
+    };
+    const activate = () => {
+      if (document.documentElement.hasAttribute('data-keyboard') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        change();
+      } else {
+        React.startTransition(change);
+      }
+    };
+    if (next === 'canvas' && timelineEdits.current?.saving) {
+      toast('分镜正在保存，请稍后切换');
+    } else if (next === 'canvas' && timelineEdits.current?.dirty) {
+      setPendingExit(() => activate);
+    } else {
+      activate();
+    }
+  };
 
   // Realtime SSE + Logs
   const [sseConnected, setSseConnected] = useState(false);
@@ -280,7 +318,7 @@ export default function App() {
   }, [loadEpisodeDetail]);
 
   useEffect(() => {
-    if (logsOpen) logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (logsOpen) logEndRef.current?.scrollIntoView({ block: 'nearest' });
   }, [logs, logsOpen]);
 
   // Keyboard navigation in lightbox
@@ -417,7 +455,7 @@ export default function App() {
         >
           <button
             type="button"
-            onClick={() => setViewMode('canvas')}
+            onClick={() => switchView('canvas')}
             aria-pressed={viewMode === 'canvas'}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
@@ -432,7 +470,7 @@ export default function App() {
           <button
             type="button"
             disabled={!currentName}
-            onClick={() => setViewMode('timeline')}
+            onClick={() => switchView('timeline')}
             aria-pressed={viewMode === 'timeline'}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition enabled:cursor-pointer disabled:opacity-40',
@@ -609,103 +647,110 @@ export default function App() {
               </div>
             </div>
           </section>
-        ) : viewMode === 'canvas' ? (
-          <>
-            <WorkflowCanvas
-              episode={episode}
-              selectedNode={selectedNode}
-              onSelectNode={setSelectedNode}
-              onRunAgent={(aid) => triggerRun('single', aid)}
-              onRunStage={(stage) => triggerRun(stage)}
-              onQuickApproveGate1={() => {
-                if (!currentName || !episode?.shotlist?.shots?.length) return;
-                setGate1ConfirmOpen(true);
-              }}
-              onOpenTimeline={() => setViewMode('timeline')}
-              onToggleLogs={() => setLogsOpen((v) => !v)}
-              logsCount={logs.length}
-              isRunning={isRunning}
-            />
-
-            <InspectorDrawer
-              nodeKey={selectedNode}
-              episode={episode}
-              bgmTracks={bgmTracks}
-              presets={presets}
-              onClose={() => setSelectedNode(null)}
-              onRefresh={async () => {
-                if (currentName) await loadEpisodeDetail(currentName);
-              }}
-              onRefreshBgm={async () => {
-                const bgm = await api.getBgmCatalog();
-                setBgmTracks(bgm.tracks || []);
-              }}
-              onRefreshPresets={async () => {
-                const pre = await api.getPresets();
-                setPresets(pre);
-              }}
-              onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
-              onRunStage={(stage, opts) => triggerRun(stage, undefined, opts)}
-              onOpenLightbox={(items, index) => setLightbox({ items, index })}
-              onOpenTimeline={() => setViewMode('timeline')}
-              onToast={toast}
-            />
-          </>
         ) : (
           <Suspense
             fallback={
-              <div className="flex size-full items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+              <div className="anim-delayed-fade flex size-full items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
                 <Loader2 className="size-4 animate-spin text-[var(--accent-orange)]" />
                 <span>加载影院时间线工作台…</span>
               </div>
             }
           >
-            <TimelineStudio
-              episode={episode}
-              onRefresh={async () => {
-                if (currentName) await loadEpisodeDetail(currentName);
-              }}
-              onApproveGate2={async (ver, comment) => {
-                if (!currentName) return;
-                try {
-                  await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
-                  toast('闸门 2 预览验收已通过', 'ok');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`闸门 2 通过失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onRejectGate2={async (ver, comment) => {
-                if (!currentName) return;
-                try {
-                  await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
-                  toast('已记录退回修改意见', 'info');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`退回修改失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onCreateDraft={() => {
-                setViewMode('canvas');
-                setSelectedNode('visual_director');
-              }}
-              onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
-              onGeneratePublishKit={async (exportFilename) => {
-                if (!currentName) return;
-                try {
-                  await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
-                  toast('发布文案、封面与 FCPXML 已生成', 'ok');
-                  await loadEpisodeDetail(currentName);
-                } catch (e: any) {
-                  toast(`生成发布包失败：${e.message}`, 'err');
-                  throw e;
-                }
-              }}
-              onOpenLightbox={(items, index) => setLightbox({ items, index })}
-              onToast={toast}
-            />
+            <React.ViewTransition name="velocut-workspace">
+              <div className="size-full">
+                {viewMode === 'canvas' ? (
+                  <>
+                    <WorkflowCanvas
+                      episode={episode}
+                      selectedNode={selectedNode}
+                      onSelectNode={setSelectedNode}
+                      onRunAgent={(aid) => triggerRun('single', aid)}
+                      onRunStage={(stage) => triggerRun(stage)}
+                      onQuickApproveGate1={() => {
+                        if (!currentName || !episode?.shotlist?.shots?.length) return;
+                        setGate1ConfirmOpen(true);
+                      }}
+                      onOpenTimeline={() => switchView('review')}
+                      onToggleLogs={() => setLogsOpen((v) => !v)}
+                      logsCount={logs.length}
+                      isRunning={isRunning}
+                    />
+
+                    <InspectorDrawer
+                      nodeKey={selectedNode}
+                      episode={episode}
+                      bgmTracks={bgmTracks}
+                      presets={presets}
+                      onClose={() => setSelectedNode(null)}
+                      onRefresh={async () => {
+                        if (currentName) await loadEpisodeDetail(currentName);
+                      }}
+                      onRefreshBgm={async () => {
+                        const bgm = await api.getBgmCatalog();
+                        setBgmTracks(bgm.tracks || []);
+                      }}
+                      onRefreshPresets={async () => {
+                        const pre = await api.getPresets();
+                        setPresets(pre);
+                      }}
+                      onRunAgent={(aid, opts) => triggerRun('single', aid, opts)}
+                      onRunStage={(stage, opts) => triggerRun(stage, undefined, opts)}
+                      onOpenLightbox={(items, index) => setLightbox({ items, index })}
+                      onOpenTimeline={() => switchView('review')}
+                      onToast={toast}
+                    />
+                  </>
+                ) : (
+                  <TimelineStudio
+                    openReview={view === 'review'}
+                    editStateRef={timelineEdits}
+                    episode={episode}
+                    onRefresh={async () => {
+                      if (currentName) await loadEpisodeDetail(currentName);
+                    }}
+                    onApproveGate2={async (ver, comment) => {
+                      if (!currentName) return;
+                      try {
+                        await api.updateGate(currentName, 'gate_2_preview', { status: 'approved', version: ver, comment });
+                        toast('闸门 2 预览验收已通过', 'ok');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`闸门 2 通过失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onRejectGate2={async (ver, comment) => {
+                      if (!currentName) return;
+                      try {
+                        await api.updateGate(currentName, 'gate_2_preview', { status: 'revision_requested', version: ver, comment });
+                        toast('已记录退回修改意见', 'info');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`退回修改失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onCreateDraft={() => {
+                      switchView('canvas', 'visual_director');
+                    }}
+                    onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
+                    onGeneratePublishKit={async (exportFilename) => {
+                      if (!currentName) return;
+                      try {
+                        await api.generatePublishKit(currentName, { export_filename: exportFilename, include_fcpxml: true });
+                        toast('发布文案、封面与 FCPXML 已生成', 'ok');
+                        await loadEpisodeDetail(currentName);
+                      } catch (e: any) {
+                        toast(`生成发布包失败：${e.message}`, 'err');
+                        throw e;
+                      }
+                    }}
+                    onOpenLightbox={(items, index) => setLightbox({ items, index })}
+                    onToast={toast}
+                  />
+                )}
+              </div>
+            </React.ViewTransition>
           </Suspense>
         )}
 
@@ -781,6 +826,29 @@ export default function App() {
       {/* ====================================================================
           Dialogs: Gate 1 Confirm + Create Episode + High-res Media Lightbox
           ==================================================================== */}
+      <StudioDialog
+        open={pendingExit !== null}
+        onClose={() => setPendingExit(null)}
+        title="时间线分镜尚未保存"
+      >
+        <div className="w-[min(360px,78vw)] space-y-4 text-meta">
+          <p>切回画布会丢弃本地改动和撤销记录。要保留改动，请先在「剪辑草稿」中保存分镜。</p>
+          <div className="flex justify-end gap-3">
+            <SecondaryButton data-dialog-autofocus onClick={() => setPendingExit(null)}>继续编辑</SecondaryButton>
+            <button
+              type="button"
+              className="cursor-pointer font-medium text-(--accent-rose-text) hover:underline"
+              onClick={() => {
+                setPendingExit(null);
+                pendingExit?.();
+              }}
+            >
+              放弃改动并切换
+            </button>
+          </div>
+        </div>
+      </StudioDialog>
+
       <StudioDialog
         open={gate1ConfirmOpen}
         preventClose={gate1Approving}
