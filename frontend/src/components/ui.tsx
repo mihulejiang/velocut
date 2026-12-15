@@ -188,16 +188,21 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const disabled = items.every((item) => item.disabled);
 
   useEffect(() => {
     if (!open) return;
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
     const onPointerDown = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown);
     rootRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  }, [open, disabled]);
 
   const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const enabled = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
@@ -224,12 +229,13 @@ export function MoreMenu({ label, items }: { label: string; items: MoreMenuItem[
         type="button"
         aria-label={label}
         title={label}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          'inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer',
+          'inline-flex size-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
           open && 'bg-(--text-primary)/8 text-[var(--text-primary)]'
         )}
       >

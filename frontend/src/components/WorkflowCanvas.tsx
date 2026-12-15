@@ -383,12 +383,20 @@ function CanvasDock({
 }) {
   const { fitView, zoomIn, zoomOut } = useReactFlow();
   return (
-    <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-1 rounded-full glass-panel px-2 py-1.5">
+    <div
+      aria-label="画布操作"
+      role="group"
+      className={cn(
+        'pointer-events-auto fixed bottom-4 left-1/2 z-20 flex w-max -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-full glass-panel px-2 py-1.5 xl:gap-1',
+        import.meta.env.VITE_DEMO === 'true' && 'max-xl:bottom-14'
+      )}
+    >
       <button
         type="button"
         onClick={() => zoomOut({ duration: zoomDuration(200) })}
         aria-label="缩小画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        title="缩小画布"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         <ZoomOut className="size-3.5" />
       </button>
@@ -396,7 +404,8 @@ function CanvasDock({
         type="button"
         onClick={() => zoomIn({ duration: zoomDuration(200) })}
         aria-label="放大画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        title="放大画布"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         <ZoomIn className="size-3.5" />
       </button>
@@ -404,47 +413,44 @@ function CanvasDock({
         type="button"
         onClick={() => fitView({ ...FIT_VIEW, duration: zoomDuration(300) })}
         aria-label="自适应画布"
-        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        title="自适应画布"
+        className="inline-flex size-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         <Maximize2 className="size-3.5" />
       </button>
 
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
 
-      <button
-        type="button"
-        disabled={isRunning || !hasEpisode}
-        onClick={() => onRunStage('stage1')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
-      >
-        阶段 1 · 体检分镜
-      </button>
-      <button
-        type="button"
-        disabled={isRunning || !hasEpisode}
-        onClick={() => onRunStage('stage2')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
-      >
-        阶段 2 · 预览 QA
-      </button>
-      <button
-        type="button"
-        disabled={isRunning || !hasEpisode}
-        onClick={() => onRunStage('stage3')}
-        className="rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
-      >
-        阶段 3 · 终版发布
-      </button>
+      {([
+        ['stage1', '阶段 1 · 体检分镜', Clapperboard],
+        ['stage2', '阶段 2 · 预览 QA', Film],
+        ['stage3', '阶段 3 · 终版发布', ShieldCheck],
+      ] as const).map(([mode, label, Icon]) => (
+        <button
+          key={mode}
+          type="button"
+          disabled={isRunning || !hasEpisode}
+          aria-label={label}
+          title={label}
+          onClick={() => onRunStage(mode)}
+          className="inline-flex items-center justify-center rounded-full px-1.5 py-1 text-meta font-medium text-[var(--text-secondary)] transition-colors enabled:cursor-pointer enabled:hover:bg-(--text-primary)/8 enabled:hover:text-[var(--text-primary)] disabled:opacity-40 max-lg:size-7 xl:px-2.5"
+        >
+          <Icon className="size-3.5 lg:hidden" />
+          <span className="hidden lg:inline">{label}</span>
+        </button>
+      ))}
 
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
 
       <button
         type="button"
         onClick={onToggleLogs}
-        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition cursor-pointer"
+        aria-label="日志"
+        title="显示或收起日志"
+        className="inline-flex items-center gap-1.5 rounded-full px-1.5 py-1 text-meta xl:px-2.5 font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/8 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         <Terminal className="size-3.5 text-[var(--text-secondary)]" />
-        <span>日志</span>
+        <span className="hidden lg:inline">日志</span>
         {logsCount > 0 && <span className="tabular-nums rounded-full bg-(--text-primary)/10 px-1.5 text-xs">{logsCount}</span>}
       </button>
     </div>

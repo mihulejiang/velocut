@@ -201,6 +201,11 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 
 ## Layout
 
+**工作台外壳**
+
+- 视图切换水平居中，模式标签不遮挡。环境版本移入“关于 / 环境”，删除期次放在选择器旁的更多菜单末尾，用危险色标明后果，保留原确认流程。
+- 1024×700 下顶栏与底栏不重叠、不换行，紧凑时图标按钮保留提示与可访问名称。更窄窗口为预览区保留最小高度。
+
 **节点画布**
 
 - 单行从左到右排列原始素材、上下叠放的体检与音乐、分镜、闸门 1、渲染、QA 与闸门 2。第二轮的两行布局曾解决缩放问题，但跨行连线过长，改用紧凑节点让视线顺着流程移动。
@@ -264,7 +269,7 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
   - 字重统一 500（`font-medium`）。
   - 次要按钮一律用 `ui.tsx` 的 `SecondaryButton`，不在 className 里手写 `surface-muted` 底加边框的组合。尺寸三档：`md`（13px，默认高 30px）、`sm`（12px）、`xs`（12px，更紧凑）；调用处只传布局类（`w-full`、`shrink-0`、块状按钮的纵向内边距）。
 - **选择器**：一律使用 `ui.tsx` 的 `Select` 组件，不直接写裸 `<select>`。组件内部仍是原生 select，以保留键盘操作和读屏行为；外观由 `.studio-select` 统一定义（30px 高、13px 字、`surface-muted` 底、8px 圆角、橙色焦点环）。调用处只传布局类（宽度、`flex-1`、`min-w-0`、截断、等宽字体）。放在网格里时，列宽用 `minmax(0,1fr)`，否则长选项会把下拉框撑出容器。选项来自会增长的数据（期次、VeloTrace 活动、BGM、成片、原片、HUD 皮肤）时，用 `SelectOptions` 渲染：超过 7 项且能分出至少两组时自动改成原生 `optgroup` 分组，组名带数量；不满足条件时保持平铺。分组依据：期次和 VeloTrace 活动按年月，BGM 按场景，成片按类型（终版、预览、竖版、其他），原片按素材评级（高光、备选、建议跳过、未评级），HUD 皮肤按画幅。用分组而不加搜索框，是为了保留原生下拉的键盘操作和读屏行为。
-- **更多菜单**：卡片只露出一个常驻主操作（镜头卡片是“预览原片”），其余收进 `MoreMenu`。菜单支持方向键移动、Escape 关闭并把焦点还给触发按钮；Escape 只关菜单，不会连带关闭外层抽屉。删除放在菜单最后，用红色文字标明“可撤销”，不弹确认框。
+- **更多菜单**：卡片只露出一个常驻主操作（镜头卡片是“预览原片”），其余收进 `MoreMenu`。菜单支持方向键移动、Escape 关闭并把焦点还给触发按钮；Escape 只关菜单，不会连带关闭外层抽屉。删除放在菜单最后。可撤销的镜头删除以红色标明“可撤销”，不弹确认框；期次删除仍须确认。
 - **状态徽章**：只有 `badge-success`、`badge-warning`、`badge-danger` 和中性徽章四种；背景用对应颜色 12% 左右的透明度。徽章文字一律不换行（`whitespace-nowrap shrink-0`）。素材评级：高光用成功色，备选用中性，建议跳过用警告色（不用危险色）。
 - **类名合并**：`cn()` 已经登记项目自定义的字号类 `text-micro`、`text-meta`、`text-item`、`text-metric`。新增自定义字号时也要登记，否则 tailwind-merge 会把它当成文字颜色删掉；“备选 58”被挤成竖排就是这个原因。
 - **闸门审批**：批准前先汇总本次要放行的内容（镜头数、时长、BGM、HUD 开关）；能撤销的步骤优先提供撤销，不用确认弹窗打断；渲染终版这类不可逆、耗时的操作必须二次确认：终版渲染按钮会先弹出确认框，汇总输出规格、两道闸门的状态和 HUD 设置，默认焦点在“取消”上。
@@ -291,21 +296,21 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 
 基数于 2026-12-14 在 `main@fe5b6b0` 的 `frontend/src` 上统计（只统计 `.ts` / `.tsx`，不含 `index.css`）。迁移期间这些数字**只降不升**。
 
-| 指标 | 基数 | 第一轮后 | 第三轮后 | 目标 | 统计命令（在 `frontend/src` 下执行） |
-| --- | --- | --- | --- | --- | --- |
-| 组件内硬编码 hex | 24 | 12 | 12 | 只剩例外 | `grep -rEo '#[0-9a-fA-F]{6}\b\|#[0-9a-fA-F]{3}\b' --include='*.ts' --include='*.tsx' . \| wc -l` |
-| 组件内 `rgb()` / `rgba()` | 11 | 0 | 0 | 0 | `grep -rEo 'rgba?\(' --include='*.tsx' . \| wc -l` |
-| `accent-cyan` 引用 | 206 | 0 | 0 | 0（数据色改用 `--data-*`） | `grep -rEo 'accent-cyan' --include='*.ts' --include='*.tsx' . \| wc -l` |
-| `accent-violet` 引用 | 24 | 0 | 0 | 0（踏频改用 `--data-cadence`） | 同上，换成 `accent-violet` |
-| `accent-orange` 引用 | 101 | 174 | 178 | — | 只作对照，不设目标 |
-| `ui.tsx` 以外的裸 `<select>` | 23 | 23 | 0 | 0 | `grep -rE '<select' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
-| 状态色实心按钮 | 15 | 15 | 0 | 0 | 人工核对：`bg-(--accent-emerald\|amber\|rose)` 作为按钮底色 |
-| SVG 小于 11 的 `fontSize` | 3 | 3 | 0 | 0 | `grep -rEo 'fontSize="([0-9]\|10)"' --include='*.tsx' . \| wc -l` |
-| `font-semibold` / `font-bold` | 21 | 21 | 0 | 只留主数字 | `grep -rEo 'font-(semibold\|bold\|extrabold)' --include='*.tsx' . \| wc -l` |
-| 自定义阴影或发光 | 14 | 10 | 10 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
-| 小于 11px 的字号 | 1 | 1 | 0 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
-| `ui.tsx` 以外手写的次要按钮样式 | — | — | 25 | 0（第五轮后 0） | `grep -rE 'className="[^"]*border-\[var\(--border-default\)\][^"]*bg-\[var\(--surface-3\)\]' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
-| `text-micro` 引用 | 201（第五轮后） | — | — | ≤100 | `grep -rEo 'text-micro' --include='*.tsx' . \| wc -l` |
+| 指标 | 基数 | 第一轮后 | 第三轮后 | 第 11 轮后 | 目标 | 统计命令（在 `frontend/src` 下执行） |
+| --- | --- | --- | --- | --- | --- | --- |
+| 组件内硬编码 hex | 24 | 12 | 12 | 12 | 只剩例外 | `grep -rEo '#[0-9a-fA-F]{6}\b\|#[0-9a-fA-F]{3}\b' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| 组件内 `rgb()` / `rgba()` | 11 | 0 | 0 | 0 | 0 | `grep -rEo 'rgba?\(' --include='*.tsx' . \| wc -l` |
+| `accent-cyan` 引用 | 206 | 0 | 0 | 0 | 0（数据色改用 `--data-*`） | `grep -rEo 'accent-cyan' --include='*.ts' --include='*.tsx' . \| wc -l` |
+| `accent-violet` 引用 | 24 | 0 | 0 | 0 | 0（踏频改用 `--data-cadence`） | 同上，换成 `accent-violet` |
+| `accent-orange` 引用 | 101 | 174 | 178 | 154 | — | 只作对照，不设目标 |
+| `ui.tsx` 以外的裸 `<select>` | 23 | 23 | 0 | 0 | 0 | `grep -rE '<select' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
+| 状态色实心按钮 | 15 | 15 | 0 | 0 | 0 | 人工核对：`bg-(--accent-emerald\|amber\|rose)` 作为按钮底色 |
+| SVG 小于 11 的 `fontSize` | 3 | 3 | 0 | 0 | 0 | `grep -rEo 'fontSize="([0-9]\|10)"' --include='*.tsx' . \| wc -l` |
+| `font-semibold` / `font-bold` | 21 | 21 | 0 | 0 | 只留主数字 | `grep -rEo 'font-(semibold\|bold\|extrabold)' --include='*.tsx' . \| wc -l` |
+| 自定义阴影或发光 | 14 | 10 | 10 | 0 | 只留浮层阴影 | `grep -rEo 'shadow-\[\|drop-shadow\|glow' --include='*.tsx' . \| wc -l` |
+| 小于 11px 的字号 | 1 | 1 | 0 | 0 | 0 | `grep -rEo 'text-\[(9\|10\|10\.5)px\]' --include='*.tsx' . \| wc -l` |
+| `ui.tsx` 以外手写的次要按钮样式 | — | — | 25 | 0 | 0（第五轮后 0） | `grep -rE 'className="[^"]*border-\[var\(--border-default\)\][^"]*bg-\[var\(--surface-3\)\]' --include='*.tsx' . \| grep -v components/ui.tsx \| wc -l` |
+| `text-micro` 引用 | 201（第五轮后） | — | — | 19 | ≤100 | `grep -rEo 'text-micro' --include='*.tsx' . \| wc -l` |
 
 第二轮只改布局和节点卡片，表中各项计数不变（`accent-orange` 引用从 174 降到 167）。
 
@@ -352,3 +357,4 @@ VeloCut 要做的事只有一件：把一堆骑行原片变成一部成片，其
 - 2026-12-14：第7轮，用刻度、误差形状和速度轨对齐声画，评论可定位到帧。明确预览周边中性与亮度选择的依据。
 - 2026-12-14：第8轮，把调色、HUD、音频、导出拆为页签，用折叠组和单行镜头减少滚动，补充数字微调交互。
 - 2026-12-14：第9轮，定义可打断的抽屉、折叠和视图过渡，减少高频操作干扰并适配减少动态效果偏好。
+- 2026-12-14：第11轮，收起环境信息和期次删除操作，给居中的视图切换与窄窗口播放器留足空间。

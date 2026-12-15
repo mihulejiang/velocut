@@ -19,7 +19,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import { cn, monthGroup, SecondaryButton, Select, SelectOptions, StudioDialog } from './components/ui';
+import { cn, monthGroup, MoreMenu, SecondaryButton, Select, SelectOptions, StudioDialog } from './components/ui';
 import type {
   BgmTrack,
   CanvasNodeKey,
@@ -364,12 +364,12 @@ export default function App() {
       {/* ====================================================================
           Ultra-clean Floating Top Bar (48px)
           ==================================================================== */}
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3 backdrop-blur-xl">
+      <header className="z-40 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-glass-strong)] px-3 backdrop-blur-xl sm:h-12 max-sm:grid-cols-1 max-sm:gap-1 max-sm:py-1">
         {/* Left: Brand & Episode Picker */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <VeloCutLogo className="size-7 shrink-0 rounded-lg" />
-            <h1 className="text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
+            <h1 className="max-xl:sr-only text-item font-medium tracking-tight text-[var(--text-primary)] whitespace-nowrap">VeloCut</h1>
           </div>
 
           <span className="h-4 w-px bg-[var(--border-default)] shrink-0" aria-hidden="true" />
@@ -382,7 +382,8 @@ export default function App() {
               setSelectedNode(null);
               setCurrentName(e.target.value);
             }}
-            className="max-w-[190px] whitespace-nowrap truncate"
+            title={currentName}
+            className="min-w-0 max-w-[190px] flex-1 truncate"
           >
             {episodes.length === 0 ? (
               <option value="">暂无期次</option>
@@ -396,53 +397,51 @@ export default function App() {
             )}
           </Select>
 
-          <button
-            type="button"
-            onClick={() => setNewEpOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-orange)] transition cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <Plus className="size-3.5 text-[var(--accent-orange)]" />
-            新建
-          </button>
-
           {currentName && (
-            <>
-              <button
-                type="button"
-                disabled={isRunning}
-                aria-label="重命名当前期次"
-                title={isRunning ? '任务运行中，暂不可重命名' : '重命名当前期次'}
-                onClick={() => {
-                  setRenameValue(currentName);
-                  setRenameEpOpen(true);
-                }}
-                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-[var(--border-strong)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
-              >
-                <Pencil className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={isRunning}
-                aria-label="删除当前期次"
-                title={isRunning ? '任务运行中，暂不可删除' : '删除期次（移至系统废纸篓，绝不删除原始素材）'}
-                onClick={() => setDeleteEpOpen(true)}
-                className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--text-secondary)] enabled:hover:border-(--accent-rose)/60 enabled:hover:text-(--accent-rose-text) disabled:opacity-40 transition enabled:cursor-pointer shrink-0"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </>
+            <MoreMenu
+              label="期次更多操作"
+              items={[
+                {
+                  label: '重命名当前期次',
+                  icon: <Pencil />,
+                  disabled: isRunning,
+                  onSelect: () => {
+                    setRenameValue(currentName);
+                    setRenameEpOpen(true);
+                  },
+                },
+                {
+                  label: '删除期次（移至废纸篓）',
+                  icon: <Trash2 />,
+                  danger: true,
+                  disabled: isRunning,
+                  onSelect: () => setDeleteEpOpen(true),
+                },
+              ]}
+            />
           )}
+
+          <SecondaryButton
+            aria-label="新建期次"
+            title="新建期次"
+            onClick={() => setNewEpOpen(true)}
+            className="shrink-0 whitespace-nowrap px-2"
+          >
+            <Plus className="size-3.5" />
+            <span className="hidden lg:inline">新建</span>
+          </SecondaryButton>
 
           {episode && (
             <button
               type="button"
               onClick={() => setModeModalOpen(true)}
-              title="切换本期骑行视频模式（6 大模式）"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-(--text-primary)/5 transition cursor-pointer shrink-0 whitespace-nowrap"
+              aria-label="切换本期骑行视频模式"
+              title={`切换本期骑行视频模式（${episode.video_mode_meta?.short_name || 'SAFA 高光'}）`}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-(--text-primary)/5 max-w-36 shrink-0 whitespace-nowrap px-2 py-1 text-meta font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
               <Sparkles className="size-3 text-[var(--text-secondary)] shrink-0" />
-              <span>{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
-              <span className="hidden 2xl:inline text-micro text-[var(--text-secondary)]">
+              <span className="hidden truncate lg:inline">{episode.video_mode_meta?.short_name || 'SAFA 高光'}</span>
+              <span className="hidden 2xl:inline text-xs tabular-nums text-[var(--text-secondary)]">
                 · {episode.video_mode_meta?.aspect || '16:9'}
               </span>
             </button>
@@ -452,41 +451,45 @@ export default function App() {
         {/* Center: View Mode Segmented Switch */}
         <nav
           aria-label="工作台主视图"
-          className="flex items-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5 shrink-0"
+          className="flex items-center justify-self-center rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] p-0.5"
         >
           <button
             type="button"
             onClick={() => switchView('canvas')}
+            aria-label="节点画布"
+            title="节点画布"
             aria-pressed={viewMode === 'canvas'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition cursor-pointer',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-meta font-medium whitespace-nowrap transition-colors cursor-pointer',
               viewMode === 'canvas'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             )}
           >
-            <Workflow className="size-3.5 text-[var(--text-secondary)] shrink-0" />
-            节点画布
+            <Workflow className="size-3.5 shrink-0" />
+            <span className="sm:max-lg:hidden">节点画布</span>
           </button>
           <button
             type="button"
             disabled={!currentName}
             onClick={() => switchView('timeline')}
+            aria-label="影院时间线"
+            title="影院时间线"
             aria-pressed={viewMode === 'timeline'}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition enabled:cursor-pointer disabled:opacity-40',
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-meta font-medium whitespace-nowrap transition-colors enabled:cursor-pointer disabled:opacity-40',
               viewMode === 'timeline'
-                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] shadow-sm ring-1 ring-(--text-primary)/10'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)] ring-1 ring-(--text-primary)/10'
                 : 'text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)]'
             )}
           >
-            <Layers className="size-3.5 text-[var(--accent-orange)] shrink-0" />
-            影院时间线
+            <Layers className="size-3.5 shrink-0" />
+            <span className="sm:max-lg:hidden">影院时间线</span>
           </button>
         </nav>
 
         {/* Right: Primary Orchestrator CTA + AI Handoff + Engine Pill */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex min-w-0 items-center justify-self-end gap-1.5 max-sm:justify-self-center">
           {currentName && (
             <button
               type="button"
@@ -504,11 +507,12 @@ export default function App() {
                   toast(e.message, 'err');
                 }
               }}
+              aria-label="AI 编导交接包"
               title="一键生成并复制 AI 编导交接包，可粘贴进 Antigravity / Claude / ChatGPT 继续审片剪辑"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-1)] px-2 py-1.5 text-meta font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
             >
               <ClipboardCopy className="size-3 text-[var(--text-secondary)] shrink-0" />
-              <span className="hidden lg:inline">AI 交接包</span>
+              <span className="hidden xl:inline">AI 交接包</span>
             </button>
           )}
 
@@ -553,39 +557,40 @@ export default function App() {
                   setCancelling(false);
                 }
               }}
+              aria-label="中止当前任务"
               title="中止当前运行中的多智能体任务"
-              className="inline-flex items-center gap-1 rounded-full border border-(--accent-rose)/45 bg-(--accent-rose)/15 px-2.5 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/25 disabled:opacity-50 transition cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full border border-(--accent-rose)/45 bg-(--accent-rose)/15 px-2 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/25 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Square className="size-3 fill-current" />
-              <span>中止</span>
+              <span className="hidden lg:inline">中止</span>
             </button>
           )}
 
           {/* Engine Status Popover */}
           <button
             type="button"
-            {...({ popovertarget: 'velocut-env-popover' } as any)}
-            className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+            popoverTarget="velocut-env-popover"
+            aria-label="关于 / 环境"
+            title="关于 / 环境"
+            className="relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
-            <span className={cn('size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
-            <Cpu className="size-3" />
-            <span className="tabular-nums">
-              FFmpeg {env.ffmpeg_version || '—'} · Py {env.python_version || '—'}
-            </span>
+            <Cpu className="size-3.5" />
+            <span className={cn('absolute right-0.5 top-0.5 size-1.5 rounded-full', sseConnected ? 'bg-(--accent-emerald)' : 'bg-(--accent-amber)')} />
           </button>
           <div
             id="velocut-env-popover"
-            {...({ popover: 'auto' } as any)}
-            className="glass-panel rounded-2xl p-4 text-xs text-[var(--text-primary)] w-80 m-auto"
+            popover="auto"
+            aria-label="关于 / 环境"
+            className="glass-panel m-auto w-80 max-w-[92vw] rounded-2xl p-4 text-[var(--text-primary)]"
           >
-            <div className="font-medium mb-2.5">本地渲染引擎 & 红线策略</div>
-            <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-xs">
+            <h2 className="mb-2.5 text-base font-medium">本地渲染引擎与红线策略</h2>
+            <dl className="grid grid-cols-[90px_minmax(0,1fr)] gap-y-1.5 break-words text-meta">
               <dt className="text-[var(--text-muted)]">FFmpeg</dt>
               <dd className="tabular-nums">{env.ffmpeg_version || '—'}</dd>
               <dt className="text-[var(--text-muted)]">Python</dt>
               <dd className="tabular-nums">{env.python_version || '—'}</dd>
               <dt className="text-[var(--text-muted)]">硬件编码</dt>
-              <dd className="tabular-nums truncate">{(env.encoders || []).join(', ') || '—'}</dd>
+              <dd className="tabular-nums">{(env.encoders || []).join(', ') || '—'}</dd>
               <dt className="text-[var(--text-muted)]">SSE 状态</dt>
               <dd className={sseConnected ? 'text-(--accent-emerald-text)' : 'text-(--accent-amber-text)'}>{sseConnected ? '实时已连接' : '重连中'}</dd>
               <dt className="text-[var(--text-muted)]">假 ND 策略</dt>
@@ -598,7 +603,8 @@ export default function App() {
             disabled={!currentName}
             onClick={() => currentName && loadEpisodeDetail(currentName)}
             aria-label="刷新数据"
-            className="inline-flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition enabled:cursor-pointer"
+            title="刷新数据"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] enabled:hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors enabled:cursor-pointer"
           >
             <RefreshCw className="size-3.5" />
           </button>
@@ -622,7 +628,7 @@ export default function App() {
                   <h2 className="text-xl font-medium tracking-tight text-[var(--text-primary)]">
                     欢迎使用 VeloCut 骑行剪辑工作台
                   </h2>
-                  <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                  <p className="text-meta leading-relaxed text-[var(--text-secondary)]">
                     本地只读引用骑行原片，不复制、不改动源文件；全程锁定 1.0x 原速、通透 HDR 与真实遥测 HUD。
                   </p>
                 </div>
@@ -638,9 +644,9 @@ export default function App() {
                     key={step}
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]/80 p-3 space-y-1"
                   >
-                    <div className="tabular-nums text-micro font-medium text-[var(--text-muted)]">{step}</div>
-                    <div className="text-xs font-medium text-[var(--text-primary)]">{title}</div>
-                    <p className="text-micro leading-relaxed text-[var(--text-muted)]">{desc}</p>
+                    <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">{step}</div>
+                    <div className="text-sm font-medium text-[var(--text-primary)]">{title}</div>
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">{desc}</p>
                   </li>
                 ))}
               </ol>
@@ -649,12 +655,12 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setNewEpOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-sm font-medium text-[var(--on-accent-orange)] hover:brightness-110 transition cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-full bg-(--accent-orange) px-6 py-2.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) transition-colors cursor-pointer"
                 >
                   <Plus className="size-4" />
                   新建第一期骑行 Vlog
                 </button>
-                <span className="tabular-nums text-micro text-[var(--text-muted)]">
+                <span className="tabular-nums text-xs text-[var(--text-muted)]">
                   FFmpeg {env.ffmpeg_version || '检测中'} · Python {env.python_version || '检测中'} · {sseConnected ? '本地引擎就绪' : '正在连接本地引擎'}
                 </span>
               </div>
@@ -774,10 +780,10 @@ export default function App() {
             className="glass-panel fixed bottom-16 left-4 z-30 flex h-64 w-[min(560px,calc(100vw-32px))] flex-col rounded-2xl overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2">
-              <div className="flex items-center gap-2 text-xs font-medium">
+              <div className="flex items-center gap-2 text-base font-medium">
                 <Terminal className="size-3.5 text-[var(--text-secondary)]" />
                 <span>多智能体实时日志流 (SSE)</span>
-                <span className="tabular-nums text-micro text-[var(--text-muted)]">{logs.length} 条</span>
+                <span className="tabular-nums text-xs text-[var(--text-muted)]">{logs.length} 条</span>
               </div>
               <div className="flex items-center gap-1">
                 <button
@@ -802,7 +808,7 @@ export default function App() {
               role="region"
               aria-label="执行日志内容"
               tabIndex={0}
-              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed m-0"
+              className="studio-scroll flex-1 overflow-y-auto p-3 font-mono text-xs tabular-nums leading-relaxed m-0"
             >
               <code>
                 {logs.length === 0 ? (
@@ -887,7 +893,7 @@ export default function App() {
               data-dialog-autofocus
               disabled={gate1Approving}
               onClick={() => setGate1ConfirmOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
@@ -911,7 +917,7 @@ export default function App() {
                   setGate1Approving(false);
                 }
               }}
-              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] hover:bg-(--accent-orange-bright) disabled:opacity-50 cursor-pointer"
             >
               {gate1Approving ? '批准中…' : '确认批准分镜单'}
             </button>
@@ -963,7 +969,7 @@ export default function App() {
             }
           }}
         >
-          <label className="block space-y-1 text-xs">
+          <label className="block space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">期次名称 *</span>
             <input
               required
@@ -971,10 +977,10 @@ export default function App() {
               value={newEpForm.name}
               onChange={(e) => setNewEpForm({ ...newEpForm, name: e.target.value })}
               placeholder="2026-11-28_山路拉练"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta"
             />
           </label>
-          <div className="space-y-1 text-xs">
+          <div className="space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">只读原片目录绝对路径 *</span>
             <div className="flex gap-1.5">
               <input
@@ -984,7 +990,7 @@ export default function App() {
                 value={newEpForm.raw_dir}
                 onChange={(e) => setNewEpForm({ ...newEpForm, raw_dir: e.target.value })}
                 placeholder="/Users/.../Bike Video/20261128/原片"
-                className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+                className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
               />
               {desktopBridge?.pickDirectory && (
                 <button
@@ -996,7 +1002,7 @@ export default function App() {
                     });
                     if (picked) setNewEpForm((f) => ({ ...f, raw_dir: picked }));
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
                 >
                   <FolderOpen className="size-3.5" />
                   浏览…
@@ -1004,7 +1010,7 @@ export default function App() {
               )}
             </div>
           </div>
-          <div className="space-y-1.5 text-xs">
+          <div className="space-y-1.5 text-meta">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-secondary)]">
                 可选：VeloTrace 骑行活动
@@ -1017,7 +1023,7 @@ export default function App() {
                   type="button"
                   disabled={vtRecentLoading}
                   onClick={() => void loadVelotraceRecent()}
-                  className="inline-flex items-center gap-1 text-micro text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-meta font-medium text-(--accent-orange-text) hover:underline disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={cn('size-3', vtRecentLoading && 'animate-spin')} />
                   刷新活动列表
@@ -1070,7 +1076,7 @@ export default function App() {
                   />
                 </Select>
                 {vtRecentError && (
-                  <div className="text-micro text-[var(--text-muted)] truncate" title={vtRecentError}>
+                  <div className="text-xs text-[var(--text-muted)] truncate" title={vtRecentError}>
                     提示：{vtRecentError}
                   </div>
                 )}
@@ -1085,7 +1091,7 @@ export default function App() {
                 setNewEpForm({ ...newEpForm, velotrace_activity: e.target.value });
               }}
               placeholder="或手工粘贴活动 ID / http://localhost:8080/activity/…"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
             />
             {velotracePreview && (
               <span className="block text-xs text-[var(--text-muted)]">
@@ -1096,7 +1102,7 @@ export default function App() {
             )}
           </div>
           {!(newEpForm.velotrace_activity.trim() && velotraceStatus?.import_configured) && (
-            <div className="space-y-1 text-xs">
+            <div className="space-y-1 text-meta">
               <span className="text-[var(--text-secondary)]">可选 .fit / .gpx 码表轨迹路径</span>
               <div className="flex gap-1.5">
                 <input
@@ -1105,7 +1111,7 @@ export default function App() {
                   value={newEpForm.telemetry_file}
                   onChange={(e) => setNewEpForm({ ...newEpForm, telemetry_file: e.target.value })}
                   placeholder="/Users/.../ride.fit"
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-xs"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 font-mono text-meta"
                 />
                 {desktopBridge?.pickFile && (
                   <button
@@ -1118,7 +1124,7 @@ export default function App() {
                       });
                       if (picked) setNewEpForm((f) => ({ ...f, telemetry_file: picked }));
                     }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0 cursor-pointer"
                   >
                     <FolderOpen className="size-3.5" />
                     浏览…
@@ -1127,7 +1133,7 @@ export default function App() {
               </div>
             </div>
           )}
-          <div className="space-y-1.5 text-xs">
+          <div className="space-y-1.5 text-meta">
             <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
             <div className="grid grid-cols-2 gap-1.5">
               {videoModes.map((m) => {
@@ -1145,25 +1151,25 @@ export default function App() {
                       })
                     }
                     className={cn(
-                      'rounded-xl border p-2 text-start transition cursor-pointer',
+                      'rounded-xl border p-2 text-start transition-colors cursor-pointer',
                       active
                         ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12'
                         : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
                     )}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
-                      <span className="rounded-full bg-(--text-primary)/5 px-1.5 py-[1px] text-micro text-[var(--text-muted)] shrink-0">
+                      <span className="text-meta font-medium text-[var(--text-primary)] truncate">{m.short_name}</span>
+                      <span className="rounded-full bg-(--text-primary)/5 px-1.5 py-[1px] text-micro font-medium tabular-nums text-[var(--text-muted)] shrink-0">
                         {m.aspect}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-micro text-[var(--text-muted)] truncate">{m.badge}</div>
+                    <div className="mt-0.5 text-xs text-[var(--text-muted)] truncate">{m.badge}</div>
                   </button>
                 );
               })}
             </div>
           </div>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
+          <label className="flex items-center gap-2 text-meta cursor-pointer">
             <input
               type="checkbox"
               checked={newEpForm.use_hud}
@@ -1176,14 +1182,14 @@ export default function App() {
               type="button"
               disabled={creatingEp}
               onClick={() => setNewEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={creatingEp}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {creatingEp ? '创建中…' : '创建期次'}
             </button>
@@ -1224,7 +1230,7 @@ export default function App() {
             }
           }}
         >
-          <label className="block space-y-1 text-xs">
+          <label className="block space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">新期次名称 *</span>
             <input
               required
@@ -1233,7 +1239,7 @@ export default function App() {
               value={renameValue}
               onChange={(e) => setRenameValue(e.target.value)}
               placeholder="2026-12-10_新期次名"
-              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-xs"
+              className="w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-3 py-2 text-meta"
             />
           </label>
           <div className="flex justify-end gap-2">
@@ -1241,14 +1247,14 @@ export default function App() {
               type="button"
               disabled={epActionBusy}
               onClick={() => setRenameEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={epActionBusy || !renameValue.trim() || renameValue.trim() === currentName}
-              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-orange)] px-4 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '重命名中…' : '确认重命名'}
             </button>
@@ -1269,7 +1275,7 @@ export default function App() {
             <div className="font-medium text-(--accent-rose-text)">将移至系统废纸篓的目录：</div>
             <div className="font-mono text-[var(--text-primary)] break-all">episodes/{currentName}</div>
             {episode?.raw_dir && (
-              <div className="pt-1 text-micro text-[var(--text-secondary)]">
+              <div className="pt-1 text-xs text-[var(--text-secondary)]">
                 受保护外部原片目录（绝不触碰）：<span className="font-mono">{episode.raw_dir}</span>
               </div>
             )}
@@ -1280,7 +1286,7 @@ export default function App() {
               data-dialog-autofocus
               disabled={epActionBusy}
               onClick={() => setDeleteEpOpen(false)}
-              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer disabled:opacity-50"
             >
               取消
             </button>
@@ -1305,7 +1311,7 @@ export default function App() {
                   setEpActionBusy(false);
                 }
               }}
-              className="rounded-lg border border-(--accent-rose)/45 px-4 py-1.5 text-xs font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
+              className="rounded-lg border border-(--accent-rose)/45 px-4 py-1.5 text-meta font-medium text-(--accent-rose-text) hover:bg-(--accent-rose)/12 cursor-pointer disabled:opacity-50"
             >
               {epActionBusy ? '移入废纸篓中…' : '确认移至废纸篓'}
             </button>
@@ -1341,7 +1347,7 @@ export default function App() {
                     }
                   }}
                   className={cn(
-                    'rounded-xl border p-3 text-start transition cursor-pointer space-y-1.5',
+                    'rounded-xl border p-3 text-start transition-colors cursor-pointer space-y-1.5',
                     isCurrent
                       ? 'border-[var(--accent-orange)] bg-(--accent-orange)/12 ring-1 ring-(--accent-orange)/40'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-1)] hover:border-[var(--border-strong)]'
@@ -1349,15 +1355,15 @@ export default function App() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">{m.name}</span>
+                      <span className="text-meta font-medium text-[var(--text-primary)] truncate">{m.name}</span>
                       {isCurrent && <Check className="size-3.5 text-(--accent-orange-text) shrink-0" />}
                     </div>
-                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro text-[var(--text-secondary)] shrink-0">
+                    <span className="rounded-full border border-[var(--border-default)] bg-[var(--surface-0)] px-2 py-0.5 text-micro font-medium whitespace-nowrap text-[var(--text-secondary)] shrink-0">
                       {m.badge}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-2">{m.description}</p>
-                  <div className="flex flex-wrap gap-1.5 text-micro font-mono text-[var(--text-muted)] pt-0.5">
+                  <div className="flex flex-wrap gap-1.5 text-xs tabular-nums font-mono text-[var(--text-muted)] pt-0.5">
                     <span>默认 {m.default_duration_sec}s</span>
                     <span>· HUD: {m.hud_style}</span>
                     <span>· BGM {m.bgm_base_db}dB</span>
@@ -1369,7 +1375,7 @@ export default function App() {
               );
             })}
           </div>
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer pt-1">
+          <label className="flex items-center gap-2 text-meta text-[var(--text-secondary)] cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={applyModeHud}
@@ -1407,7 +1413,7 @@ export default function App() {
                     toast('请全选上方文本框手动复制', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent-orange)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-orange)] px-3.5 py-1.5 text-meta font-medium text-[var(--on-accent-orange)] cursor-pointer"
               >
                 <ClipboardCopy className="size-3.5" />
                 再次复制
@@ -1415,7 +1421,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setHandoffText(null)}
-                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-xs cursor-pointer"
+                className="rounded-lg border border-[var(--border-default)] px-3.5 py-1.5 text-meta font-medium cursor-pointer"
               >
                 关闭
               </button>
@@ -1433,7 +1439,7 @@ export default function App() {
       >
         {lightbox && (
           <div className="space-y-3">
-            <div className="relative flex items-center justify-center rounded-xl bg-black overflow-hidden">
+            <div className="relative flex items-center justify-center rounded-xl bg-[var(--preview-surround)] overflow-hidden">
               <img
                 src={lightbox.items[lightbox.index].url}
                 alt={lightbox.items[lightbox.index].title}
@@ -1449,7 +1455,7 @@ export default function App() {
                   onClick={() =>
                     setLightbox({ ...lightbox, index: (lightbox.index - 1 + lightbox.items.length) % lightbox.items.length })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-meta font-medium cursor-pointer"
                 >
                   <ChevronLeft className="size-4" />
                   上一张
@@ -1460,7 +1466,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setLightbox({ ...lightbox, index: (lightbox.index + 1) % lightbox.items.length })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-meta font-medium cursor-pointer"
                 >
                   下一张
                   <ChevronRight className="size-4" />
@@ -1481,7 +1487,7 @@ export default function App() {
           <div
             key={t.id}
             className={cn(
-              'glass-panel rounded-full px-4 py-1.5 text-xs font-medium shadow-xl',
+              'glass-panel rounded-full px-4 py-1.5 text-meta font-medium',
               t.type === 'ok'
                 ? 'border-(--accent-emerald)/40 text-(--accent-emerald-text)'
                 : t.type === 'err'
