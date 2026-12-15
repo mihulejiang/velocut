@@ -123,8 +123,9 @@ def _resolve_font(
             "/System/Library/Fonts/SFNSMono.ttf",
             fonts_cfg.get("fallback"),
         ],
+        "cjk": [fonts_cfg.get("cjk"), "/System/Library/Fonts/STHeiti Medium.ttc"],
     }.get(role, [fonts_cfg.get("fallback"), "/System/Library/Fonts/HelveticaNeue.ttc"])
-    order = [*order, *system_font_candidates(role if role in ("primary", "mono") else "label")]
+    order = [*order, *system_font_candidates(role)]
 
     key = (role, int(size), int(ttc_index))
     if key in _FONT_CACHE:
@@ -399,6 +400,7 @@ def _draw_graded_elevation_widget(
     box_h: int,
     accent: tuple[int, int, int, int],
     show_backdrop: bool = True,
+    segment_profile: dict[str, Any] | None = None,
 ) -> Image.Image:
     """2x 超采样绘制彩色坡度分级海拔剖面图（环法 Velon / 放坡落差风格）。"""
     ss = 2
@@ -445,9 +447,15 @@ def _draw_graded_elevation_widget(
     base_y = sh - pad_bot
     for i in range(n - 1):
         de = elev_series[i + 1] - elev_series[i]
-        # 归一化视觉坡度估算（兼容 60-80 采样点）
-        pseudo_grade = (de / max(1.5, espan * 0.08)) * 6.0
-        seg_col = _grade_accent_color(pseudo_grade)
+        if segment_profile:
+            if any(lo <= (i + 0.5) / (n - 1) < hi for lo, hi in segment_profile["gaps"]):
+                if i % 6 < 3:
+                    draw.line([pts[i], pts[i + 1]], fill=(255, 255, 255, 155), width=2)
+                continue
+            grade = de * (n - 1) * 100 / segment_profile["distance_m"]
+        else:
+            grade = (de / max(1.5, espan * 0.08)) * 6.0
+        seg_col = _grade_accent_color(grade)
         poly = [(pts[i][0], base_y), pts[i], pts[i + 1], (pts[i + 1][0], base_y)]
         if i < cur_idx:
             draw.polygon(poly, fill=(seg_col[0], seg_col[1], seg_col[2], 82))
@@ -458,6 +466,12 @@ def _draw_graded_elevation_widget(
 
     # 当前游标竖线与发光点
     cx, cy = pts[cur_idx]
+    if segment_profile:
+        for lo, hi in segment_profile["gaps"]:
+            for ratio in (lo, hi):
+                x = pad_x + ratio * usable_w
+                draw.line([(x - 3, base_y + 4), (x + 3, base_y - 6)], fill=(255, 255, 255, 235), width=3)
+        cx = pad_x + pr * usable_w
     draw.line([(cx, pad_top), (cx, base_y)], fill=(255, 255, 255, 125), width=2)
     r = max(6, sh // 16)
     draw.ellipse([(cx - r - 3, cy - r - 3), (cx + r + 3, cy + r + 3)], fill=(accent[0], accent[1], accent[2], 120))
@@ -1712,6 +1726,99 @@ def render_hud_theme_gallery(
     }
 
 
+def _elapsed(seconds: float) -> str:
+    minutes, sec = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return (f"{hours}:" if hours else "") + f"{minutes:02d}:{sec:02d}"
+
+
+def _segment_text(draw: ImageDraw.ImageDraw, text: str, x: float, y: float, size: float, max_width: float,
+                  cfg: dict, role: str = "mono", color: tuple = (250, 250, 248)) -> None:
+    font = _resolve_font(role, round(size), cfg)
+    length = draw.textlength(text, font=font)
+    if length > max_width:
+        font = _resolve_font(role, int(size * max_width / length), cfg)
+    draw.text((x, y), text, font=font, anchor="mm", fill=color, stroke_width=1, stroke_fill=(13, 15, 15))
+
+
+def segment_card_metrics(stats: dict) -> list[tuple[str, str]]:
+    """只使用同一份赛段统计，不带整程数据、估计功率或示例字段。"""
+    fields = [
+        ("用时", _elapsed(stats["duration_sec"])),
+        ("距离", f"{stats['distance_km']:.3f} km"),
+        ("爬升", f"{stats['ascent_m']:.1f} m"),
+        ("均坡", f"{stats['avg_grade_pct']:+.1f}%"),
+        ("均速", f"{stats['avg_speed_kmh']:.1f} km/h"),
+        ("爬升速度  VAM", f"{stats['vam']:.0f} m/h"),
+    ]
+    if stats.get("avg_hr") is not None:
+        fields.append(("平均心率", f"{stats['avg_hr']:g} bpm"))
+    if stats.get("avg_power") is not None:
+        fields.append(("平均功率", f"{stats['avg_power']:g} W"))
+    return fields
+
+
+def segment_scorecard(selection: dict, profile: dict, width: int, height: int) -> Image.Image:
+    cfg = load_hud_config()
+    image = Image.new("RGB", (width, height), (22, 24, 23))
+    draw = ImageDraw.Draw(image)
+    _segment_text(draw, selection["name"], width / 2, height * .16, height * .064, width * .85, cfg, "cjk")
+    chart = _draw_graded_elevation_widget(profile["elevation"], 1, int(width * .90), int(height * .21),
+                                          (255, 90, 31, 245), False, profile)
+    image.paste(chart, (int(width * .05), int(height * .23)), chart)
+    metrics = segment_card_metrics(selection["stats"])
+    cols = (len(metrics) + 1) // 2
+    for i, (label, value) in enumerate(metrics):
+        row, col = divmod(i, cols)
+        count = cols if row == 0 else len(metrics) - cols
+        cell = width * .86 / cols
+        x = width / 2 + (col + .5 - count / 2) * cell
+        y = height * (.53 + row * .20)
+        _segment_text(draw, label, x, y, height * .031, cell * .95, cfg, "cjk", (191, 194, 188))
+        _segment_text(draw, value, x, y + height * .075, height * .050, cell * .95, cfg)
+    return image
+
+
+def _segment_overlay(base: Image.Image, sample: dict, progress: float, profile: dict, cfg: dict) -> Image.Image:
+    image = base.copy()
+    w, h = image.size
+    chart = _draw_graded_elevation_widget(profile["elevation"], progress, int(w * .30), int(h * .13),
+                                          (255, 90, 31, 245), True, profile)
+    image.alpha_composite(chart, (int(w * .036), int(h * .825)))
+    dist = sample["remaining_m"]
+    fields = [
+        ("已用时间", _elapsed(sample["elapsed_sec"])),
+        ("剩余距离", f"{dist / 1000:.2f} km" if dist >= 1000 else f"{dist:.0f} m"),
+        ("剩余爬升", f"{sample['remaining_ascent_m']:.0f} m"),
+        ("坡度", f"{sample['grade_pct']:+.1f}%"),
+        ("速度  km/h", f"{sample['speed_kmh']:.1f}"),
+    ]
+    if sample.get("hr") is not None:
+        fields.append(("心率  bpm", str(sample["hr"])))
+    if sample.get("power") is not None:
+        fields.append(("功率  W", str(sample["power"])))
+    draw = ImageDraw.Draw(image)
+    cell = w * .62 / len(fields)
+    for i, (label, value) in enumerate(fields):
+        x = w * .35 + (i + .5) * cell
+        _segment_text(draw, label, x, h * .858, h * .024, cell * .94, cfg, "cjk", (222, 226, 220))
+        _segment_text(draw, value, x, h * .919, h * .039, cell * .94, cfg)
+    return image
+
+
+def _segment_pts(samples: list[dict], fps: int) -> str:
+    # 每镜起点可能不在 4Hz 网格上，按实际切点校正后再升帧，防止切到下一镜还显示上一镜进度。
+    ticks = fps * 4
+    expr = f"N*{fps}"
+    shift = 0
+    for i, entry in enumerate(samples):
+        delta = round(entry["t_timeline_sec"] * ticks) - i * fps - shift
+        if delta:
+            expr += f"{delta:+d}*gte(N,{i})"
+            shift += delta
+    return f"settb=1/{ticks},setpts='{expr}',fps={fps}"
+
+
 def render_hud_overlay_video(
     episode_name: str,
     telemetry_points: list[dict[str, Any]],
@@ -1725,6 +1832,7 @@ def render_hud_overlay_video(
     hud_scale: float | None = None,
     hud_opacity: float | None = None,
     progress_cb: Callable[[str, float], None] | None = None,
+    segment_profile: dict[str, Any] | None = None,
 ) -> Path:
     """高效渲染带 Alpha 通道的透明 HUD 视频（3s 平滑滤波 + 4Hz 遥测刷新 + ffmpeg 管道升帧至目标 fps）。"""
     ep_dir = get_episode_dir(episode_name)
@@ -1745,7 +1853,9 @@ def render_hud_overlay_video(
     if not timeline_samples:
         raise ValueError("timeline_samples 为空，无法渲染 HUD 透明视频层")
 
-    smoothed_samples = smooth_timeline_samples(timeline_samples, hud_fps=hud_fps, window_sec=smooth_sec)
+    smoothed_samples = timeline_samples if segment_profile else smooth_timeline_samples(
+        timeline_samples, hud_fps=hud_fps, window_sec=smooth_sec
+    )
 
     route_coords = [
         (float(p["lat"]), float(p["lon"]))
@@ -1776,6 +1886,8 @@ def render_hud_overlay_video(
         if theme == "safa_minimal"
         else Image.new("RGBA", (width, height), (0, 0, 0, 0))
     )
+    if segment_profile:
+        base_scrim = _build_bottom_scrim(width, height, .30, 220)
     blank_bytes = bytes(width * height * 4)
     total_steps = len(smoothed_samples)
 
@@ -1804,7 +1916,7 @@ def render_hud_overlay_video(
             "-i",
             "pipe:0",
             "-vf",
-            f"fps={fps}",
+            _segment_pts(smoothed_samples, fps) if segment_profile else f"fps={fps}",
             *codec_args,
             str(out_path),
         ]
@@ -1824,6 +1936,10 @@ def render_hud_overlay_video(
                         raise RuntimeError("任务已被用户中止")
                     if entry.get("hud_enabled", True) is False:
                         frame_bytes = blank_bytes
+                    elif segment_profile:
+                        frame_bytes = _segment_overlay(
+                            base_scrim, entry["sample"], entry["progress_ratio"], segment_profile, cfg
+                        ).tobytes()
                     else:
                         sample = entry.get("sample") or entry
                         pr = float(entry.get("progress_ratio", 0.0))

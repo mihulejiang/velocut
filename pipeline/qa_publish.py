@@ -723,7 +723,14 @@ def generate_publish_kit(
                 target_video = max(versions)[1]
                 break
 
+    climb = state.get("workflow") == "climb"
+    if climb and target_video:
+        # 爬坡只有片尾成绩卡。按目标版本的快照分章，不用总片长反推片头。
+        plan = (state.get("export_plans") or {}).get(target_video.name) or {}
+        source_shotlist = plan.get("shotlist") or source_shotlist
+        intro_offset_sec = 0.0
     shotlist = source_shotlist if source_shotlist is not None else load_shotlist(episode_name)[0]
+    selection = (shotlist or {}).get("segment") if climb else None
     shots = (shotlist or {}).get("shots", []) if isinstance(shotlist, dict) else []
     telemetry = load_json(ep_dir / "01_analysis" / "telemetry_summary.json", default=None)
 
@@ -762,6 +769,12 @@ def generate_publish_kit(
             seen_acts.add(act)
             t_in = float(s.get("timeline_in_sec", 0.0)) + eff_intro_offset
             chapters.append({"time_sec": round(t_in, 2), "timestamp": _format_timestamp(t_in), "title": act})
+    if selection and shots:
+        card_start = float(shots[-1]["timeline_out_sec"])
+        chapters = [
+            {"time_sec": 0.0, "timestamp": "00:00", "title": selection["name"]},
+            {"time_sec": card_start, "timestamp": _format_timestamp(card_start), "title": "赛段成绩卡"},
+        ]
     if not chapters:
         chapters.append({"time_sec": 0.0, "timestamp": "00:00", "title": "骑行正片"})
 
@@ -933,7 +946,15 @@ def generate_publish_kit(
             md_lines.extend(["", music_credit["attribution_text"]])
         return {"markdown_content": "\n".join(md_lines) + "\n", "music_credit": music_credit}
 
-    if tel_summary:
+    if selection:
+        st = selection["stats"]
+        md_lines.extend([
+            "", "## 三、赛段数据摘要",
+            f"- {selection['name']} · {st['distance_km']:g} km · 爬升 {st['ascent_m']:g} m · 均坡 {st['avg_grade_pct']:g}%",
+            f"- 用时 {st['duration_sec']:g} s · 均速 {st['avg_speed_kmh']:g} km/h · VAM {st['vam']:g} m/h",
+            f"- 素材覆盖 {selection['coverage_ratio']:.2%}",
+        ])
+    elif tel_summary:
         md_lines.extend(
             [
                 "",

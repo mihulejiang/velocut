@@ -381,6 +381,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
         data = load_json(state_path, default={})
         if isinstance(data, dict) and data:
             data.setdefault("workflow", "montage")
+            data.setdefault("segment", None)
             data.setdefault("derivatives", {"source_final": "", "items": []})
             data.setdefault("name", episode_name)
             data.setdefault("video_mode", "safa_cinema")
@@ -416,7 +417,7 @@ def get_episode_state(episode_name: str) -> dict[str, Any]:
             data.setdefault("workflow_runs", [])
             return data
 
-    return {"workflow": "montage", "derivatives": {"source_final": "", "items": []}, **_infer_legacy_episode_state(ep_dir)}
+    return {"workflow": "montage", "segment": None, "derivatives": {"source_final": "", "items": []}, **_infer_legacy_episode_state(ep_dir)}
 
 
 def save_episode_state(episode_name: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -485,6 +486,7 @@ def create_episode(
         "schema_version": 1,
         "name": name,
         "workflow": workflow,
+        "segment": None,
         "derivatives": {"source_final": "", "items": []},
         "disable_bgm": workflow == "climb",
         "video_mode": eff_mode,
@@ -541,6 +543,8 @@ def set_episode_mode(episode_name: str, video_mode: str, apply_recommended_hud: 
 
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
         state = get_episode_state(episode_name)
+        if state.get("workflow") == "climb":
+            raise ValueError("爬坡挑战使用赛段分镜，不支持切换混剪模式")
         prev_mode = state.get("video_mode", "safa_cinema")
         mode_meta = get_video_mode(video_mode)
         state["video_mode"] = mode_meta["id"]
@@ -589,6 +593,10 @@ def update_episode_settings(
     """更新期次运行设置（原片目录/风格口径/FreeFrame 策略/BGM 起播点/HUD/开场与收尾/VeloTrace 实况/无 BGM 开关）并落盘。"""
     with _STATE_LOCK:  # 读-改-写期间持锁，防止并发写入互相覆盖
         state = get_episode_state(episode_name)
+        if state.get("workflow") == "climb" and (
+            use_hud is False or custom_hud_mov or disable_bgm is not None or bgm_start_sec is not _UNSET
+        ):
+            raise ValueError("爬坡挑战固定启用赛段 HUD，请在选赛段时设置配乐并重新审批")
         prev_hud = bool(state.get("use_hud", False))
         prev_mov = state.get("custom_hud_mov") or None
         log_changes: list[str] = []
@@ -940,13 +948,31 @@ def render_shotlist_markdown(shotlist: dict[str, Any]) -> str:
         grid = bgm.get("strong_beat_interval_sec", "")
         bgm_desc = f"*{track}* — {artist}（{lic}，{bpm} BPM / 强拍 {grid}s）"
 
+    selection = shotlist.get("segment") if variant == "climb" else None
+    segment_lines = []
+    if selection:
+        stats = selection["stats"]
+        if not bgm:
+            bgm_desc = "纯原声"
+        else:
+            bgm_desc = f"{track} · {artist} · {lic}（低音量铺底）"
+        segment_lines = [
+            f"- **{selection['name']}** · 遥测 {selection['start_t']:g}–{selection['end_t']:g} 秒 · "
+            f"素材覆盖 {selection['coverage_ratio']:.2%} · 另加片尾成绩卡 3.5 秒",
+            f"- 赛段用时 {stats['duration_sec']:g} 秒 · 距离 {stats['distance_km']:g} km · "
+            f"爬升 {stats['ascent_m']:g} m · 均坡 {stats['avg_grade_pct']:g}% · "
+            f"均速 {stats['avg_speed_kmh']:g} km/h · VAM {stats['vam']:g} m/h"
+            + (f" · 平均心率 {stats['avg_hr']:g} bpm" if stats.get("avg_hr") is not None else "")
+            + (f" · 平均功率 {stats['avg_power']:g} W" if stats.get("avg_power") is not None else ""),
+        ]
     mins = int(total_sec // 60)
     rem = total_sec - mins * 60
     lines = [
         f"# {ep_name} 分镜单（{variant} · 全原速 + 零假 ND + 通透 HDR）",
         "",
         f"- **镜头数**：`{len(shots)}` 镜 | **目标帧率**：`{fps}fps`",
-        f"- **预计成片时长**：**`{total_sec:.2f}s`（{mins} 分 {rem:04.1f} 秒，{total_frames} 帧）**",
+        *segment_lines,
+        f"- **{'镜头合计' if selection else '预计成片时长'}**：**`{total_sec:.2f}s`（{mins} 分 {rem:04.1f} 秒，{total_frames} 帧）**",
         f"- **BGM**：{bgm_desc}",
         "- **红线策略**：`speed = 1.0x`（全原速，零阶跃加速）、`digital_nd = false`（彻底禁用后期模拟假 ND 模糊）",
         "",
@@ -1008,7 +1034,7 @@ def save_shotlist(
     if not isinstance(shots, list):
         raise ValueError("shotlist.shots 必须为列表")
 
-    min_shot_dur_sec = 0.5
+    min_shot_dur_sec = 1 / fps if state.get("workflow") == "climb" else 0.5
     min_shot_frames = max(1, int(round(min_shot_dur_sec * fps)))
 
     cursor = 0.0
@@ -1304,6 +1330,22 @@ def update_gate_status(
         ts = now_iso()
         gates = state.setdefault("gates", {})
 
+        if state.get("workflow") == "climb" and norm_gate != "final_acceptance":
+            from pipeline.segment import validate_selection
+            if norm_gate == "gate_1_shotlist":
+                if status == "approved" or status in _RETURNED_REVIEW:
+                    if not version or version != (state.get("segment") or {}).get("shotlist_sha256"):
+                        raise ValueError("缺少当前赛段分镜版本或分镜已更新，请重新核对后审批")
+                if status == "approved":
+                    validate_selection(episode_name)
+                if status != "approved" and gates["gate_2_preview"].get("status") == "approved":
+                    gates["gate_2_preview"]["status"] = "pending_review"
+            elif status == "approved" or status in _RETURNED_REVIEW:
+                if gates["gate_1_shotlist"]["status"] != "approved":
+                    raise ValueError("请先批准本次赛段与入选片段")
+                if not version or version != validate_selection(episode_name).get("preview_version"):
+                    raise ValueError("请先渲染并审看本次赛段的预览")
+
         if norm_gate == "final_acceptance":
             state["final_status"] = status
             if version:
@@ -1455,6 +1497,15 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
     clip_curation = load_json(analysis_dir / "clip_curation.json", default=None)
     telemetry_summary = load_json(analysis_dir / "telemetry_summary.json", default=None)
     hud_sync = load_json(analysis_dir / "hud_sync_verified.json", default=None)
+    if state.get("workflow") == "climb" and hud_sync:
+        from pipeline.telemetry import climb_source_id
+        points = load_json(analysis_dir / "telemetry_points.json", default={})
+        try:
+            current = climb_source_id(state, points or {}, media_inventory or {})
+        except (ValueError, OSError):
+            current = None
+        if not current or current != hud_sync.get("source_id") or len(hud_sync.get("events") or []) < 2:
+            hud_sync = None
     hud_sync_assist = load_json(analysis_dir / "hud_sync_assist.json", default=None)
     beats_raw = load_json(analysis_dir / "beats.json", default=None)
     shotlist, shotlist_filename = load_shotlist(episode_name)
@@ -1596,6 +1647,7 @@ def get_episode_detail(episode_name: str) -> dict[str, Any]:
         "film_keep_audio": bool(state.get("film_keep_audio", False)),
         "selected_final": state.get("selected_final") or None,
         "derivatives": get_derivatives(episode_name, state),
+        "segment": state.get("segment"),
         "use_hud": bool(state.get("use_hud", False)),
         "hud_style": state.get("hud_style") or None,
         "hud_scale": float(state.get("hud_scale", 1.0) or 1.0),

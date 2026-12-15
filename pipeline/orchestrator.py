@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import beat_sync, config, episode_store, highlight_clips, hud_renderer, inspector, multicam, qa_publish, renderer, telemetry, vertical_export, voiceover
+from . import beat_sync, config, episode_store, highlight_clips, hud_renderer, inspector, multicam, qa_publish, renderer, segment, telemetry, vertical_export, voiceover
 
 from .workflows import AGENT_DEFINITIONS, get_template
 
@@ -304,6 +304,11 @@ class MultiAgentOrchestrator:
         options = dict(options or {})
         state = episode_store.get_episode_state(episode_name)
         template = get_template(state.get("workflow", "montage"))
+        if template["id"] == "climb" and (
+            mode in ("vertical", "highlights")
+            or (agent_id == "render_engineer" and options.get("render_mode", "preview") not in ("preview", "final"))
+        ):
+            raise ValueError("爬坡挑战只能渲染已选赛段。竖屏短切请在成片获批后使用派生画布")
         if mode == "derive":
             from .derive import validate_run
             validate_run(episode_name, options)
@@ -440,6 +445,13 @@ class MultiAgentOrchestrator:
 
             video_mode = str(options.get("video_mode") or detail.get("video_mode") or "safa_cinema")
             mode_meta = config.get_video_mode(video_mode)
+            climb = detail.get("workflow") == "climb"
+            if climb:
+                options = {**options, "run_curation": False, "use_hud": True, "skip_gate_check": False,
+                           "raw_dir": detail.get("raw_dir"), "telemetry_file": detail.get("telemetry_file")}
+                video_mode = detail["video_mode"]
+                if agent_id == "render_engineer" and options.get("render_mode", "preview") not in ("preview", "final"):
+                    raise ValueError("请使用赛段预览或终版渲染")
 
             if agent_id == "media_inspector":
                 raw_dir = options.get("raw_dir") or detail.get("raw_dir")
@@ -512,6 +524,11 @@ class MultiAgentOrchestrator:
                     "clip_curation": curation_res,
                     "hud_sync_assist": offset_res,
                 }
+
+            elif agent_id == "segment_selector":
+                choices = segment.get_candidates(episode_name)
+                summary = f"找到 {len(choices['candidates'])} 个爬坡候选，请在选赛段中核对范围和覆盖率。"
+                result = choices
 
             elif agent_id == "visual_director":
                 target_dur = float(options.get("target_duration_sec") or mode_meta.get("default_duration_sec", 90.0))
@@ -769,9 +786,18 @@ class MultiAgentOrchestrator:
 
             elif effective_mode == "stage1":
                 if template["id"] == "climb":
-                    self._execute_single_agent(episode_name, run_id, batches[0][0], {**options, "run_curation": False})
+                    (inspect_id,), (selector_id,) = batches
+                    self._execute_single_agent(episode_name, run_id, inspect_id, options)
+                    self._raise_if_cancelled(episode_name)
+                    detail = episode_store.get_episode_detail(episode_name)
+                    if not detail.get("telemetry_summary") or not detail.get("telemetry_file"):
+                        summary = "请前往体检与校时，关联本期 .fit 或 .gpx 遥测文件。"
+                    elif not (detail.get("hud_sync") or {}).get("verified"):
+                        summary = "请在体检与校时核验至少两个视觉事件点，再打开选赛段。"
+                    else:
+                        self._execute_single_agent(episode_name, run_id, selector_id, options)
+                        summary = "请在选赛段中核对起止、素材覆盖与片段，再提交闸门 1 审批。"
                     status = "waiting_gate"
-                    summary = "请在体检与校时核验至少两个视觉事件点，再打开选赛段。"
                     self._emit_log(episode_name, run_id, "orchestrator", summary, level="warn")
                     return
                 (inspect_id, music_id), (director_id,), (align_id,) = batches

@@ -32,10 +32,12 @@ import type {
   VelotraceRecentActivity,
   VelotraceStatus,
   VideoModeMeta,
+  WorkflowId,
   WorkflowTemplate,
 } from './types';
 import { api } from './api';
 import { isDeriveNode } from './components/DeriveCanvas';
+import { WorkflowPicker } from './components/WorkflowPicker';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
 
@@ -62,6 +64,7 @@ function VeloCutLogo({ className = 'size-7' }: { className?: string }) {
 }
 
 const DEFAULT_NEW_EP_FORM = {
+  workflow: 'montage' as WorkflowId,
   name: '',
   raw_dir: '',
   telemetry_file: '',
@@ -143,6 +146,7 @@ export default function App() {
   const [modeModalOpen, setModeModalOpen] = useState(false);
   const [applyModeHud, setApplyModeHud] = useState(false);
   const [handoffText, setHandoffText] = useState<string | null>(null);
+  const [climbFinal, setClimbFinal] = useState('');
   const [gate1ConfirmOpen, setGate1ConfirmOpen] = useState(false);
   const [gate1Approving, setGate1Approving] = useState(false);
   const [newEpOpen, setNewEpOpen] = useState(false);
@@ -266,6 +270,7 @@ export default function App() {
   useEffect(() => {
     currentNameRef.current = currentName;
     setDeriveOpen(false);
+    setClimbFinal('');
     setSelectedNode(null);
     setLogs([]);
     setActiveProgress(null);
@@ -358,7 +363,7 @@ export default function App() {
 
   const isRunning = Boolean(episode?.active_run_id) || Boolean(episode?.agents?.some((a) => a.status === 'running'));
 
-  const triggerRun = useCallback(
+  const startRun = useCallback(
     async (
       mode: 'auto_next_gate' | 'stage1' | 'stage2' | 'stage3' | 'single',
       agentId?: string,
@@ -376,6 +381,40 @@ export default function App() {
     },
     [currentName, loadEpisodeDetail, toast]
   );
+
+  const climb = episode?.workflow === 'climb';
+  const preview = episode?.gates.gate_2_preview;
+  const canFinishClimb = climb && episode.gates.gate_1_shotlist.status === 'approved'
+    && preview?.status === 'approved' && preview.version && preview.version === episode.segment?.preview_version;
+  const triggerRun: typeof startRun = async (mode, agentId, options) => {
+    if (!episode || episode.name !== currentName) return;
+    if (climb) {
+      if (agentId === 'segment_selector') return switchView('canvas', 'segment_selector');
+      if (agentId === 'render_engineer') mode = 'stage2';
+      if (mode !== 'stage1' && mode !== 'single' && episode.media_inventory) {
+        if (!episode.hud_sync?.verified) return switchView('canvas', 'media_inspector');
+        if (episode.segment && (episode.segment.source_id !== episode.hud_sync.source_id
+          || episode.segment.offset_sec !== episode.hud_sync.offset_sec)) {
+          return switchView('canvas', 'segment_selector');
+        }
+      }
+      if (mode === 'auto_next_gate') {
+        if (episode.gates.gate_1_shotlist.status === 'approved') {
+          mode = preview?.status === 'approved' ? 'stage3' : 'stage2';
+        } else if (episode.media_inventory) {
+          return switchView('canvas', episode.segment ? 'gate_1_shotlist' : 'segment_selector');
+        } else mode = 'stage1';
+      }
+      if (mode === 'stage2' && episode.gates.gate_1_shotlist.status !== 'approved') {
+        return switchView('canvas', episode.segment ? 'gate_1_shotlist' : 'segment_selector');
+      }
+      if (mode === 'stage3') {
+        if (!canFinishClimb || !preview?.version) return toast('请先通过本赛段的两道审批', 'info');
+        return setClimbFinal(preview.version);
+      }
+    }
+    await startRun(mode, agentId, options);
+  };
 
   const env = health?.environment || {};
 
@@ -451,7 +490,9 @@ export default function App() {
             <span className="hidden lg:inline">新建</span>
           </SecondaryButton>
 
-          {episode && (
+          {climb ? (
+            <span className="hidden shrink-0 text-meta text-(--text-secondary) lg:inline">爬坡挑战</span>
+          ) : episode && (
             <button
               type="button"
               onClick={() => setModeModalOpen(true)}
@@ -721,6 +762,7 @@ export default function App() {
                       onRunStage={(stage) => triggerRun(stage)}
                       onQuickApproveGate1={() => {
                         if (!currentName || !episode?.shotlist?.shots?.length) return;
+                        if (climb) return setSelectedNode('gate_1_shotlist');
                         setGate1ConfirmOpen(true);
                       }}
                       onOpenTimeline={() => switchView('review')}
@@ -785,7 +827,7 @@ export default function App() {
                       }
                     }}
                     onCreateDraft={() => {
-                      switchView('canvas', 'visual_director');
+                      switchView('canvas', climb ? 'segment_selector' : 'visual_director');
                     }}
                     onRunQa={(exportFilename) => triggerRun('single', 'qa_publisher', { export_filename: exportFilename })}
                     onGeneratePublishKit={async (exportFilename) => {
@@ -958,6 +1000,23 @@ export default function App() {
       </StudioDialog>
 
       <StudioDialog
+        open={Boolean(climbFinal)}
+        onClose={() => setClimbFinal('')}
+        title="确认渲染爬坡终版"
+        subtitle="按已批准的赛段另存新版本，并执行质检和发布包生成"
+      >
+        <div className="space-y-3 text-meta">
+          <p>{episode?.segment?.name} · {climbFinal} · {episode?.segment?.bgm_filename || '原声'}</p>
+          <div className="flex justify-end gap-2">
+            <SecondaryButton data-dialog-autofocus onClick={() => setClimbFinal('')}>取消</SecondaryButton>
+            <button type="button" disabled={!canFinishClimb || isRunning || preview?.version !== climbFinal}
+              className="rounded-lg bg-(--accent-orange) px-4 py-1.5 font-medium text-(--on-accent-orange) enabled:cursor-pointer disabled:opacity-50"
+              onClick={() => { setClimbFinal(''); void startRun('stage3'); }}>渲染终版</button>
+          </div>
+        </div>
+      </StudioDialog>
+
+      <StudioDialog
         open={newEpOpen}
         preventClose={creatingEp}
         onClose={() => setNewEpOpen(false)}
@@ -972,6 +1031,9 @@ export default function App() {
             setCreatingEp(true);
             try {
               const { velotrace_activity: vtRaw, ...createPayload } = newEpForm;
+              if (createPayload.workflow === 'climb') {
+                Object.assign(createPayload, { video_mode: 'safa_cinema', use_hud: true, style_note: '' });
+              }
               const createdName = createPayload.name.trim();
               const vtRef = velotraceStatus?.import_configured ? vtRaw.trim() : '';
               await api.createEpisode(
@@ -1001,6 +1063,7 @@ export default function App() {
             }
           }}
         >
+          <WorkflowPicker value={newEpForm.workflow} onChange={workflow => setNewEpForm(f => ({ ...f, workflow }))} />
           <label className="block space-y-1 text-meta">
             <span className="text-[var(--text-secondary)]">期次名称 *</span>
             <input
@@ -1165,6 +1228,7 @@ export default function App() {
               </div>
             </div>
           )}
+          {newEpForm.workflow === 'montage' && <>
           <div className="space-y-1.5 text-meta">
             <span className="text-[var(--text-secondary)]">选择视频剪辑模式（6 大骑行场景）</span>
             <div className="grid grid-cols-2 gap-1.5">
@@ -1209,6 +1273,7 @@ export default function App() {
             />
             <span>启用骑行 HUD 仪表盘（需完成 ≥2 事件点同步核验）</span>
           </label>
+          </>}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

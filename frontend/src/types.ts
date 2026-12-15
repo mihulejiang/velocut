@@ -588,6 +588,10 @@ export interface SegmentRange {
   stats: SegmentStats;
 }
 export interface SegmentSelection extends SegmentRange {
+  shotlist_sha256?: string;
+  preview_version?: string;
+  source_id?: string;
+  offset_sec?: number;
   source: 'auto' | 'manual';
   name: string;
   coverage_ratio: number;

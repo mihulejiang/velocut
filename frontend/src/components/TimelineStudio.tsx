@@ -235,6 +235,7 @@ export function TimelineStudio({
   }, []);
 
   const isDraft = source === 'draft';
+  const canEdit = isDraft && episode?.workflow !== 'climb';
   const activeExport: ExportRecord | undefined = isDraft ? undefined : exports.find((e) => e.filename === source);
   // First QA frame as the export's poster, so the player is never a blank black box while loading.
   const exportPosterRel = activeExport?.qa_frames?.[0]?.rel_path || activeExport?.qa_report?.qa_frames?.[0]?.rel_path;
@@ -309,7 +310,7 @@ export function TimelineStudio({
         togglePlay();
         return;
       }
-      if (isDraft && (e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (canEdit && (e.metaKey || e.ctrlKey) && !e.altKey) {
         if (
           el?.closest(
             'input:not([type="checkbox"]):not([type="range"]):not([type="button"]), textarea, [contenteditable="true"]'
@@ -331,7 +332,7 @@ export function TimelineStudio({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, isDraft, past.length, future.length, handleUndo, handleRedo]);
+  }, [togglePlay, canEdit, past.length, future.length, handleUndo, handleRedo]);
 
   const updateShotAt = useCallback(
     (idx: number, patch: Partial<ShotItem>, coalesceKey?: string) => {
@@ -360,7 +361,7 @@ export function TimelineStudio({
 
   const splitTimelineShot = useCallback(
     (targetShot?: DraftShot) => {
-      if (!localDoc || !isDraft) return;
+      if (!localDoc || !canEdit) return;
       const target = targetShot || selected || currentShot;
       if (!target) {
         onToast?.('请先选中或定位到一个镜头再拆分', 'info');
@@ -403,7 +404,7 @@ export function TimelineStudio({
       setSelectedIdx(idx + 1);
       onToast?.(`已将 ${orig.shot_id} 拆分为 ${first.shot_id} + ${second.shot_id}（记得点击保存）`, 'ok');
     },
-    [localDoc, isDraft, selected, currentShot, time, commitDoc, onToast]
+    [localDoc, canEdit, selected, currentShot, time, commitDoc, onToast]
   );
 
   const switchSource = (next: string) => {
@@ -566,6 +567,8 @@ export function TimelineStudio({
                   <Download className="size-3.5" />
                 </a>
               </div>
+            ) : episode?.workflow === 'climb' ? (
+              <SecondaryButton onClick={onCreateDraft}>调整赛段</SecondaryButton>
             ) : (
               <div key="draft" className="flex items-center gap-1.5 whitespace-nowrap">
                 <SecondaryButton
@@ -772,7 +775,7 @@ export function TimelineStudio({
               <ShotCard
                 episode={episode}
                 shot={selected}
-                editable={isDraft && Boolean(localDoc)}
+                editable={canEdit && Boolean(localDoc)}
                 onToggleMute={() => updateShotAt(selected.idx, { mute: !selected.mute })}
                 onVolumeChange={(db) => updateShotAt(selected.idx, { volume_db: db }, `tl-vol-${selected.idx}`)}
                 onSplit={() => splitTimelineShot(selected)}
@@ -923,15 +926,15 @@ export function TimelineStudio({
                   <button
                     key={`${s.shot_id}-${s.idx}`}
                     type="button"
-                    draggable={isDraft}
+                    draggable={canEdit}
                     onDragStart={(e) => {
-                      if (!isDraft) return;
+                      if (!canEdit) return;
                       setDragFromIdx(s.idx);
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', String(s.idx));
                     }}
                     onDragOver={(e) => {
-                      if (!isDraft || dragFromIdx === null || dragFromIdx === s.idx) return;
+                      if (!canEdit || dragFromIdx === null || dragFromIdx === s.idx) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       const r = e.currentTarget.getBoundingClientRect();
@@ -945,7 +948,7 @@ export function TimelineStudio({
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (!isDraft || dragFromIdx === null) return;
+                      if (!canEdit || dragFromIdx === null) return;
                       const pos = dragOver?.idx === s.idx ? dragOver.pos : 'before';
                       let targetIdx = pos === 'after' ? s.idx + 1 : s.idx;
                       if (dragFromIdx < targetIdx) targetIdx -= 1;
@@ -962,7 +965,7 @@ export function TimelineStudio({
                       if (isDraft) seek(shotStart(s));
                     }}
                     style={{ left: `${left / (draftTotal || 1) * 100}%`, width: `max(1px, calc(${fraction * 100}% - 2px))` }}
-                    title={`${s.shot_id} · ${actName(s.act)}${isDraft ? '（可拖拽调整顺序）' : ''}`}
+                    title={`${s.shot_id} · ${actName(s.act)}${canEdit ? '（可拖拽调整顺序）' : ''}`}
                     className={cn(
                       'group absolute inset-y-0 cursor-pointer overflow-hidden rounded-md bg-[var(--surface-2)]',
                       isSel && 'z-10',

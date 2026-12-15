@@ -164,6 +164,7 @@ export function MediaTelemetryPanel({
   }, [episode.name, episode.media_inventory?.clips?.length]);
 
   const clips = episode.media_inventory?.clips || [];
+  const climb = episode.workflow === 'climb';
   const excludedClips = episode.excluded_clips || [];
   const excludedSet = new Set(excludedClips);
   const sheets = episode.contact_sheets || [];
@@ -233,6 +234,11 @@ export function MediaTelemetryPanel({
     setFfBusy(true);
     try {
       await api.updateEpisodeSettings(episode.name, { freeframe_policy: policy });
+      if (climb) {
+        await onRefresh();
+        onToast('已更新素材策略，请在选赛段中核对入选片段', 'ok');
+        return;
+      }
       onToast(
         policy === 'continue_flat'
           ? '已设为「按标准平面继续编排」，正在继续生成分镜单…'
@@ -466,10 +472,10 @@ export function MediaTelemetryPanel({
       <div>
         <div className="mb-2 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-sm font-medium">原片技术规格与智能粗筛</span>
+            <span className="text-sm font-medium">{climb ? '原片技术规格' : '原片技术规格与智能粗筛'}</span>
             <span className="tabular-nums text-[var(--text-muted)]">{clips.length} 段</span>
           </div>
-          <SecondaryButton size="xs"
+          {!climb && <SecondaryButton size="xs"
             type="button"
             disabled={busy || clips.length === 0}
             onClick={async () => {
@@ -492,7 +498,7 @@ export function MediaTelemetryPanel({
           >
             <Filter className="size-2.5" />
             智能粗筛打分
-          </SecondaryButton>
+          </SecondaryButton>}
         </div>
         {curation && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
@@ -584,7 +590,7 @@ export function MediaTelemetryPanel({
                     >
                       {cleanRatio !== undefined ? (cleanRatio > 0.5 ? '原声干净' : '需抑风噪') : `${c.size_mb}M`}
                     </span>
-                    <button
+                    {!climb && <button
                       type="button"
                       disabled={excludeBusy === c.filename}
                       onClick={() => void toggleExcludeClip(c)}
@@ -598,7 +604,7 @@ export function MediaTelemetryPanel({
                     >
                       {isExcluded ? <RotateCcw className="size-2.5" /> : <Ban className="size-2.5" />}
                       {isExcluded ? '恢复' : '屏蔽'}
-                    </button>
+                    </button>}
                   </div>
                 </div>
                 {cur?.reasons && cur.reasons.length > 0 && (
@@ -625,6 +631,7 @@ export function MediaTelemetryPanel({
           />
         </div>
 
+        {!climb && <>
         {/* Dedicated Episode HUD Master Switch + External Transparent HUD .mov/.webm */}
         <div className="space-y-2.5">
           <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
@@ -692,6 +699,8 @@ export function MediaTelemetryPanel({
             </div>
           </div>
         </div>
+
+        </>}
 
         {episode.velotrace && (
           <div className="flex items-center justify-between gap-2 text-xs">
@@ -1110,6 +1119,7 @@ export function MediaTelemetryPanel({
             >
               执行双点校时核验
             </button>
+            {!climb && <>
             <Select
               aria-label="选择 HUD 预览皮肤"
               value={hudStyle}
@@ -1149,6 +1159,7 @@ export function MediaTelemetryPanel({
             >
               单套预览
             </SecondaryButton>
+            </>}
           </div>
 
           {/* Verified Sync Event Check Images Echo */}
@@ -1199,6 +1210,7 @@ export function MediaTelemetryPanel({
               </div>
             )}
 
+          {!climb && <>
           {/* HUD Scale & Opacity Sliders (modern-web-guidance: slider) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -1380,9 +1392,11 @@ export function MediaTelemetryPanel({
               />
             </button>
           )}
+          </>}
         </div>
       </div>
 
+      {!climb && <>
       {/* Voiceover VAD & Multicam FFT Sync Toolbox */}
       <div className="space-y-4">
         <div className="text-sm font-medium">多模式专项分析（口播人声 VAD / 团骑多机位同步）</div>
@@ -1579,6 +1593,7 @@ export function MediaTelemetryPanel({
           )}
         </div>
       </div>
+      </>}
     </>
   );
 }

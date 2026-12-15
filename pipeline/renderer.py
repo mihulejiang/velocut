@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
-from pipeline import config as _config
+from pipeline import config as _config, segment
 from pipeline.config import (
     system_font_candidates,
     BGM_DIR,
@@ -49,7 +49,7 @@ from pipeline.episode_store import (
     record_preview_ready,
     update_episode_state,
 )
-from pipeline.hud_renderer import _resolve_athlete_profile, render_hud_overlay_video
+from pipeline.hud_renderer import _resolve_athlete_profile, render_hud_overlay_video, segment_scorecard
 from pipeline.route_intro import render_route_intro_clip, render_summary_outro_clip
 from pipeline.telemetry import _parse_iso_epoch, lookup_telemetry_at, parse_telemetry_file
 from pipeline.velotrace_film import FILM_BGM_DUCK_DB, prepare_film_segment, resolve_film_intro, resolve_film_options
@@ -901,6 +901,23 @@ def _compute_segment_fingerprint(
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _render_scorecard(episode_name: str, selection: dict, profile: dict, width: int, height: int,
+                      fps: int, duration: float, target: Path, raw_dirs: list, enc_args: list) -> float:
+    png = target.with_suffix(".png")
+    assert_not_raw_write(png, raw_dirs=raw_dirs)
+    segment_scorecard(selection, profile, width, height).save(png)
+    frames = round(duration * fps)
+    _run_ffmpeg([
+        FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error",
+        "-loop", "1", "-framerate", str(fps), "-i", str(png),
+        "-f", "lavfi", "-t", f"{frames / fps:.6f}", "-i", "anullsrc=r=48000:cl=stereo",
+        "-frames:v", str(frames), "-vf", "scale=out_color_matrix=bt709,format=yuv420p,setsar=1",
+        "-video_track_timescale", str(fps * 1000), *enc_args, "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", str(target),
+    ], "成绩卡渲染失败", episode_name=episode_name)
+    return frames / fps
+
+
 def render_episode(
     episode_name: str,
     mode: str = "preview",
@@ -921,6 +938,26 @@ def render_episode(
     state = get_episode_state(episode_name)
     raw_dir_path = Path(state.get("raw_dir") or (ep_dir / "00_raw" / "video"))
     raw_dirs = [raw_dir_path]
+
+    climb = state.get("workflow") == "climb"
+    selection = None
+    if climb:
+        selection = segment.validate_selection(episode_name)
+        gates = state["gates"]
+        if gates["gate_1_shotlist"]["status"] != "approved":
+            raise ValueError("请先批准闸门 1 的赛段与分镜")
+        preview = gates["gate_2_preview"]
+        if mode == "final" and (preview["status"] != "approved" or not preview.get("version")
+                               or preview["version"] != selection.get("preview_version")):
+            raise ValueError("请先批准闸门 2 的本次赛段预览")
+        if shotlist is not None and shotlist != load_shotlist(episode_name)[0]:
+            raise ValueError("爬坡挑战仅能使用已审批的赛段分镜")
+        # 复用主渲染链，选段以外的传参不能换掉已批音轨、覆盖核验偏移或关闭 HUD。
+        opts = {k: v for k, v in opts.items() if k in ("encoder", "resolution", "bitrate", "color_preset", "use_cache")}
+        opts.update(use_hud=True, hud_style="climb", enable_route_intro=False, enable_summary_outro=True,
+                    summary_position="outro", summary_outro_sec=3.5, outro_transition="cut",
+                    disable_bgm=not selection.get("bgm_filename"), bgm_base_db=-18.0, bgm_start_sec=0,
+                    burn_subtitles=False, title_card={"enabled": False})
 
     if shotlist is None:
         shotlist, _ = load_shotlist(episode_name)
@@ -965,7 +1002,7 @@ def render_episode(
     )
     # 开场来源：内置 2D 轨迹开场，或导入的 VeloTrace 骑行实况。实况位置为开场时替代 2D 开场（选了即启用开场）；
     # 为片尾时开场按原逻辑走（视频模式 / 渲染参数决定是否有 2D 轨迹开场），实况接在正片之后。
-    film_path = resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
+    film_path = None if climb else resolve_film_intro(state, opts.get("intro_source") or state.get("intro_source"))
     film_position, film_keep_audio = resolve_film_options(state, opts) if film_path is not None else ("intro", False)
     film_intro = film_path if film_position == "intro" else None
     film_outro = film_path if film_position == "outro" else None
@@ -1010,7 +1047,7 @@ def render_episode(
     # 确定 HUD 开关、可选外部透明 HUD 叠层与内置 HUD 硬红线同步核验
     _check_cancelled(episode_name)
     use_hud = bool(opts.get("use_hud") if opts.get("use_hud") is not None else shotlist.get("use_hud", state.get("use_hud", False)))
-    custom_hud_path = _resolve_custom_hud_path(opts.get("custom_hud_mov") or state.get("custom_hud_mov"), ep_dir)
+    custom_hud_path = None if climb else _resolve_custom_hud_path(opts.get("custom_hud_mov") or state.get("custom_hud_mov"), ep_dir)
     custom_hud_used = bool(use_hud and custom_hud_path is not None)
     hud_offset_sec: float | None = None
     telemetry_points: list[dict[str, Any]] = []
@@ -1033,11 +1070,15 @@ def render_episode(
         else:
             raise FileNotFoundError("启用 HUD 但未找到遥测轨迹点文件")
 
+    profile = segment.hud_profile(telemetry_points, selection) if climb else None
+
     # 编码器探测：指定的 encoder 可用则用之，否则按平台优先级选硬件编码器，都不可用回退 libx264
     env = detect_environment()
     hw_encoders = env.get("ffmpeg", {}).get("hw_encoders", [])
     requested_enc = str(opts.get("encoder") or "").strip()
     hw_enc = requested_enc if requested_enc in hw_encoders else preferred_h264_hw_encoder(hw_encoders)
+    if climb and requested_enc == "libx264":
+        hw_enc = None
     use_vt = hw_enc is not None
     vcodec = hw_enc if use_vt else "libx264"
 
@@ -1286,7 +1327,7 @@ def render_episode(
 
         start_sec = float(shot.get("start_sec", 0.0))
         end_sec = float(shot.get("end_sec", start_sec + 4.0))
-        span_sec = max(0.5, end_sec - start_sec)
+        span_sec = max(1 / fps if climb else 0.5, end_sec - start_sec)
         shotlist_fps = int(shotlist.get("target_fps", 24) or 24)
         raw_fps_opt = opts.get("fps")
         fps_overridden = (
@@ -1500,7 +1541,9 @@ def render_episode(
             bgm_credit = f"Music: {bgm_info.get('track')} by {bgm_info.get('artist', '')} ({bgm_info.get('license', 'CC-BY')})"
         outro_fade_in = outro_xfade is None
         outro_hash = _compute_card_fingerprint(
-            kind="summary_outro",
+            kind="climb" if climb else "summary_outro",
+            extra_tag=_cache_key("climb", {"stats": selection["stats"], "name": selection["name"],
+                                            "profile": profile, "code": _HUD_SRC_SIG}) if climb else "",
             episode_name=episode_name,
             width=out_w,
             height=out_h,
@@ -1514,35 +1557,41 @@ def render_episode(
             edge_fade=outro_fade_in,
             use_basemap=use_basemap,
         )
+        card_title = "赛段成绩卡" if climb else "动态片尾骑行数据总结账单卡"
         cached_outro = cache_dir / f"outro_{outro_hash}.mp4"
         if use_cache and cached_outro.is_file() and cached_outro.stat().st_size > 1024:
             card_cache_hits += 1
             outro_mp4 = cached_outro
             outro_dur_actual = round(max(fps, int(round(outro_dur_req * fps))) / float(fps), 3)
-            emit_progress(progress_cb, 53, "⚡ 复用缓存的动态片尾骑行数据总结账单卡...")
+            emit_progress(progress_cb, 53, f"⚡ 复用缓存的{card_title}...")
         else:
             card_cache_misses += 1
-            emit_progress(progress_cb, 53, f"渲染 {outro_dur_req:.1f} 秒动态片尾骑行数据总结账单卡...")
+            emit_progress(progress_cb, 53, f"渲染 {outro_dur_req:.1f} 秒{card_title}...")
             target_outro = cached_outro if use_cache else (seg_dir / "summary_outro.mp4")
             tmp_outro = target_outro.with_name(f".tmp_{target_outro.name}")
             assert_not_raw_write(tmp_outro, raw_dirs=raw_dirs)
-            outro_res = render_summary_outro_clip(
-                episode_name=episode_name,
-                width=out_w,
-                height=out_h,
-                fps=fps,
-                out_mp4=tmp_outro,
-                duration_sec=outro_dur_req,
-                bgm_credit=bgm_credit,
-                fade_in=outro_fade_in,
-                use_basemap=use_basemap,
-            )
+            if climb:
+                card_encoder = h264_hw_args(vcodec, seg_bitrate) if use_vt else ["-c:v", "libx264", "-preset", "fast", "-crf", "16"]
+                outro_dur_actual = _render_scorecard(episode_name, selection, profile, out_w, out_h, fps,
+                                                      outro_dur_req, tmp_outro, raw_dirs, card_encoder)
+            else:
+                outro_res = render_summary_outro_clip(
+                    episode_name=episode_name,
+                    width=out_w,
+                    height=out_h,
+                    fps=fps,
+                    out_mp4=tmp_outro,
+                    duration_sec=outro_dur_req,
+                    bgm_credit=bgm_credit,
+                    fade_in=outro_fade_in,
+                    use_basemap=use_basemap,
+                )
+                outro_dur_actual = float(outro_res["duration_sec"])
             tmp_outro.replace(target_outro)
             tmp_outro_png = tmp_outro.with_suffix(".png")
             if tmp_outro_png.is_file():
                 tmp_outro_png.replace(target_outro.with_suffix(".png"))
             outro_mp4 = target_outro
-            outro_dur_actual = float(outro_res["duration_sec"])
         seg_files.append(outro_mp4)
         seg_durs.append(outro_dur_actual)
         seg_transitions.append(outro_transition if outro_xfade is not None else "cut")
@@ -1577,7 +1626,7 @@ def render_episode(
     groups.append((cur_group, cur_xf_name, cur_xf_dur))
 
     timeline_key = _cache_key(
-        "timeline_v2",
+        "climb_timeline_v1" if climb else "timeline_v2",
         {
             "segs": [_path_sig(p) for p in seg_files],
             "transitions": seg_transitions,
@@ -1631,6 +1680,7 @@ def render_episode(
                         "0",
                         "-i",
                         str(list_txt),
+                        *(["-an"] if climb else []),
                         "-c",
                         "copy",
                         str(g_mp4),
@@ -1640,7 +1690,22 @@ def render_episode(
                 )
                 group_files.append(g_mp4)
 
-        if len(group_files) == 1:
+        if climb:
+            # 硬切串接 AAC 码流会累积每段的编码延迟和尾部填充。逐段解码后按画面帧长拼接原声。
+            video_assembled = group_files[0]
+            inputs = [arg for path in seg_files for arg in ("-i", str(path))]
+            filters = [
+                f"[{i}:a]aresample=48000,apad,atrim=end_sample={round(d * 48000)},asetpts=PTS-STARTPTS[a{i}]"
+                for i, d in enumerate(seg_durs)
+            ]
+            streams = "".join(f"[a{i}]" for i in range(len(seg_files)))
+            filters.append(f"{streams}concat=n={len(seg_files)}:v=0:a=1[ambient]")
+            _run_ffmpeg([
+                FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", *inputs,
+                "-filter_complex", ";".join(filters), "-map", "[ambient]", "-ar", "48000",
+                "-ac", "2", "-c:a", "pcm_s16le", str(ambient_wav),
+            ], "拼接赛段原声失败", episode_name=episode_name)
+        elif len(group_files) == 1:
             video_assembled = group_files[0]
             _run_ffmpeg(
                 [
@@ -1768,14 +1833,18 @@ def render_episode(
             hud_mov = custom_hud_path
         else:
             emit_progress(progress_cb, 66, f"渲染 {hud_style} 透明 HUD 叠层（调色后叠加）...")
-            tl_samples = _build_timeline_hud_samples(
-                normalized_shots, total_dur, telemetry_points, clip_lookup, float(hud_offset_sec or 0.0), hud_fps=4
-            )
+            if climb:
+                tl_samples = segment.hud_samples(normalized_shots, total_dur, telemetry_points, selection, fps)
+            else:
+                tl_samples = _build_timeline_hud_samples(
+                    normalized_shots, total_dur, telemetry_points, clip_lookup, float(hud_offset_sec or 0.0), hud_fps=4
+                )
             hud_cfg_now = load_hud_config()
             hud_key = _cache_key(
                 "hud_v1",
                 {
                     "hud_code": _HUD_SRC_SIG,
+                    **({"profile": profile} if climb else {}),
                     "style": hud_style,
                     "scale": hud_scale,
                     "opacity": hud_opacity,
@@ -1800,6 +1869,7 @@ def render_episode(
                     episode_name=episode_name,
                     telemetry_points=telemetry_points,
                     timeline_samples=tl_samples,
+                    segment_profile=profile,
                     width=out_w,
                     height=out_h,
                     fps=fps,
@@ -1964,6 +2034,10 @@ def render_episode(
     final_inputs: list[str] = ["-i", str(composite_video)]
     overlay_fc: list[str] = []
     cur_v = "0:v"
+    if climb:
+        # 与按帧采样的赛段 HUD 共用零起点，消除 concat 后首帧携带的 AAC 起始偏移。
+        overlay_fc.append(f"[0:v]settb=1/{fps},setpts=N[climb_v]")
+        cur_v = "climb_v"
     next_in_idx = 1
 
     if title_png and title_png.is_file():
@@ -2083,7 +2157,7 @@ def render_episode(
             "copy",
             "-movflags",
             "+faststart",
-            "-shortest",
+            *(["-t", f"{total_dur:.6f}"] if climb else ["-shortest"]),
             str(out_mp4),
         ]
     )
@@ -2116,6 +2190,10 @@ def render_episode(
         if use_cache:
             latest.setdefault("export_timeline_keys", {})[out_mp4.name] = timeline_key
         if mode == "preview":
+            if climb:
+                if latest.get("segment") != selection:
+                    raise ValueError("渲染期间已更改赛段，请按新分镜重新预览")
+                latest["segment"]["preview_version"] = out_mp4.name
             record_preview_ready(latest, out_mp4.name)
         else:
             latest["final_status"] = "pending_user_acceptance"
@@ -2143,6 +2221,8 @@ def render_episode(
         if summary_at_intro
         else (" · 含片尾骑行账单卡" if summary_at_outro else ("" if film_outro is not None else f" · 片尾 {outro_fade_sec:.1f}s 平滑渐暗"))
     )
+    if climb:
+        summary_tag = f" · 爬坡挑战 {selection['name']} · 覆盖 {selection['coverage_ratio']:.1%} · 含 3.5s 成绩卡"
     if film_outro is not None:
         summary_tag = f" · 含 {film_seg_dur:.1f}s VeloTrace 实况片尾" + summary_tag
     if film_path is not None and film_keep_audio:

@@ -4,6 +4,8 @@ import type { BgmTrack, CanvasNodeKey, MainNodeKey, EpisodeDetail, HudThemeMeta,
 import { useClosingContent } from './inspector/InspectorControls';
 import { deriveTitles, isDeriveNode } from './DeriveCanvas';
 import { DerivePanel } from './inspector/DerivePanel';
+import { SecondaryButton } from './ui';
+import { SegmentPanel } from './inspector/SegmentPanel';
 import { MediaTelemetryPanel } from './inspector/MediaTelemetryPanel';
 import { ShotlistGatePanel } from './inspector/ShotlistGatePanel';
 import { BgmLibraryPanel } from './inspector/BgmLibraryPanel';
@@ -175,8 +177,19 @@ export function InspectorDrawer({
 
   if (!nodeKey || !episode) return null;
 
+  const climb = episode.workflow === 'climb';
+  const segment = episode.segment;
+  const approved = episode.gates.gate_1_shotlist.status === 'approved';
   const hdr = isDeriveNode(nodeKey)
     ? { title: deriveTitles[nodeKey], sub: '成片派生 · 版本独立保存', code: undefined, icon: <Film className="size-4" /> }
+    : climb && nodeKey === 'gate_1_shotlist'
+    ? { ...TITLE_META[nodeKey], title: '闸门 1 · 赛段审批', sub: '核对起止、素材覆盖与入选片段' }
+    : climb && nodeKey === 'media_inspector'
+    ? { ...TITLE_META[nodeKey], title: '01 体检与校时', sub: '关联本期遥测，核验两个画面事件点' }
+    : climb && nodeKey === 'render_engineer'
+    ? { ...TITLE_META[nodeKey], title: '03 渲染赛段', sub: '进度 HUD 与成绩卡' }
+    : climb && nodeKey === 'qa_publisher'
+    ? { ...TITLE_META[nodeKey], title: '04 QA 质检 · 闸门 2 · 发布' }
     : TITLE_META[nodeKey];
   const hudThemes = presets?.hud_themes?.length ? presets.hud_themes : FALLBACK_HUD_THEMES;
 
@@ -212,7 +225,7 @@ export function InspectorDrawer({
       {/* Drawer Body */}
       <div
         ref={body}
-        className={nodeKey === 'render_engineer'
+        className={!climb && nodeKey === 'render_engineer'
           ? 'flex min-h-0 flex-1 flex-col'
           : 'studio-scroll min-h-0 flex-1 overflow-y-auto p-4 space-y-4'}
       >
@@ -238,7 +251,17 @@ export function InspectorDrawer({
           />
         )}
 
-        {(nodeKey === 'visual_director' || nodeKey === 'gate_1_shotlist') && (
+        {climb && (nodeKey === 'input_media' || nodeKey === 'media_inspector') && episode.hud_sync?.verified && (
+          <SecondaryButton onClick={() => onSelectNode('segment_selector')}>前往选赛段</SecondaryButton>
+        )}
+
+        {climb && (nodeKey === 'segment_selector' || nodeKey === 'gate_1_shotlist') && (
+          <SegmentPanel key={episode.name} episode={episode} bgmTracks={bgmTracks}
+            gate={nodeKey === 'gate_1_shotlist'} onRefresh={onRefresh} onToast={onToast}
+            onCalibrate={() => onSelectNode('media_inspector')} onOpenGate={() => onSelectNode('gate_1_shotlist')} />
+        )}
+
+        {!climb && (nodeKey === 'visual_director' || nodeKey === 'gate_1_shotlist') && (
           <ShotlistGatePanel
             episode={episode}
             bgmTracks={bgmTracks}
@@ -259,7 +282,32 @@ export function InspectorDrawer({
           />
         )}
 
-        {nodeKey === 'render_engineer' && (
+        {climb && nodeKey === 'render_engineer' && (
+          <div className="space-y-3 text-meta">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-medium">{segment?.name || '尚未选择赛段'}</span>
+              <SecondaryButton onClick={() => onSelectNode(segment ? 'gate_1_shotlist' : 'segment_selector')}>
+                {segment ? '核对赛段与配乐' : '选赛段'}
+              </SecondaryButton>
+            </div>
+            {segment && (
+              <div className="space-y-1.5 rounded-lg bg-(--surface-1) p-3 text-(--text-secondary)">
+                <p>{episode.shotlist?.shots?.length} 段 · 覆盖 {(segment.coverage_ratio * 100).toFixed(1)}% · 1.0x 原速硬切</p>
+                <p>通透 HDR · 赛段进度 · 片尾成绩卡 3.5 秒</p>
+                <p className="break-all">{segment.bgm_filename ? '低音量配乐 · ' + segment.bgm_filename : '仅保留原声'}</p>
+              </div>
+            )}
+            {!approved && <p className="text-(--text-secondary)">通过闸门 1 后可渲染预览。</p>}
+            <div className="flex gap-2">
+              <SecondaryButton disabled={!approved || !!episode.active_run_id}
+                onClick={() => onRunStage?.('stage2')}>渲染预览并质检</SecondaryButton>
+              <SecondaryButton disabled={!approved || !!episode.active_run_id || episode.gates.gate_2_preview.status !== 'approved'}
+                onClick={() => onRunStage?.('stage3')}>渲染终版</SecondaryButton>
+            </div>
+          </div>
+        )}
+
+        {!climb && nodeKey === 'render_engineer' && (
           <RenderExportPanel
             episode={episode}
             bgmTracks={bgmTracks}

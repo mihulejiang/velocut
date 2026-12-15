@@ -229,6 +229,8 @@ function AgentFlowNode({ data, selected }: NodeProps) {
           aside={
             !ep?.media_inventory ? (
               <span className="text-[var(--text-muted)]">待体检</span>
+            ) : ep.workflow === 'climb' && !ep.hud_sync?.verified ? (
+              <span className="text-(--accent-amber-text)">{ep.telemetry_file ? '待双点校时' : '待关联遥测'}</span>
             ) : ep.media_inventory.episode_config?.freeframe_detected ? (
               ep.freeframe_policy === 'continue_flat' ? (
                 <span className="text-(--accent-emerald-text)">FreeFrame 按平面放行</span>
@@ -275,7 +277,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
       ),
     },
     render_engineer: {
-      step: '04',
+      step: ep?.workflow === 'climb' ? '03' : '04',
       icon: <Sliders className="size-4" />,
       metric: (
         <NodeMetric
@@ -356,6 +358,7 @@ function AgentFlowNode({ data, selected }: NodeProps) {
 
 function GateFlowNode({ data, selected }: NodeProps) {
   const gate = data.gate as { status: string; comment?: string };
+  const climb = (data.episode as EpisodeDetail | null)?.workflow === 'climb';
   const hasShotlist = Boolean(data.hasShotlist);
   const onQuickApprove = data.onQuickApprove as () => void;
   const approved = gate?.status === 'approved';
@@ -367,7 +370,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
       data-kind="gate"
       data-selected={selected ? 'true' : 'false'}
       data-status={nodeStatus}
-      title="核验分镜叙事、1.0x 原速与强拍对齐后放行渲染"
+      title={climb ? '核对起止、素材覆盖率与入选片段' : '核验分镜叙事、1.0x 原速与强拍对齐后放行渲染'}
     >
       <Handle type="target" position={Position.Left} />
       <div className="node-inner">
@@ -381,7 +384,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
             <button
               type="button"
               disabled={!hasShotlist}
-              title={!hasShotlist ? '请先生成分镜单后再批准' : undefined}
+              title={hasShotlist ? undefined : climb ? '请先选择赛段' : '请先生成分镜单后再批准'}
               onClick={(e) => {
                 e.stopPropagation();
                 onQuickApprove();
@@ -389,7 +392,7 @@ function GateFlowNode({ data, selected }: NodeProps) {
               className="nodrag nopan w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-(--accent-orange) enabled:hover:brightness-110 text-[var(--on-accent-orange)] py-1.5 text-sm font-medium disabled:opacity-40 transition enabled:cursor-pointer"
             >
               <Check className="size-4" />
-              {hasShotlist ? '批准分镜单' : '待生成分镜'}
+              {climb ? (hasShotlist ? '核对赛段' : '待选赛段') : hasShotlist ? '批准分镜单' : '待生成分镜'}
             </button>
           ) : (
             <NodeMetric value={`${data.shotCount as number} 镜已放行`} aside={<span className="text-[var(--text-muted)]">可进入渲染</span>} />
@@ -406,7 +409,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
   const ep = data.episode as EpisodeDetail | null;
   const onOpenTimeline = data.onOpenTimeline as () => void;
   const exports = ep?.exports || [];
-  const latest = currentReviewPreview(ep) ?? exports[exports.length - 1];
+  const latest = currentReviewPreview(ep) ?? (ep?.workflow === 'climb' ? undefined : exports[exports.length - 1]);
   const thumb = latest?.qa_frames?.[0]?.rel_path || latest?.qa_report?.qa_frames?.[0]?.rel_path || '';
   const lufs = latest?.qa_report?.loudness?.integrated_lufs;
   const gate2 = ep?.gates?.gate_2_preview;
@@ -416,7 +419,7 @@ function OutputPreviewNode({ data, selected }: NodeProps) {
       <Handle type="target" position={Position.Left} />
       <div className="node-inner">
         <NodeHeader
-          step="05"
+          step={ep?.workflow === 'climb' ? '04' : '05'}
           icon={<CheckCircle2 className="size-4" />}
           title={data.title as string}
           sub="闸门 2 · 终版交付"
@@ -479,6 +482,7 @@ const edgeTypes = {
 };
 
 function CanvasDock({
+  climb,
   deriveActions,
   onRunStage,
   onToggleLogs,
@@ -491,6 +495,7 @@ function CanvasDock({
   logsCount: number;
   isRunning: boolean;
   hasEpisode: boolean;
+  climb: boolean;
   deriveActions?: React.ReactNode;
 }) {
   const { fitView, zoomIn, zoomOut } = useReactFlow();
@@ -534,7 +539,7 @@ function CanvasDock({
       <span className="mx-1 h-4 w-px bg-[var(--border-default)]" aria-hidden="true" />
 
       {deriveActions ?? ([
-        ['stage1', '阶段 1 · 体检分镜', Clapperboard],
+        ['stage1', climb ? '阶段 1 · 体检校时' : '阶段 1 · 体检分镜', Clapperboard],
         ['stage2', '阶段 2 · 预览 QA', Film],
         ['stage3', '阶段 3 · 终版发布', ShieldCheck],
       ] as const).map(([mode, label, Icon]) => (
@@ -718,6 +723,7 @@ function WorkflowCanvasInner({
       </ReactFlow>
 
       <CanvasDock
+        climb={episode?.workflow === 'climb'}
         deriveActions={derive ? (
           <>
             {([['derive_source', '批量设置'], ['derive_review', '派生审批'], ['derive_package', '发布包目录']] as const)
